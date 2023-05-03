@@ -6,252 +6,137 @@ Created on Tue Apr 18 09:38:06 2023
 @author: Arthur Serres
 """
 
+import os,glob
+import matplotlib as mpl
+mpl.use('tkagg')
+
 import matplotlib.pyplot as plt
-import pandas as pd
+
+
 import numpy as np
-import math 
-from numpy import exp
+import pandas as pd
+import xarray as xr
+
 import scipy.optimize as sc
 
+opj =os.path.join
+
 # Importation des différents de jeux de données récoltés sur l'étang de Thau en Novembre 2022
+idir = '/DATA/projet/magellium/malaigue/data/thau_nov2022/DH4'
+
+l2_files = glob.glob(opj(idir,'L2','IDpr*acs_cdom.l2.csv'))
+wl_common = [400.3, 403.9, 407.5, 410.7, 413.9, 417.4, 421.5, 425.6, 429.9,
+       433.8, 437.7, 441.4, 446. , 450.4, 455. , 459.4, 463.6, 468.2,
+       472.7, 477.6, 482.5, 487.1, 491.4, 495.8, 500. , 504.7, 509.4,
+       514.2, 518.9, 523.7, 528.2, 532.3, 536.8, 541.1, 545.4, 549.3,
+       553.8, 558.4, 562.8, 567.1, 571.2, 575.1, 578.8, 582.5, 586.1,
+       590.8, 595. , 599.4, 603.6, 608.2, 612.5, 616.9, 621.4, 625.4,
+       629.4, 633.2, 637. , 641. , 645.3, 649.8, 653.9, 658.5, 663.1,
+       666.9, 671.1, 675. , 679.1, 683.2, 687.4, 691.1, 694.7, 698.6,
+       702.3, 705.8, 709.5, 713.2, 717.1, 720.5, 724. , 727.5, 731. ,
+       734.2, 737.3, 741.2]
+
+# define function to read and load data into xarray
+def acs_reader(file,full=True,wl_common=np.linspace(401,741,80)):
+    '''
+    Open .cvs file, load into pandas dataframe and export into xarray
+    :param file: full path of the data file (.csv)
+    :param full: if True return all data, return mean, median and std otherwise
+    :param wl_common: wavelength to reproject spectral data on
+    :return: xarray with data loaded
+    '''
+
+
+    df = pd.read_csv(file, sep='\s+', skiprows=1)#, index_col=0)
+    idx_a = df.columns.str.contains('A')
+    idx_c = df.columns.str.contains('C')
+
+    # construct absorption coefficient array
+    acoef = df.loc[:, idx_a]
+    acoef.columns = acoef.columns.str.replace('A', '').astype('float')
+    acoef = acoef.stack()
+    acoef.index.rename(['index','wl'], inplace=True)
+    acoef = acoef.to_xarray()
+    acoef = acoef.interp(wl=wl_common)
+    acoef.name = 'a_coef'
+
+    # idem for attenuation coefficient array
+    ccoef = df.loc[:, idx_c]
+    ccoef.columns = ccoef.columns.str.replace('C', '').astype('float')
+    ccoef = ccoef.stack()
+    ccoef.index.rename(['index','wl'], inplace=True)
+    ccoef = ccoef.to_xarray()
+    ccoef = ccoef.interp(wl=wl_common)
+    ccoef.name = 'c_coef'
+
+
+    # get temperature
+    Topt = df.Topt.to_xarray()
+
+    if full:
+        return xr.merge([acoef,ccoef,Topt]).dropna('index')
+    else:
+        # get mean, median and std
+        a_mean = acoef.mean('index')
+        a_median = acoef.median('index')
+        a_median.name = 'a_coef_median'
+        a_std = acoef.mean('index')
+        a_std.name = 'a_coef_std'
+        # get mean, median and std
+        c_mean = ccoef.mean('index')
+        c_median = ccoef.median('index')
+        c_median.name = 'c_coef_median'
+        c_std = ccoef.mean('index')
+        c_std.name = 'c_coef_std'
+        return xr.merge([a_mean,a_median,a_std,c_mean,c_median,c_std,Topt.mean('index')])
+
+xarr =[]
+for file in l2_files:
+    basename = os.path.basename(file)
+
+    args= basename.split('_')
+    ID = int(args[0].replace('IDpr',''))
+    print(basename,ID)
+    arr = acs_reader(file,full=False,wl_common=wl_common)
+    # add coord for ID for concatenation
+    arr  = arr.assign_coords({'ID':ID})
+    xarr.append(arr)
+
+xarr = xr.concat(xarr,dim='ID').sortby('ID')
+
+# plot
+plt.figure()
+xarr.a_coef.plot(hue='ID',col_wrap=3)
+
+# proceed with data fitting
+def func(x,a,b,c) :
+    return a*np.exp(-b*(x-440))+c
+
+# simple example
+example = xarr.sel(ID=1)
+# take the mean
+x = example.a_coef.wl.values
+y = example.a_coef
+
+popt, pcov = sc.curve_fit(func, x, y,p0=[0.1,0.015,0])
+a_cdom440, Scdom, offset = popt
+plt.figure()
+plt.plot(x,y,c='black',label='data')
+plt.plot(x,func(x,*popt),c='red',label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
+plt.legend()
+
+# TODO generalize with loop over ID
+for id, xarr_ in xarr.groupby('ID'):
+    example = xarr_
+    # take the mean
+    x = example.a_coef.wl.values
+    y = example.a_coef
+    popt, pcov = sc.curve_fit(func, x, y, p0=[0.1, 0.015, 0])
+    a_cdom440, Scdom, offset = popt
+    plt.figure()
+    plt.plot(x, y, c='black', label='data')
+    plt.plot(x, func(x, *popt), c='red', label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
+    plt.legend()
+    plt.suptitle('ID:'+str(id))
 
-wl=pd.read_csv('wl.csv',delimiter= ',', parse_dates=True, header=None)
-wl=wl.astype(float)
-wl=wl.to_numpy()
 
-a1=pd.read_csv('IDpr001_runNA_date20221129_time162345_acs_cdom.l2.csv', delimiter= ' ', parse_dates=True)
-a1=a1.astype(float)
-a1=a1.to_numpy()
-
-a2=pd.read_csv('IDpr002_runNA_date20221129_time163958_acs_cdom.l2.csv', delimiter= ' ', parse_dates=True)
-a2=a2.astype(float)
-a2=a2.to_numpy()
-
-a3=pd.read_csv('IDpr003_runNA_date20221129_time165957_acs_cdom.l2.csv', delimiter= ' ', parse_dates=True)
-a3=a3.astype(float)
-a3=a3.to_numpy()
-
-a4=pd.read_csv('IDpr004_runNA_date20221129_time171658_acs_cdom.l2.csv', delimiter= ' ', parse_dates=True)
-a4=a4.astype(float)
-a4=a4.to_numpy()
-
-a5=pd.read_csv('IDpr005_runNA_date20221130_time160438_acs_cdom.l2.csv', delimiter= ' ', parse_dates=True)
-a5=a5.astype(float)
-a5=a5.to_numpy()
-
-a6=pd.read_csv('IDpr006_runNA_date20221130_time160904_acs_cdom.l2.csv', delimiter= ' ', parse_dates=True)
-a6=a6.astype(float)
-a6=a6.to_numpy()
-
-a7=pd.read_csv('IDpr007_runNA_date20221130_time161611_acs_cdom.l2.csv', delimiter= ' ', parse_dates=True)
-a7=a7.astype(float)
-a7=a7.to_numpy()
-
-a8=pd.read_csv('IDpr008_runNA_date20221130_time162243_acs_cdom.l2.csv', delimiter= ' ', parse_dates=True)
-a8=a8.astype(float)
-a8=a8.to_numpy()
-
-a9=pd.read_csv('IDpr009_runNA_date20221130_time162858_acs_cdom.l2.csv', delimiter= ' ', parse_dates=True)
-a9=a9.astype(float)
-a9=a9.to_numpy()
-
-a10=pd.read_csv('IDpr010_runNA_date20221130_time164131_acs_cdom.l2.csv', delimiter= ' ', parse_dates=True)
-a10=a10.astype(float)
-a10=a10.to_numpy()
-
-a11=pd.read_csv('IDpr448_run448_date20222911_time110207_acs.l2.csv', delimiter= ' ', parse_dates=True)
-a11=a11.astype(float)
-a11=a11.to_numpy()
-
-a12=pd.read_csv('IDpr449_run449_date20222911_time113024_acs.l2.csv', delimiter= ' ', parse_dates=True)
-a12=a12.astype(float)
-a12=a12.to_numpy()
-
-a13=pd.read_csv('IDpr451_run451_date20222911_time131834_acs.l2.csv', delimiter= ' ', parse_dates=True)
-a13=a13.astype(float)
-a13=a13.to_numpy()
-
-a14=pd.read_csv('IDpr455_run455_date20222911_time132852_acs.l2.csv', delimiter= ' ', parse_dates=True)
-a14=a14.astype(float)
-a14=a14.to_numpy()
-
-a15=pd.read_csv('IDpr456_run456_date20222911_time141325_acs.l2.csv', delimiter= ' ', parse_dates=True)
-a15=a15.astype(float)
-a15=a15.to_numpy()
-
-a16=pd.read_csv('IDpr457_run457_date20223011_time102607_acs.l2.csv', delimiter= ' ', parse_dates=True,header=1)
-a16=a16.astype(float)
-a16=a16.to_numpy()
-
-a17=pd.read_csv('IDpr458_run458_date20223011_time105924_acs.l2.csv', delimiter= ' ', parse_dates=True,header=1)
-a17=a17.astype(float)
-a17=a17.to_numpy()
-
-a18=pd.read_csv('IDpr459_run459_date20223011_time115056_acs.l2.csv', delimiter= ' ', parse_dates=True,header=1)
-a18=a18.astype(float)
-a18=a18.to_numpy()
-
-a19=pd.read_csv('IDpr460_run460_date20223011_time121030_acs.l2.csv', delimiter= ' ', parse_dates=True,header=1)
-a19=a19.astype(float)
-a19=a19.to_numpy()
-
-a20=pd.read_csv('IDpr461_run461_date20223011_time133731_acs.l2.csv', delimiter= ' ', parse_dates=True,header=1)
-a20=a20.astype(float)
-a20=a20.to_numpy()
-
-a21=pd.read_csv('IDpr462_run462_date20223011_time135800_acs.l2.csv', delimiter= ' ', parse_dates=True,header=1)
-a21=a21.astype(float)
-a21=a21.to_numpy()
-
-
-
-liste_données=[a1,a2,a3,a4,a5,a6,a7,a8,a9,a10,a11,a12,a13,a14,a15,a16,a17,a18,a19,a20,a21]
-liste_wl=list(wl[0,:])
-
-
-# Ecriture de foncitons de calcul de moyennes
-
-def mean(list) :
-    s=0
-    for elt in list :
-        if not math.isnan(elt) :
-            s+=elt
-
-    moy=s/len(list)
-    return(moy)
-
-# La fonction suivante permet de calculer la moyenne temporelle de a_cdom à chauqe longueur d'onde disponible dans le jeu de données
-
-def moyenne_colonne(table) :
-    liste_moyennes=[]
-    for i in range(1,85):
-        liste_moyennes.append(mean(table[:,i]))
-    return(liste_moyennes)
-
-
-# Création et plot des spectres d'absorption moyens pour chaque échantillon
-
-spectres_moy=np.zeros((21,84))
-for i in range(spectres_moy.shape[0]) :
-    spectres_moy[i]=moyenne_colonne(liste_données[i])
-
-for i in range(21) :
-    plt.plot(liste_wl,spectres_moy[i],label=i)
-    plt.xlabel('Wavelength (nm)')
-    plt.ylabel('Temporal mean of a_CDOM')
-    
-# Mise en évidence des deux spectres présentant des valeurs de pente significativement plus faibles
-# plt.plot(liste_wl,spectres_moy[10],color='red',linewidth=2)
-# plt.plot(liste_wl,spectres_moy[14],color='black',linewidth=2)    
-
-# Régression exponentielle sur les longueurs d'ondes et les spectres moyens pour obtenir les pentes 
-
-def func(x,a,b) :
-    return(a*exp(-b*x))
-
-    
-# Pour le jeu de donées original
-
-x=np.array(liste_wl)
-x2=10**-9*(x)
-s=[]
-
-for i in range(len(spectres_moy)):
-    y=spectres_moy[i]
-    popt,pcov=sc.curve_fit(func,x2,y)
-    a,b=popt
-    s.append(b*10**9)
-    
-    plt.plot(x,y,'+')
-    plt.plot(x,func(x2,a,b))
-    plt.xlabel('wl')
-    plt.ylabel('a_CDOM')
-    plt.show()
-
-
-
-# Décalalge entre 300 et 400 nm pour comparaison avec la littérature
-
-# test=np.linspace(300,400,84)
-# test2=10**-9*(test)
-# s=[]
-
-# for i in range(len(spectres_moy)):
-#     y=spectres_moy[i]
-#     popt,pcov=sc.curve_fit(func,test2,y)
-#     a,b=popt
-#     s.append(b*10**-9)
-
-#     plt.plot(test,y,'+')
-#     plt.plot(test,func(test2,a,b))
-#     plt.xlabel('wl')
-#     plt.ylabel('a_CDOM')
-#     plt.show()   
-
-
-# Traçage de la pente en fonction de a_cdom
-plt.scatter(spectres_moy[:,3],s,marker='+')
-plt.xlabel('a_CDOM(412)')
-plt.ylabel('Pente')
-plt.show()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# def pente(absorption) :
-
-#     S=(0.0425+0.1061*mean(absorption[:,4]))/(1+9.238*mean(absorption[:,4]))
-#     # print(S)
-#     # print(min(absorption[:,4]),max(absorption[:,4]))
-#     print('La moyenne des valeurs pour ce jeu de données est de',mean(absorption[:,4]))
-#     print('La valeur de pente est',S)
-#     plt.xlabel("a_cdom(412) (m⁻1)")
-#     plt.ylabel("S_{275-295}nm⁻1)")
-#     plt.scatter(mean(absorption[:,4]),S, color='black',marker=('+') )
-#     return(S)
-    
-    
-# pente(a1)
-# pente(a2)
-# pente(a3)
-# pente(a4)
-# pente(a5)
-# pente(a6)
-# pente(a7)
-# pente(a8)
-# pente(a9)
-# pente(a10)
-# pente(a11)
-# pente(a12)
-# pente(a13)
-# pente(a14)
-# pente(a15)
-# pente(a16)
-# pente(a17)
-# pente(a18)
-# pente(a19)
-# pente(a20)
-# pente(a21)
