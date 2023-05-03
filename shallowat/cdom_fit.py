@@ -125,7 +125,7 @@ plt.plot(x,y,c='black',label='data')
 plt.plot(x,func(x,*popt),c='red',label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
 plt.legend()
 
-# TODO generalize with loop over ID
+# TODO generalize with loop over ID and save outcomes
 for id, xarr_ in xarr.groupby('ID'):
     example = xarr_
     # take the mean
