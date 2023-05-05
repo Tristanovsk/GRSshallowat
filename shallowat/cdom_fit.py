@@ -3,15 +3,13 @@
 """
 Created on Tue Apr 18 09:38:06 2023
 
-@author: Arthur Serres
+@author: Tristan Harmel
 """
 
 import os,glob
 import matplotlib as mpl
-mpl.use('tkagg')
 
 import matplotlib.pyplot as plt
-
 
 import numpy as np
 import pandas as pd
@@ -19,12 +17,14 @@ import xarray as xr
 
 import scipy.optimize as sc
 
+import csv
+
 opj =os.path.join
 
-# Importation des différents de jeux de données récoltés sur l'étang de Thau en Novembre 2022
-idir = '/DATA/projet/magellium/malaigue/data/thau_nov2022/DH4'
+# Importation des différents de jeux de données des échantillons filtrés récoltés sur l'étang de Thau en Novembre 2022
+idir = '/home/arserr/Documents/MALAIGUE/Data/acdom_novembre_2022'
 
-l2_files = glob.glob(opj(idir,'L2','IDpr*acs_cdom.l2.csv'))
+l2_files = glob.glob(opj(idir,'IDpr*_acs_cdom.l2.csv'))
 wl_common = [400.3, 403.9, 407.5, 410.7, 413.9, 417.4, 421.5, 425.6, 429.9,
        433.8, 437.7, 441.4, 446. , 450.4, 455. , 459.4, 463.6, 468.2,
        472.7, 477.6, 482.5, 487.1, 491.4, 495.8, 500. , 504.7, 509.4,
@@ -39,7 +39,7 @@ wl_common = [400.3, 403.9, 407.5, 410.7, 413.9, 417.4, 421.5, 425.6, 429.9,
 # define function to read and load data into xarray
 def acs_reader(file,full=True,wl_common=np.linspace(401,741,80)):
     '''
-    Open .cvs file, load into pandas dataframe and export into xarray
+    Open .csv file, load into pandas dataframe and export into xarray
     :param file: full path of the data file (.csv)
     :param full: if True return all data, return mean, median and std otherwise
     :param wl_common: wavelength to reproject spectral data on
@@ -53,7 +53,7 @@ def acs_reader(file,full=True,wl_common=np.linspace(401,741,80)):
 
     # construct absorption coefficient array
     acoef = df.loc[:, idx_a]
-    acoef.columns = acoef.columns.str.replace('A', '').astype('float')
+    acoef.columns = acoef.columns.str.replace('A', '').astype(float)
     acoef = acoef.stack()
     acoef.index.rename(['index','wl'], inplace=True)
     acoef = acoef.to_xarray()
@@ -104,39 +104,64 @@ for file in l2_files:
 
 xarr = xr.concat(xarr,dim='ID').sortby('ID')
 
-# plot
-plt.figure()
-xarr.a_coef.plot(hue='ID',col_wrap=3)
+# # plot
+# plt.figure()
+# xarr.a_coef.plot(hue='ID',col_wrap=3)
+# plt.show()
 
-# proceed with data fitting
-def func(x,a,b,c) :
-    return a*np.exp(-b*(x-440))+c
+# # proceed with data fitting
+# def func(x,a,b,c) :
+#     return a*np.exp(-b*(x-440))+c
 
-# simple example
-example = xarr.sel(ID=1)
-# take the mean
-x = example.a_coef.wl.values
-y = example.a_coef
+# # # simple example
+# # example = xarr.sel(ID=1) #sel=selection isel=selection par index
+# # # take the mean
+# # x = example.a_coef.wl.values
+# # y = example.a_coef
 
-popt, pcov = sc.curve_fit(func, x, y,p0=[0.1,0.015,0])
-a_cdom440, Scdom, offset = popt
-plt.figure()
-plt.plot(x,y,c='black',label='data')
-plt.plot(x,func(x,*popt),c='red',label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
-plt.legend()
+# # popt, pcov = sc.curve_fit(func, x, y,p0=[0.1,0.015,0])
+# # a_cdom440, Scdom, offset = popt
+# # plt.figure()
+# # plt.plot(x,y,c='black',label='data')
+# # plt.plot(x,func(x,*popt),c='red',label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
+# # plt.legend()
 
-# TODO generalize with loop over ID and save outcomes
-for id, xarr_ in xarr.groupby('ID'):
-    example = xarr_
-    # take the mean
-    x = example.a_coef.wl.values
-    y = example.a_coef
-    popt, pcov = sc.curve_fit(func, x, y, p0=[0.1, 0.015, 0])
-    a_cdom440, Scdom, offset = popt
-    plt.figure()
-    plt.plot(x, y, c='black', label='data')
-    plt.plot(x, func(x, *popt), c='red', label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
-    plt.legend()
-    plt.suptitle('ID:'+str(id))
+
+# with open('results.csv','w+') as fichier :
+#     wrt=csv.writer(fichier)
+#     wrt.writerow(['ID','a_cdom440','Scdom'])
+#     for id, xarr_ in xarr.groupby('ID'):
+#         example = xarr_
+#         # take the mean
+#         x = example.a_coef.wl.values
+#         y = example.a_coef
+#         popt, pcov = sc.curve_fit(func, x, y, p0=[0.1, 0.015, 0])
+#         a_cdom440, Scdom, offset = popt
+
+#         wrt.writerow([xarr_.ID.values,a_cdom440,Scdom])
+        
+#         plt.figure()
+#         plt.plot(x, y,'+', c='black', label='data')
+#         plt.plot(x, func(x, *popt), c='red', label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
+#         plt.legend()
+#         plt.suptitle('ID:'+str(id))
+#         plt.show()
+
+        
+# pente=pd.read_csv('/home/arserr/shallowat/shallowat/results.csv',sep=',')
+# pente.astype(float)
+# a440=pente.loc[:,'a_cdom440']
+# S=pente.loc[:,'Scdom']
+# numero=pente.loc[:,'ID']
+
+# plt.scatter(a440,S,marker='+')
+# plt.xlabel('a_cdom(440)')
+# plt.ylabel('Scdom')
+# plt.show()
+    
+
+
+    
+
 
 
