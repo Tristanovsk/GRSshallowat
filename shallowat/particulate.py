@@ -117,13 +117,14 @@ fit=fit.set_index('ID')
 fit=fit.astype(float)
 fit=fit.to_xarray()
 
-# Différence entre la courbe absorption totale et le fit
 
-
+# Merging the 2 xarrays into 1 on common ID
 total=xr.merge([xarr,fit],join="inner")
 diff=[]
 x=total.wl.values
 
+# For each ID, we plot tha difference between the total absorption and the exp_fit to get the absorption of particulate
+# matter
 for id in total.ID.values :
     partial=total.sel(ID=id)
     apart=partial.a_coef.values

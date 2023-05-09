@@ -104,60 +104,60 @@ for file in l2_files:
 
 xarr = xr.concat(xarr,dim='ID').sortby('ID')
 
-# # plot
+# plot
+plt.figure()
+xarr.a_coef.plot(hue='ID',col_wrap=3)
+plt.show()
+
+# proceed with data fitting
+def func(x,a,b,c) :
+    return a*np.exp(-b*(x-440))+c
+
+# # simple example
+# example = xarr.sel(ID=1) #sel=selection isel=selection par index
+# # take the mean
+# x = example.a_coef.wl.values
+# y = example.a_coef
+
+# popt, pcov = sc.curve_fit(func, x, y,p0=[0.1,0.015,0])
+# a_cdom440, Scdom, offset = popt
 # plt.figure()
-# xarr.a_coef.plot(hue='ID',col_wrap=3)
-# plt.show()
-
-# # proceed with data fitting
-# def func(x,a,b,c) :
-#     return a*np.exp(-b*(x-440))+c
-
-# # # simple example
-# # example = xarr.sel(ID=1) #sel=selection isel=selection par index
-# # # take the mean
-# # x = example.a_coef.wl.values
-# # y = example.a_coef
-
-# # popt, pcov = sc.curve_fit(func, x, y,p0=[0.1,0.015,0])
-# # a_cdom440, Scdom, offset = popt
-# # plt.figure()
-# # plt.plot(x,y,c='black',label='data')
-# # plt.plot(x,func(x,*popt),c='red',label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
-# # plt.legend()
+# plt.plot(x,y,c='black',label='data')
+# plt.plot(x,func(x,*popt),c='red',label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
+# plt.legend()
 
 
-# with open('results.csv','w+') as fichier :
-#     wrt=csv.writer(fichier)
-#     wrt.writerow(['ID','a_cdom440','Scdom'])
-#     for id, xarr_ in xarr.groupby('ID'):
-#         example = xarr_
-#         # take the mean
-#         x = example.a_coef.wl.values
-#         y = example.a_coef
-#         popt, pcov = sc.curve_fit(func, x, y, p0=[0.1, 0.015, 0])
-#         a_cdom440, Scdom, offset = popt
+with open('results.csv','w+') as fichier :
+    wrt=csv.writer(fichier)
+    wrt.writerow(['ID','a_cdom440','Scdom'])
+    for id, xarr_ in xarr.groupby('ID'):
+        example = xarr_
+        # take the mean
+        x = example.a_coef.wl.values
+        y = example.a_coef
+        popt, pcov = sc.curve_fit(func, x, y, p0=[0.1, 0.015, 0])
+        a_cdom440, Scdom, offset = popt
 
-#         wrt.writerow([xarr_.ID.values,a_cdom440,Scdom])
+        wrt.writerow([xarr_.ID.values,a_cdom440,Scdom])
         
-#         plt.figure()
-#         plt.plot(x, y,'+', c='black', label='data')
-#         plt.plot(x, func(x, *popt), c='red', label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
-#         plt.legend()
-#         plt.suptitle('ID:'+str(id))
-#         plt.show()
+        plt.figure()
+        plt.plot(x, y,'+', c='black', label='data')
+        plt.plot(x, func(x, *popt), c='red', label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
+        plt.legend()
+        plt.suptitle('ID:'+str(id))
+        plt.show()
 
         
-# pente=pd.read_csv('/home/arserr/shallowat/shallowat/results.csv',sep=',')
-# pente.astype(float)
-# a440=pente.loc[:,'a_cdom440']
-# S=pente.loc[:,'Scdom']
-# numero=pente.loc[:,'ID']
+pente=pd.read_csv('/home/arserr/shallowat/shallowat/results.csv',sep=',')
+pente.astype(float)
+a440=pente.loc[:,'a_cdom440']
+S=pente.loc[:,'Scdom']
+numero=pente.loc[:,'ID']
 
-# plt.scatter(a440,S,marker='+')
-# plt.xlabel('a_cdom(440)')
-# plt.ylabel('Scdom')
-# plt.show()
+plt.scatter(a440,S,marker='+')
+plt.xlabel('a_cdom(440)')
+plt.ylabel('Scdom')
+plt.show()
     
 
 
