@@ -6,7 +6,7 @@ Created on Tue Apr 18 09:38:06 2023
 @author: Tristan Harmel
 """
 
-import os,glob
+import os, glob
 import matplotlib as mpl
 
 import matplotlib.pyplot as plt
@@ -19,25 +19,25 @@ import scipy.optimize as sc
 
 import csv
 
-opj =os.path.join
+opj = os.path.join
 
 # Importation des différents de jeux de données des échantillons filtrés récoltés sur l'étang de Thau en Novembre 2022
 idir = '/home/arserr/Documents/MALAIGUE/Data/acdom_novembre_2022'
 
-l2_files = glob.glob(opj(idir,'IDpr*_acs_cdom.l2.csv'))
+l2_files = glob.glob(opj(idir, 'IDpr*_acs_cdom.l2.csv'))
 wl_common = [400.3, 403.9, 407.5, 410.7, 413.9, 417.4, 421.5, 425.6, 429.9,
-       433.8, 437.7, 441.4, 446. , 450.4, 455. , 459.4, 463.6, 468.2,
-       472.7, 477.6, 482.5, 487.1, 491.4, 495.8, 500. , 504.7, 509.4,
+       433.8, 437.7, 441.4, 446., 450.4, 455., 459.4, 463.6, 468.2,
+       472.7, 477.6, 482.5, 487.1, 491.4, 495.8, 500., 504.7, 509.4,
        514.2, 518.9, 523.7, 528.2, 532.3, 536.8, 541.1, 545.4, 549.3,
        553.8, 558.4, 562.8, 567.1, 571.2, 575.1, 578.8, 582.5, 586.1,
-       590.8, 595. , 599.4, 603.6, 608.2, 612.5, 616.9, 621.4, 625.4,
-       629.4, 633.2, 637. , 641. , 645.3, 649.8, 653.9, 658.5, 663.1,
-       666.9, 671.1, 675. , 679.1, 683.2, 687.4, 691.1, 694.7, 698.6,
-       702.3, 705.8, 709.5, 713.2, 717.1, 720.5, 724. , 727.5, 731. ,
+       590.8, 595., 599.4, 603.6, 608.2, 612.5, 616.9, 621.4, 625.4,
+       629.4, 633.2, 637., 641., 645.3, 649.8, 653.9, 658.5, 663.1,
+       666.9, 671.1, 675., 679.1, 683.2, 687.4, 691.1, 694.7, 698.6,
+       702.3, 705.8, 709.5, 713.2, 717.1, 720.5, 724., 727.5, 731.,
        734.2, 737.3, 741.2]
 
 # define function to read and load data into xarray
-def acs_reader(file,full=True,wl_common=np.linspace(401,741,80)):
+def acs_reader(file, full=True, wl_common=np.linspace(401,741,80)) :
     '''
     Open .csv file, load into pandas dataframe and export into xarray
     :param file: full path of the data file (.csv)
@@ -55,7 +55,7 @@ def acs_reader(file,full=True,wl_common=np.linspace(401,741,80)):
     acoef = df.loc[:, idx_a]
     acoef.columns = acoef.columns.str.replace('A', '').astype(float)
     acoef = acoef.stack()
-    acoef.index.rename(['index','wl'], inplace=True)
+    acoef.index.rename(['index', 'wl'], inplace=True)
     acoef = acoef.to_xarray()
     acoef = acoef.interp(wl=wl_common)
     acoef.name = 'a_coef'
@@ -64,17 +64,18 @@ def acs_reader(file,full=True,wl_common=np.linspace(401,741,80)):
     ccoef = df.loc[:, idx_c]
     ccoef.columns = ccoef.columns.str.replace('C', '').astype('float')
     ccoef = ccoef.stack()
-    ccoef.index.rename(['index','wl'], inplace=True)
+    ccoef.index.rename(['index', 'wl'], inplace=True)
     ccoef = ccoef.to_xarray()
     ccoef = ccoef.interp(wl=wl_common)
     ccoef.name = 'c_coef'
 
 
-    # get temperature
+    # Get temperature
+
     Topt = df.Topt.to_xarray()
 
     if full:
-        return xr.merge([acoef,ccoef,Topt]).dropna('index')
+        return xr.merge([acoef, ccoef, Topt]).dropna('index')
     else:
         # get mean, median and std
         a_mean = acoef.mean('index')
@@ -88,25 +89,25 @@ def acs_reader(file,full=True,wl_common=np.linspace(401,741,80)):
         c_median.name = 'c_coef_median'
         c_std = ccoef.mean('index')
         c_std.name = 'c_coef_std'
-        return xr.merge([a_mean,a_median,a_std,c_mean,c_median,c_std,Topt.mean('index')])
+        return xr.merge([a_mean, a_median, a_std, c_mean, c_median, c_std, Topt.mean('index')])
 
 xarr =[]
 for file in l2_files:
     basename = os.path.basename(file)
 
-    args= basename.split('_')
+    args = basename.split('_')
     ID = int(args[0].replace('IDpr',''))
-    print(basename,ID)
-    arr = acs_reader(file,full=False,wl_common=wl_common)
+    # print(basename,ID)
+    arr = acs_reader(file, full=False, wl_common=wl_common)
     # add coord for ID for concatenation
-    arr  = arr.assign_coords({'ID':ID})
+    arr = arr.assign_coords({'ID': ID})
     xarr.append(arr)
 
-xarr = xr.concat(xarr,dim='ID').sortby('ID')
+xarr = xr.concat(xarr, dim='ID').sortby('ID')
 
-# plot
+
 plt.figure()
-xarr.a_coef.plot(hue='ID',col_wrap=3)
+xarr.a_coef.plot(hue='ID', col_wrap=3)
 plt.show()
 
 # proceed with data fitting
@@ -127,9 +128,9 @@ def func(x,a,b,c) :
 # plt.legend()
 
 
-with open('results.csv','w+') as fichier :
-    wrt=csv.writer(fichier)
-    wrt.writerow(['ID','a_cdom440','Scdom'])
+with open('results.csv', 'w+') as fichier:
+    wrt = csv.writer(fichier)
+    wrt.writerow(['ID', 'a_cdom440', 'Scdom'])
     for id, xarr_ in xarr.groupby('ID'):
         example = xarr_
         # take the mean
@@ -145,20 +146,21 @@ with open('results.csv','w+') as fichier :
         plt.plot(x, func(x, *popt), c='red', label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
         plt.legend()
         plt.suptitle('ID:'+str(id))
+        plt.savefig('/home/arserr/shallowat/shallowat/plots/S_cdom_ID'+str(id))
         plt.show()
 
         
-pente=pd.read_csv('/home/arserr/shallowat/shallowat/results.csv',sep=',')
+pente=pd.read_csv('/home/arserr/shallowat/shallowat/cdom_fit_param.csv', sep=',')
 pente.astype(float)
-a440=pente.loc[:,'a_cdom440']
-S=pente.loc[:,'Scdom']
-numero=pente.loc[:,'ID']
+a440 = pente.loc[:, 'a_cdom440']
+S = pente.loc[:, 'Scdom']
+numero = pente.loc[:, 'ID']
 
-plt.scatter(a440,S,marker='+')
+plt.scatter(a440, S, marker='+')
 plt.xlabel('a_cdom(440)')
 plt.ylabel('Scdom')
-plt.show()
-    
+
+
 
 
     
