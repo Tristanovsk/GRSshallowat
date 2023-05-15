@@ -7,12 +7,13 @@ Created on Fri May  5 08:37:06 2023
 """
 
 import os,glob
-import matplotlib as mpl
 import matplotlib.pyplot as plt
 
 import numpy as np
 import pandas as pd
 import xarray as xr
+import csv
+import scipy.optimize as sc
 
 
 
@@ -20,11 +21,10 @@ opj =os.path.join
 
 # Importation des différents de jeux de données des échantillons filtrés récoltés sur l'étang de Thau en Novembre 2022
 idir = '/home/arserr/Documents/MALAIGUE/Data/acdom_novembre_2022'
-odir=''
 
+bbp_files=glob.glob(opj(idir, 'IDpr*_bbp.l2.csv'))
 l2_files_tot = glob.glob(opj(idir, 'IDpr*_acs.l2.csv'))
 l2_files_cdom = glob.glob(opj(idir, 'IDpr*_acs_cdom.l2.csv'))
-
 wl_common = [400.3, 403.9, 407.5, 410.7, 413.9, 417.4, 421.5, 425.6, 429.9,
        433.8, 437.7, 441.4, 446., 450.4, 455., 459.4, 463.6, 468.2,
        472.7, 477.6, 482.5, 487.1, 491.4, 495.8, 500., 504.7, 509.4,
@@ -36,6 +36,7 @@ wl_common = [400.3, 403.9, 407.5, 410.7, 413.9, 417.4, 421.5, 425.6, 429.9,
        702.3, 705.8, 709.5, 713.2, 717.1, 720.5, 724., 727.5, 731.,
        734.2, 737.3, 741.2]
 
+'_____________________________________________________________________________________________________'
 
 # PARTIE TOTAL
 # define function to read and load data into xarray
@@ -57,7 +58,6 @@ def acs_readertot(file, full=True, wl_common=np.linspace(401, 741, 80)):
     atot = df.loc[:, idx_a_tot]
     atot.columns = atot.columns.str.replace('a', '').astype(float)
     atot = atot.stack()
-    # print(atot)
     atot.index.rename(['index', 'wl'], inplace=True)
     atot = atot.to_xarray()
     atot = atot.interp(wl=wl_common)
@@ -83,18 +83,18 @@ def acs_readertot(file, full=True, wl_common=np.linspace(401, 741, 80)):
         atot_mean = atot.mean('index')
         atot_median = atot.median('index')
         atot_median.name = 'a_tot_median'
-        atot_std = atot.mean('index')
+        atot_std = atot.std('index')
         atot_std.name = 'a_tot_std'
         # get mean, median and std
         ctot_mean = ctot.mean('index')
         ctot_median = ctot.median('index')
         ctot_median.name = 'c_tot_median'
-        ctot_std = ctot.mean('index')
+        ctot_std = ctot.std('index')
         ctot_std.name = 'c_tot_std'
         return xr.merge([atot_mean, atot_median, atot_std, ctot_mean, ctot_median, ctot_std, Tmes.mean('index')])
 
 xarrtot = []
-for file in l2_files_tot:
+for file in l2_files_tot :
     basename = os.path.basename(file)
 
     args = basename.split('_')
@@ -106,6 +106,7 @@ for file in l2_files_tot:
 
 xarrtot = xr.concat(xarrtot, dim='ID').sortby('ID')
 
+'_____________________________________________________________________________________________________'
 
 # PARTIE CDOM
 
@@ -177,18 +178,101 @@ for file in l2_files_cdom:
 
 xarrcdom = xr.concat(xarrcdom, dim='ID').sortby('ID')
 
+'_____________________________________________________________________________________________________'
+
+# PARTIE BACKSCATTERING
+
+def bbp_reader(file,full=True) :
+    df=pd.read_csv(file,sep='\s+')
+    idx_bbp=df.columns.str.contains('bbP')
+    
+    bbp=df.loc[:,idx_bbp]
+    bbp.columns=bbp.columns.str.replace('bbP.', '',regex=True).astype(float)
+    bbp=bbp.stack()
+    bbp.index.rename(['index','wl'],inplace=True)
+    bbp=bbp.to_xarray()
+    bbp.name='bbp'
+    
+    if full :
+        return bbp.dropna('index')
+    else :
+        bbp_mean=bbp.mean('index')
+        bbp_mean.name = 'bbp'
+        bbp_median=bbp.median('index')
+        bbp_median.name = 'bbp_median'
+        bbp_std=bbp.std('index')
+        bbp_std.name = 'bbp_std'
+        return xr.merge([bbp_mean,bbp_median,bbp_std])
+  
+xarrbbp=[]
+for file in bbp_files :
+    basename = os.path.basename(file)
+    args = basename.split('_')
+    ID = int(args[0].replace('IDpr', ''))
+    arr = bbp_reader(file,full=False)
+    arr=arr.assign_coords({'ID' : ID})
+    xarrbbp.append(arr)
+
+xarrbbp=xr.concat(xarrbbp,dim='ID').sortby('ID')
+
+'_____________________________________________________________________________________________________'
+
+# Fit exponentiel pour calcul des pentes spectrales de acdom
+
+def func(x,a,b,c) :
+    return a*np.exp(-b*(x-440))+c
 
 
-# On lit le fichier contenant acdom(440) et Scdom obtenus par le fit exponentiels du code cdom_fit et on le convertit
-# en xarray avec ID pour coordonnées
-fit = pd.read_csv('/home/arserr/shallowat/shallowat/results.csv',sep=',')
+with open('cdom_fit_param.csv', 'w+') as fichier:
+    wrt = csv.writer(fichier)
+    wrt.writerow(['ID', 'a_cdom440', 'Scdom'])
+    for id, xarr_ in xarrcdom.groupby('ID'):
+        example = xarr_
+        # take the mean
+        x = example.a_cdom.wl.values
+        y = example.a_cdom
+        popt, pcov = sc.curve_fit(func, x, y, p0=[0.1, 0.015, 0])
+        a_cdom440, Scdom, offset = popt
+
+        wrt.writerow([xarr_.ID.values,a_cdom440,Scdom])
+        
+        plt.figure()
+        plt.plot(x, y,'+', c='black', label='data')
+        plt.plot(x, func(x, *popt), c='red', label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
+        plt.legend()
+        plt.suptitle('Fit ID:'+str(id))
+        plt.savefig('/home/arserr/shallowat/shallowat/plots/S_cdom_fit_ID'+str(id))
+        plt.show()
+
+
+# Tracé de la pente spectrale en focntion de acdom(440)
+        
+pente=pd.read_csv('/home/arserr/shallowat/shallowat/cdom_fit_param.csv', sep=',')
+pente.astype(float)
+a440 = pente.loc[:, 'a_cdom440']
+S = pente.loc[:, 'Scdom']
+numero = pente.loc[:, 'ID']
+
+plt.scatter(a440, S, marker='+',label="Pente spectrale")
+plt.xlabel('a_cdom(440)')
+plt.ylabel('Scdom')
+plt.legend()
+plt.savefig('/home/arserr/shallowat/shallowat/plots/S_cdom')
+plt.show()
+
+'_____________________________________________________________________________________________________'
+
+
+# Lecture du fichier contenant acdom(440) et Scdom obtenus par le fit exponentiel du code cdom_fit et on le convertit en xarray avec ID pour 
+# coordonnées
+fit = pd.read_csv('/home/arserr/shallowat/shallowat/cdom_fit_param.csv',sep=',')
 fit = fit.set_index('ID')
 fit = fit.astype(float)
 fit = fit.to_xarray()
 
 
 # Merging the 2 xarrays into 1 on common ID
-xarr = xr.merge([xarrtot, xarrcdom,fit],join="inner")
+xarr = xr.merge([xarrtot, xarrcdom, fit],join="inner")
 
 # Création et ajout de la diffusion b_tot au tableau général
 b_tot=xarr.c_tot-xarr.a_tot
@@ -196,7 +280,10 @@ b_tot=b_tot.to_dataset(name='b_tot')
 xarr=xr.merge([xarr,b_tot])
 
 
-# # Tracé des figures absorption, atténuation et diffusion pour l'ensemble des échantillons
+        
+'_____________________________________________________________________________________________________'
+
+# Tracé des figures absorption, atténuation et diffusion pour l'ensemble des échantillons
 
 xarr.a_tot.plot(hue='ID')
 plt.savefig('/home/arserr/shallowat/shallowat/plots/absoprtion')
@@ -244,4 +331,33 @@ for id in xarr.ID.values :
     plt.show()
 
 
+'_____________________________________________________________________________________________________'
+
+# Tracé des courbes de backscattering 
+
+xarrbbp.bbp.plot(hue='ID',marker='+')
+plt.savefig('/home/arserr/shallowat/shallowat/plots/bbp_all')
+plt.show()
+
+
+# Calcul du ration bbp/b_tot
+
+ratio_diff=[]
+diffusion=xarr.b_tot
+backscattering = xarrbbp.bbp
+
+with open('ratio_diff.csv','w+') as fichier :
+    wrt=csv.writer(fichier)
+    wrt.writerow(['wl','440.0', '532.0', '650.0'])
+    for id in xarr.ID.values :
+        ratio=((backscattering.sel(wl=440.0,ID=id).values/diffusion.sel(wl=441.4,ID=id).values)*100,(backscattering.sel(wl=532.0,ID=id).values/diffusion.sel(wl=532.3,ID=id).values)*100,(backscattering.sel(wl=650.0,ID=id).values)/(diffusion.sel(wl=649.8,ID=id).values)*100)
+        ratioID=('ID'+str(id),ratio)
+        ratio_diff.append(ratio)
+        wrt.writerow(ratioID)
+        plt.plot([440.0,532.0,650.0],ratio,label=id,marker='.')
+        plt.xlabel("Wavelength (nm)")
+        plt.ylabel("bbp/btot (%)")
+        plt.legend()
+        plt.savefig('/home/arserr/shallowat/shallowat/plots/ratio_bbp_b_all')
+    plt.show()
 

@@ -81,13 +81,13 @@ def acs_reader(file, full=True, wl_common=np.linspace(401,741,80)) :
         a_mean = acoef.mean('index')
         a_median = acoef.median('index')
         a_median.name = 'a_coef_median'
-        a_std = acoef.mean('index')
+        a_std = acoef.std('index')
         a_std.name = 'a_coef_std'
         # get mean, median and std
         c_mean = ccoef.mean('index')
         c_median = ccoef.median('index')
         c_median.name = 'c_coef_median'
-        c_std = ccoef.mean('index')
+        c_std = ccoef.std('index')
         c_std.name = 'c_coef_std'
         return xr.merge([a_mean, a_median, a_std, c_mean, c_median, c_std, Topt.mean('index')])
 
@@ -128,7 +128,7 @@ def func(x,a,b,c) :
 # plt.legend()
 
 
-with open('results.csv', 'w+') as fichier:
+with open('cdom_fit_param.csv', 'w+') as fichier:
     wrt = csv.writer(fichier)
     wrt.writerow(['ID', 'a_cdom440', 'Scdom'])
     for id, xarr_ in xarr.groupby('ID'):
@@ -146,7 +146,7 @@ with open('results.csv', 'w+') as fichier:
         plt.plot(x, func(x, *popt), c='red', label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
         plt.legend()
         plt.suptitle('ID:'+str(id))
-        plt.savefig('/home/arserr/shallowat/shallowat/plots/S_cdom_ID'+str(id))
+        plt.savefig('/home/arserr/shallowat/shallowat/plots/S_cdom_fit_ID'+str(id))
         plt.show()
 
         

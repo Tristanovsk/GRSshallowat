@@ -78,13 +78,13 @@ def acs_reader(file, full=True, wl_common=np.linspace(401, 741, 80)):
         a_mean = acoef.mean('index')
         a_median = acoef.median('index')
         a_median.name = 'a_coef_median'
-        a_std = acoef.mean('index')
+        a_std = acoef.std('index')
         a_std.name = 'a_coef_std'
         # get mean, median and std
         c_mean = ccoef.mean('index')
         c_median = ccoef.median('index')
         c_median.name = 'c_coef_median'
-        c_std = ccoef.mean('index')
+        c_std = ccoef.std('index')
         c_std.name = 'c_coef_std'
         return xr.merge([a_mean, a_median, a_std, c_mean, c_median, c_std, Tmes.mean('index')])
 
@@ -121,17 +121,17 @@ diff = []
 x = total.wl.values
 
 # For each ID, we plot tha difference between the total absorption and the exp_fit to get the absorption of particulate
-# # matter
-# for id in total.ID.values:
-#     partial = total.sel(ID=id)
-#     atot = partial.a_coef.values
-#     aref = partial.a_cdom440.values
-#     S = partial.Scdom.values
-#     apart = atot-(aref*np.exp(-S*(x-440)))
-#     diff.append(apart)
-#     plt.plot(x, apart, label=id)
-#     plt.xlabel('wl')
-#     plt.ylabel('a_part')
-#     plt.legend()
+# matter
+for id in total.ID.values:
+    partial = total.sel(ID=id)
+    atot = partial.a_coef.values
+    aref = partial.a_cdom440.values
+    S = partial.Scdom.values
+    apart = atot-(aref*np.exp(-S*(x-440)))
+    diff.append(apart)
+    plt.plot(x, apart, label=id)
+    plt.xlabel('wl')
+    plt.ylabel('a_part')
+    plt.legend()
     
 
