@@ -3,7 +3,7 @@
 "% s.d., standard deviation; n.d., not determined";;;
 %remarks: Data of Fig. 5 combined with data of Reference[19];;;
 wavelength (nm);wavenumber (1/cm);PsiT (1/m*1/K);s.d. (1/m*1/K)
-wavelength;wavenumber;PsiT;PsiT_std
+wl;wavenumber;PsiT;PsiT_std
 300;33333.33;1.19E-04;4.66E-04
 302;33112.58;1.83E-04;4.21E-04
 304;32894.74;1.82E-04;4.21E-04

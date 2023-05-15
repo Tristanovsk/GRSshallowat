@@ -3,7 +3,7 @@
 "% s.d., standard deviation; NaN, not determined";;;;;
 % remark: data of Fig. 8, for ASW <500 nm not reliable due to contamination problems, data combined with those calculated from reference [21], see paper for details;;;;;
 wavelength (nm);wavenumber (1/cm);PsiS (1/m*L/g) NaCl;s.d. (1/m*L/g) NaCl;PsiS (1/m*L/g) ASW;s.d. (1/m*L/g) ASW
-wavelength;wavenumber;PsiS;PsiS_std;PsiS_ASW;PsiS_ASW_std
+wl;wavenumber;PsiS;PsiS_std;PsiS_ASW;PsiS_ASW_std
 400;25000;7.36E-07;4.06E-06;4.32E-05;9.71E-06
 402;24875.62;1.49E-06;2.65E-06;4.22E-05;9.48E-06
 404;24752.48;5.68E-07;2.39E-06;3.88E-05;8.48E-06

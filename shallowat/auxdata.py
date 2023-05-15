@@ -10,45 +10,49 @@ import numpy as np
 opj = os.path.join
 
 root = os.path.dirname(os.path.abspath(__file__))
-subdir = '../../data/iops'
-M2015_file = opj(root, subdir, 'rhoTable_Mobley2015.csv')
-M1999_file = opj(root, subdir, 'rhoTable_Mobley1999.csv')
-rhosoaa_fine_file = opj(root, subdir, 'surface_reflectance_factor_rho_fine_aerosol_rg0.06_sig0.46.csv')
-rhosoaa_coarse_file = opj(root, subdir, 'surface_reflectance_factor_rho_coarse_aerosol_rg0.60_sig0.60.csv')
+subdir = '../data/iops'
+
 F0_file = opj(root, subdir, 'Thuillier_2003_0.3nm.dat')
-water_scat_file = opj(root, subdir, 'water_coef.txt')
-water_abs_file = opj(root, subdir,'purewater_abs_coefficients_v3.dat')
-
-
-# salinity_corr_file = opj(root, subdir,'Rottgers_etal_2014_salinity_water_abs_corr.csv')
-# temperature_corr_file = opj(root, subdir,'Rottgers_etal_2014_temperature_water_abs_corr.csv')
 
 
 class iopw:
     def __init__(self):
-        self.water_abs_file = water_abs_file
-        self.water_scat_file = water_scat_file
+        self.water_scat_file = opj(root, subdir, 'water_coef.txt')
+        self.water_abs_file = opj(root, subdir, 'purewater_abs_coefficients_v3.dat')
+
+        self.salinity_corr_file = opj(root, subdir, 'Rottgers_etal_2014_salinity_water_abs_corr.csv')
+        self.temperature_corr_file = opj(root, subdir, 'Rottgers_etal_2014_temperature_water_abs_corr.csv')
+
         self.load_iopw()
 
     def load_iopw(self, ):
-        self.iop_w = pd.read_csv(self.water_scat_file, skiprows=30, sep=' ', header=None,
+
+        self.iop_w_lut = pd.read_csv(self.water_scat_file, skiprows=30, sep=' ', header=None,
                                  names=('wl', 'a', 'b')).set_index('wl').to_xarray()
+        self.PsiT = pd.read_csv(self.temperature_corr_file, skiprows=5, sep=';').set_index('wl').to_xarray().sel(
+            wl=slice(300, 2500))
+        self.PsiS = pd.read_csv(self.salinity_corr_file, skiprows=5, sep=';').set_index('wl').to_xarray().sel(
+            wl=slice(300, 2500))
+
+        # data file with merged info
         self.water_data = pd.read_csv(self.water_abs_file, skiprows=4, sep='\t').set_index('wl').to_xarray()
 
-    def get_iopw(self, wl, Twater=20,mute=False):
+    def get_iopw(self, wl, Twater=20, salinity=0, mute=False):
         '''
         interpolate and return absorption and back-scattering coefficients (m-1)
         for pure water
         :param wl: wavelength in nm, scalar or np.array
         :param Twater: water temperature in deg C
+        :param salinity in PSU
         :param mute: if true values are not returned (only saved in object)
         :return:
         '''
-        Twater_ref=20
+        Twater_ref = 20
         self.wl = wl
-        a_coef_T = self.water_data.a_coef + (Twater - Twater_ref)*self.water_data.PsiT
-        self.aw = a_coef_T.interp(wl=wl)
-        self.bbw = self.iop_w.b.interp(wl=wl,kwargs={"fill_value": 'extrapolate'})/ 2.
+        a_coef = self.water_data.a_coef + (Twater - Twater_ref) * self.water_data.PsiT + salinity * self.water_data.PsiS
+        self.aw = a_coef.interp(wl=wl)
+        self.bbw = self.iop_w_lut.b.interp(wl=wl, kwargs={"fill_value": 'extrapolate'}) / 2.
+
         if not mute:
             return self.aw, self.bbw
 
