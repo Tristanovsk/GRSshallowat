@@ -13,13 +13,14 @@ opj = os.path.join
 # root = os.path.dirname(os.path.abspath(__file__))
 dir = '/DATA/git/insitu_app/shallowat/data/bottom'  # '../data/bottom'
 
+# file from https://doi.pangaea.de/10.1594/PANGAEA.864310
 file_xlsx = opj(dir, 'MoretonBay_Spectra.xlsx')
 
 df = pd.read_excel(file_xlsx, skiprows=16,index_col=0)
 df = df.dropna(how='all').dropna(how='all', axis=1)
 df.index.name='wl'
 df.columns
-
+# TODO check type for each sample (False here, did it to start with something)
 types = {'Average Lyngbya 120101': 'cyanobacteria',
          'Lyngbya - Black 220301': 'cyanobacteria',
          'Lyngbya - Brown 220302': 'cyanobacteria',
