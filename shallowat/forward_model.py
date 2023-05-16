@@ -17,12 +17,6 @@ import shallowat.auxdata as ad
 opj = os.path.join
 
 
-def Rrs2rrs( Rrs,eta=0.52,gamma=1.7):
-    return Rrs / (eta + gamma * Rrs)
-
-def rrs2Rrs( rrs,eta=0.52,gamma=1.7):
-    return eta * rrs / (1 - gamma * rrs)
-
 iopw = ad.iopw()
 
 #---------------------
@@ -71,3 +65,90 @@ fig.colorbar(sm, ax=axs,shrink=0.5,label='$Temperature\ (degC)$' , anchor=(0.5,0
 
 # same figure but in log scale
 plt.semilogy()
+
+#-----------------------------------------------------
+# function for Lee et al 1999 model
+#-----------------------------------------------------
+datadir = './data'
+
+# parameters back_ssa model
+g1 = 0.045
+g2 = 0.08
+g1sq = g1 ** 2
+
+  
+def Rrs2rrs(Rrs, eta=0.52, gamma=1.7):
+    return Rrs / (eta + gamma * Rrs)
+
+def rrs2Rrs(rrs, eta=0.52, gamma=1.7):
+    return eta * rrs / (1 - gamma * rrs)
+
+def inv_gordon88(rrs):
+    deltas = g1 ** 2 + 4 * g2 * rrs
+    return (-g1 + np.sqrt(deltas)) / (2 * g2)
+
+def Rrs_to_iops(Rrs, wl_nir_threshold=715):
+    '''
+
+    :param Rrs: Remote sensing reflectance above water
+    :return:
+    '''
+    rrs = Rrs2rrs(Rrs)
+
+    u = inv_gordon88(rrs)
+
+    idx = wl > wl_nir_threshold
+    bbp = aw[idx] * u[idx] / (1. - u[idx]) - bbw[idx]
+
+    # '_' for retrieved parameters
+    bbp_ = bbp.mean()
+    bb_ = bbp_ + bbw
+    a_ = bb_ / u - bb_
+
+    return a_, bb_
+
+
+def Rrs_to_u(Rrs):
+    deltas = g1sq + 4 * g2 * Rrs
+    # simplification first root is the positive one
+    return (-g1 + np.sqrt(deltas)) / (2 * g2)
+
+def u_to_Rrs(u):
+    return g1 * u + g2 * u ** 2
+
+
+
+def abg(a_bg_ref, S_bg, wl_ref=440):
+    '''
+
+    :param a_bg_ref:
+    :param S_bg:
+    :param wl_ref:
+    :return:
+    '''
+    return a_bg_ref * np.exp(-S_bg * (wl - wl_ref))
+
+aw, bbw = ad.iopw().get_iopw(wl, Twater=Twater,salinity=salinity)
+bb_tot = bbw
+a_tot= aw
+
+
+
+# root = os.path.dirname(os.path.abspath(__file__))
+dir = '/DATA/git/insitu_app/shallowat/data/bottom'  # '../data/bottom'
+
+# file from https://doi.pangaea.de/10.1594/PANGAEA.864310
+file = opj(dir, 'MoretonBay_Spectra.nc')
+refl = xr.open_dataset(file)
+
+u = bb_tot / (a_tot + bb_tot)
+Rrs = u_to_Rrs(u)
+
+Rbottom = refl.reflectance.isel(name=7).interp(wl=wl)
+
+plt.figure()
+Rrs.plot(label='Rrs_dp')
+Rbottom.plot(label='Rrs_bottom')
+(Rrs +Rbottom * np.exp(-(a_tot + bb_tot))).plot(label='Rrs')
+plt.legend()
+

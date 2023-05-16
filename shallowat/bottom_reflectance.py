@@ -15,6 +15,7 @@ dir = '/DATA/git/insitu_app/shallowat/data/bottom'  # '../data/bottom'
 
 # file from https://doi.pangaea.de/10.1594/PANGAEA.864310
 file_xlsx = opj(dir, 'MoretonBay_Spectra.xlsx')
+file_nc = file_xlsx.replace('xlsx','nc')
 
 df = pd.read_excel(file_xlsx, skiprows=16,index_col=0)
 df = df.dropna(how='all').dropna(how='all', axis=1)
@@ -48,23 +49,27 @@ types = {'Average Lyngbya 120101': 'cyanobacteria',
          'Dark brown mud': 'mud'}
 
 # convert dataframe into xarray
+df.columns.name='name'
 dff = df.stack().sort_index(level=1).swaplevel()
 dff =dff.to_frame('reflectance')
 dff['type']=''
 #construct slicers to update type value
 idx = pd.IndexSlice
 
-xarr = []
+
 for name in df.columns:
     print(name)
     dff.loc[idx[name], idx['type']]=types[name]
+xarr = dff.to_xarray()
+#xarr.to_netcdf(file_nc)
+
 # put type as index for xarray conversion
 dff= dff.set_index('type', append=True)
-xarr = dff.to_xarray()
-xarr =xarr.set_coords('type')
+
 
 # plot data
-
+xarr = dff.to_xarray()
+xarr =xarr.set_coords('type')
 p = xarr.reflectance.plot(hue='name',col='type',col_wrap=3,add_legend=False,figsize=(18,8))
 p.add_legend(fontsize=8)
 plt.savefig('fig/bottom_reflectance_MoretonBay.png')
