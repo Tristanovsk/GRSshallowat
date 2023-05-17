@@ -66,6 +66,16 @@ fig.colorbar(sm, ax=axs,shrink=0.5,label='$Temperature\ (degC)$' , anchor=(0.5,0
 # same figure but in log scale
 plt.semilogy()
 
+plt.figure()
+Twater=15
+
+norm = mpl.colors.Normalize(vmin=0, vmax=80)
+sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+for ii, salinity in enumerate(salinities):
+
+    aw, bbw = ad.iopw().get_iopw(wl, Twater=Twater,salinity=salinity)
+    plt.plot(wl,aw, color=cmap(norm(salinity)))
+
 #-----------------------------------------------------
 # function for Lee et al 1999 model
 #-----------------------------------------------------
@@ -129,8 +139,8 @@ def abg(a_bg_ref, S_bg, wl_ref=440):
     return a_bg_ref * np.exp(-S_bg * (wl - wl_ref))
 
 aw, bbw = ad.iopw().get_iopw(wl, Twater=Twater,salinity=salinity)
-bb_tot = bbw
-a_tot= aw
+bb_tot = bbw +0.2
+a_tot= aw + abg(0.1,0.02)
 
 
 
@@ -140,15 +150,16 @@ dir = '/DATA/git/insitu_app/shallowat/data/bottom'  # '../data/bottom'
 # file from https://doi.pangaea.de/10.1594/PANGAEA.864310
 file = opj(dir, 'MoretonBay_Spectra.nc')
 refl = xr.open_dataset(file)
-
-u = bb_tot / (a_tot + bb_tot)
+kappa = a_tot + bb_tot
+u = bb_tot / kappa
 Rrs = u_to_Rrs(u)
 
-Rbottom = refl.reflectance.isel(name=7).interp(wl=wl)
+Rbottom = refl.reflectance.isel(name=14).interp(wl=wl)/np.pi
 
 plt.figure()
 Rrs.plot(label='Rrs_dp')
 Rbottom.plot(label='Rrs_bottom')
+
 (Rrs +Rbottom * np.exp(-(a_tot + bb_tot))).plot(label='Rrs')
 plt.legend()
 
