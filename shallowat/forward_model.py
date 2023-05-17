@@ -7,12 +7,11 @@ import pandas as pd
 
 import matplotlib.pyplot as plt
 
+import shallowat.auxdata as ad
 
 rc = {"font.family": "serif", "mathtext.fontset": "stix", 'font.size': 16, 'axes.labelsize': 18}
 plt.rcParams.update(rc)
 plt.rcParams["font.serif"] = ["Times New Roman"] + plt.rcParams["font.serif"]
-
-import shallowat.auxdata as ad
 
 opj = os.path.join
 
@@ -93,9 +92,7 @@ def Rrs2rrs(Rrs, eta=0.52, gamma=1.7):
 def rrs2Rrs(rrs, eta=0.52, gamma=1.7):
     return eta * rrs / (1 - gamma * rrs)
 
-def inv_gordon88(rrs):
-    deltas = g1 ** 2 + 4 * g2 * rrs
-    return (-g1 + np.sqrt(deltas)) / (2 * g2)
+
 
 def Rrs_to_iops(Rrs, wl_nir_threshold=715):
     '''
@@ -105,7 +102,7 @@ def Rrs_to_iops(Rrs, wl_nir_threshold=715):
     '''
     rrs = Rrs2rrs(Rrs)
 
-    u = inv_gordon88(rrs)
+    u = Rrs_to_u(rrs)
 
     idx = wl > wl_nir_threshold
     bbp = aw[idx] * u[idx] / (1. - u[idx]) - bbw[idx]
@@ -119,7 +116,7 @@ def Rrs_to_iops(Rrs, wl_nir_threshold=715):
 
 
 def Rrs_to_u(Rrs):
-    deltas = g1sq + 4 * g2 * Rrs
+    deltas = g1sq - 4 * g2 * Rrs
     # simplification first root is the positive one
     return (-g1 + np.sqrt(deltas)) / (2 * g2)
 
@@ -143,9 +140,8 @@ bb_tot = bbw +0.2
 a_tot= aw + abg(0.1,0.02)
 
 
-
 # root = os.path.dirname(os.path.abspath(__file__))
-dir = '/DATA/git/insitu_app/shallowat/data/bottom'  # '../data/bottom'
+dir = '/home/arserr/shallowat/data/bottom'  # '../data/bottom'
 
 # file from https://doi.pangaea.de/10.1594/PANGAEA.864310
 file = opj(dir, 'MoretonBay_Spectra.nc')
