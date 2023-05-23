@@ -241,13 +241,13 @@ with open('cdom_fit_param.csv', 'w+') as fichier:
         plt.plot(x, func(x, *popt), c='red', label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
         plt.legend()
         plt.suptitle('Fit ID:'+str(id))
-        plt.savefig('/home/arserr/shallowat/shallowat/plots/S_cdom_fit_ID'+str(id))
+        plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/S_cdom_fit_ID'+str(id))
         plt.show()
 
 
 # Tracé de la pente spectrale en focntion de acdom(440)
         
-pente=pd.read_csv('/home/arserr/shallowat/shallowat/cdom_fit_param.csv', sep=',')
+pente=pd.read_csv('/home/arserr/shallowat/shallowat/insitu/cdom_fit_param.csv', sep=',')
 pente.astype(float)
 a440 = pente.loc[:, 'a_cdom440']
 S = pente.loc[:, 'Scdom']
@@ -257,7 +257,7 @@ plt.scatter(a440, S, marker='+',label="Pente spectrale")
 plt.xlabel('a_cdom(440)')
 plt.ylabel('Scdom')
 plt.legend()
-plt.savefig('/home/arserr/shallowat/shallowat/plots/S_cdom')
+plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/S_cdom')
 plt.show()
 
 '_____________________________________________________________________________________________________'
@@ -265,7 +265,7 @@ plt.show()
 
 # Lecture du fichier contenant acdom(440) et Scdom obtenus par le fit exponentiel du code cdom_fit et on le convertit en xarray avec ID pour 
 # coordonnées
-fit = pd.read_csv('/home/arserr/shallowat/shallowat/cdom_fit_param.csv',sep=',')
+fit = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/cdom_fit_param.csv',sep=',')
 fit = fit.set_index('ID')
 fit = fit.astype(float)
 fit = fit.to_xarray()
@@ -286,13 +286,13 @@ xarr=xr.merge([xarr,b_tot])
 # Tracé des figures absorption, atténuation et diffusion pour l'ensemble des échantillons
 
 xarr.a_tot.plot(hue='ID')
-plt.savefig('/home/arserr/shallowat/shallowat/plots/absoprtion')
+plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/absoprtion')
 plt.show()
 xarr.c_tot.plot(hue='ID')
-plt.savefig('/home/arserr/shallowat/shallowat/plots/attenuation')
+plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/attenuation')
 plt.show()
 xarr.b_tot.plot(hue='ID')
-plt.savefig('/home/arserr/shallowat/shallowat/plots/diffusion')
+plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/diffusion')
 plt.show()
 
 
@@ -327,7 +327,7 @@ for id in xarr.ID.values :
     plt.legend(loc='lower right',fontsize=8)
     
     plt.suptitle('ID='+str(id))
-    plt.savefig('/home/arserr/shallowat/shallowat/plots/a_b_c_ID'+str(id))
+    plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/a_b_c_ID'+str(id))
     plt.show()
 
 
@@ -336,7 +336,7 @@ for id in xarr.ID.values :
 # Tracé des courbes de backscattering 
 
 xarrbbp.bbp.plot(hue='ID',marker='+')
-plt.savefig('/home/arserr/shallowat/shallowat/plots/bbp_all')
+plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/bbp_all')
 plt.show()
 
 
@@ -358,6 +358,6 @@ with open('ratio_diff.csv','w+') as fichier :
         plt.xlabel("Wavelength (nm)")
         plt.ylabel("bbp/btot (%)")
         plt.legend()
-        plt.savefig('/home/arserr/shallowat/shallowat/plots/ratio_bbp_b_all')
+        plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/ratio_bbp_b_all')
     plt.show()
 
