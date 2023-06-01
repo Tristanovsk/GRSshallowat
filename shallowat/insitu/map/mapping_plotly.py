@@ -19,8 +19,8 @@ def plot_map(df, param, title='', ctitle='', filename='', **kwargs):
     # df = df.reset_index(level='ID',inplace=True).dropna()
 
     data = [
-        go.Scattermapbox(lat=df.lat, lon=df.lon, text=df[param], mode='markers', 
-                                     
+        go.Scattermapbox(lat=df.lat, lon=df.lon, text=df[param], mode='markers',
+
                            marker=dict(
                                size=10, color=df[param], opacity=1,
                                # line_width=2,
@@ -29,7 +29,7 @@ def plot_map(df, param, title='', ctitle='', filename='', **kwargs):
                                              title=ctitle,
                                              tickfont=dict(size=18),
                                              ),
-                              colorscale='spectral_r'),#'redor', ),
+                              colorscale='spectral_r')
                          ),
     ]
 
@@ -65,7 +65,13 @@ def plot_map(df, param, title='', ctitle='', filename='', **kwargs):
         fig.write_image('/home/arserr/shallowat/shallowat/insitu/map/'+filename + '.png')
         # po.plot(fig, filename=filename)
 
-dataframe = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/map/params.csv', sep=',',index_col=0)
-S_ref=dataframe.S_ref
-plot_map(dataframe, 'a_ref' ,title='Mission de terrain, Étang de Thau, Nov 2022',ctitle='a_ref',filename='aref_geoloc')
 
+dataframe = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/map/params.csv', sep=',',index_col=0)
+
+plot_map(dataframe,'a_ref',title='Mission de terrain, Étang de Thau, Nov 2022')
+
+params=dataframe.columns.to_list()
+params=params[3:]
+
+for p in params :
+    plot_map(dataframe,p,title='Mission de terrain, Étang de Thau, Nov 2022',ctitle=p,filename=p+'_geoloc')
