@@ -6,86 +6,99 @@ Created on Thu Jun 15 11:22:03 2023
 @author: arserr
 """
 
-import os,glob
+import os, glob
+
+import numpy as np
+import pandas as pd
+import xarray as xr
+
 import matplotlib.pyplot as plt
 import matplotlib as mpl
-
-import pandas as pd
-
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
-info=pd.read_csv('/home/arserr/Documents/MALAIGUE/info_thau34_nov2022.csv', sep=',')
-info=info.to_numpy()
+rc = {"font.family": "serif", "mathtext.fontset": "stix", 'font.size': 16, 'axes.labelsize': 18}
+plt.rcParams.update(rc)
+plt.rcParams["font.serif"] = ["Times New Roman"] + plt.rcParams["font.serif"]
 
-dff=pd.read_csv('/home/arserr/Documents/MALAIGUE/info_thau34_nov2022.csv', sep=',')
+opj = os.path.join
+
+idir = './'
+datadir = opj(idir, 'shallowat', 'insitu', 'data')
+
+info = pd.read_csv(opj(datadir, 'info_thau34_nov2022.csv'), sep=',')
+info = info.rename(columns={'Station ID':'ID'})
+info['ID']=info.ID.str.replace('PR','').astype(int)
+info =info.set_index('ID')
+info_xr = info.to_xarray()
+#info = info.to_numpy()
+
+#dff = pd.read_csv('/home/arserr/Documents/MALAIGUE/info_thau34_nov2022.csv', sep=',')
+Rrs_files = glob.glob(opj(datadir,'trios_novembre_2022', 'TH_PR*Rrs.xlsx'))
+ed_files = glob.glob(opj(datadir,'trios_novembre_2022','TH_PR*ed.xlsx'))
+Ls_files = glob.glob(opj(datadir,'trios_novembre_2022', 'TH_PR*Ls.xlsx'))
+Lt_files = glob.glob(opj(datadir,'trios_novembre_2022', 'TH_PR*Lt.xlsx'))
 
 
-opj =os.path.join
+def trios_reader(file, full=False):
+    df = pd.read_excel(file,index_col=0).dropna()
+    # remove last columns with mean and std
+    df=df.iloc[:, :-2].stack()
+    df.index.names = ('wl', 'date')
+    #df = df.to_numpy()
+    return df.to_xarray()
 
-idir = '/home/arserr/Documents/MALAIGUE/Data/trios_novembre_2022'
-
-Rrs_files=glob.glob(opj(idir,'TH_PR*Rrs.xlsx'))
-ed_files=glob.glob(opj(idir,'TH_PR*ed.xlsx'))
-Ls_files=glob.glob(opj(idir,'TH_PR*Ls.xlsx'))
-Lt_files=glob.glob(opj(idir,'TH_PR*Lt.xlsx'))
-
-def trios_reader(file, full=False) :
-    
-    df=pd.read_excel(file).dropna()
-    df=df.to_numpy()
-    return (df)
+#----------------------------------
+# Load and reshape data_
+#----------------------------------
 
 
-# Rrs_____________________________________________________________________________________________________________________
-
-ID=[]
-Rrs_tot=[]
-for file in Rrs_files :
-    basename=os.path.basename(file)
-    args=basename.split('_')
-    ID.append(int(args[1].replace('PR','')))
-    Rrs=trios_reader(file)
+Rrs_tot = []
+for file in Rrs_files:
+    basename = os.path.basename(file)
+    args = basename.split('_')
+    ID=int(args[1].replace('PR', ''))
+    Rrs = trios_reader(file).assign_coords({'ID':ID})
     Rrs_tot.append(Rrs)
+Rrs_tot=xr.concat(Rrs_tot,'ID').sortby('ID')
 
-wl=Rrs[:,0]
+#----------------------------------
+# Plot Rrs
+#----------------------------------
+# easy plot
+Rrs_tot.plot(col='ID',hue='date',col_wrap=4,add_legend=False)
 
-fig,axs=plt.subplots(2,5,figsize=(20,10),sharey=True,sharex=True)
-fig.subplots_adjust(bottom=0.1, top=1.0, left=0.08, right=0.95,hspace=0.2,wspace=0.05)
-axs_=axs.ravel()
-for ii,Rrs in enumerate(Rrs_tot) :
-    wl=Rrs[:,0]
-    param='MES (mg/L)'
-    cmap='nipy_spectral_r'
-    norm = mpl.colors.Normalize(vmin=0, vmax=10)
-    sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
-    sm.set_array([])
-    for i, group in dff.iterrows():
-        y = group[param].values
-    if isinstance(param, str):
-        color = group[param].values[0]
-        stitle = param
-    else:
-        color = group[param]
+
+# with color from auxiliary data
+params = ['MES (mg/L)','MES algal (mg/L)','Profondeur (m)']
+vmax=[10,3,12]
+cmap = plt.cm.nipy_spectral_r
+
+fig, axs = plt.subplots(1, 3, figsize=(20, 5.5), sharey=True, sharex=True)
+fig.subplots_adjust(bottom=0.15, top=0.9, left=0.08, right=0.95, hspace=0.2, wspace=0.15)
+axs_ = axs.ravel()
+for ii, param in enumerate(params):
+    axs_[ii].minorticks_on()
+    for ID,Rrs in Rrs_tot.groupby('ID'):
+
+        print(ID)
+        # compute stats
+        Rrs_ = Rrs.median(dim='date')
+
+        # set color value
+        norm = mpl.colors.Normalize(vmin=0, vmax=vmax[ii])
+        sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+        sm.set_array([])
+        color = info_xr[param].sel(ID=ID)
         stitle = '_'.join(param)
 
-    axs.plot(wl, y, color=cmap(norm(color)), lw=2.5, alpha=0.75)
-    divider = make_axes_locatable(axs)
+        Rrs_.plot(ax=axs[ii], color=cmap(norm(color)), lw=2.5, alpha=0.75)
+
+    divider = make_axes_locatable(axs_[ii])
     cax = divider.append_axes('right', size='5%', pad=0.05)
     cbar = fig.colorbar(sm, cax=cax, format=mpl.ticker.ScalarFormatter(),
-                    shrink=1.0, fraction=0.1, pad=0)
+                        shrink=1.0, fraction=0.1, pad=0)
+    axs_[ii].set_title(param)
+    axs_[ii].set_xlabel('$Wavelength\ (nm)$')
+axs[0].set_ylabel('$R_{rs}\ (sr^{-1})$')
+plt.savefig('./shallowat/insitu/fig/Rrs_thau2022_mes.png',dpi=300)
 
-    axs.tick_params(which='major', length=7)
-    
-    if info[ii+1,9]=='oui' : 
-        axs_[ii].set_title('ID='+str(ii+2)+', '+'Heure : '+info[ii+1,4],color='green')
-    elif info[ii+1,9]=='non': 
-        axs_[ii].set_title('ID='+str(ii+2)+', '+'Heure : '+info[ii+1,4],color='red')
-    else :
-        axs_[ii].set_title('ID='+str(ii+2)+', '+'Heure : '+info[ii+1,4],color='black')
-    
-    axs_[ii].plot(wl, Rrs[:,2:-2])
-    axs[0,0].set_ylabel('Calculated Rrs')
-    axs[1,0].set_ylabel('Calculated Rrs')
-    
-        
-plt.show()
