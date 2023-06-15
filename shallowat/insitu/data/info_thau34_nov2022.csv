@@ -1,0 +1,12 @@
+Station ID,Bouteille ID (LOV),DH4_run,Date,Heure,Latitude,Longitude,Conditions,Profondeur (m),Visibilité fond,Type de fond,T_water,MES (mg/L),MES minéral (mg/L),MES algal (mg/L),Turbidité ,CDOM,HPLC sheet,Spectro sheet,Reflectance TRIOS,Remarques
+PR1,,448,29/11/2022,11:27,"43°25,269' N","3°40,794' E","Clair, vent",2.2,oui,Alternance sable/herbier,11.8,1.987,1.243,0.744,,,,,,
+PR2,n7,449,29/11/2022,12:30,"43°26,870' N","3°40,098' E","Ciel clair. Vent NO intense, beaucoup de vaguelettes",2.2,oui,Herbier zostère,11.8,1.742,1.006,0.736,,,,,,
+PR3,POC2,"450,451,452,453",29/11/2022,13:51,"43°25,901' N","3°39,605' E","Ciel clair. Vent NO intense, beaucoup de vaguelettes",8.8,non,,11.8,2.101,1.287,0.814,,,,,,Mesures TRIOS inversées : capteur water pointe vers le ciel et inversément; PROBLÈME RUN dh4 VÉRIFIER LE BON
+PR4,6 (v5),454,29/11/2022,15:05,"43°25,339' N","3°41,542' E",Ciel clair. Houle un peu plus intense,10,non,,11.8,2.291,1.416,0.875,,,,,Pas de mesure TRIOS,
+PR5,10 (v4),457,30/11/2022,10:50,"43°25,164' N","3°38,863' E","Mer calme, peu de vent, ciel bleu très clair",10,non,,11.8,7.727,5.977,1.751,,,,,,
+PR6,n5,458,30/11/2022,11:50,"43°24,446' N","3°37,192' E","Mer calme, peu de vent, ciel bleu très clair",6.3,oui,Vase + coquillages avec possiblement zostères,11.8,2.293,1.188,1.105,,,,,,Mesures TRIOS possiblement contaminées par la corde du mouillage
+PR7,PIG 9,459,30/11/2022,12:35,"43°22,242' N","3°34,775' E","Mer calme, léger vent, petites vaguelettes",4.5,oui,Vaseux + zostères,11.8,4.071,2.815,1.255,,,,,,
+PR8,n7,460,30/11/2022,13:15,"43°22,780' N","3°33,889' E","Mer calme, très peu de vent, ciel bleu clair",2.8,oui,Mi-sableux (bien visible) mi-herbier,11.8,4.825,3.275,1.55,,,,,,
+PR9,n3 (varEm6),461,30/11/2022,14:22,"43°22,341' N","3°35,728' E","Mer calme, un peu + de vent et de vaguelettes",2.3,oui,Fond majoritairement sableux avec zostères éparses,11.8,3.025,1.943,1.082,,,,,,
+PR10,POC4,462,30/11/2022,15:00,"43°23,533' N","3°37,657' E","Mer calme, peu de vent, ciel dégagé",2.1,oui,Fond sableux avec nâcres (à vérifier sur photo),11.8,7.721,5.699,2.021,,,,,,
+PR11,,,,no_data,,,,,no_data,,,,,,,,,,,
