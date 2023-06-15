@@ -91,7 +91,7 @@ for ii, param in enumerate(params):
         color = info_xr[param].sel(ID=ID)
         stitle = '_'.join(param)
 
-        Rrs_.plot(ax=axs[ii], color=cmap(norm(color)), lw=2.5, alpha=0.75)
+        Rrs_.plot(ax=axs[ii], color=cmap(norm(color)), lw=2, alpha=0.75)
 
     divider = make_axes_locatable(axs_[ii])
     cax = divider.append_axes('right', size='5%', pad=0.05)
@@ -102,3 +102,25 @@ for ii, param in enumerate(params):
 axs[0].set_ylabel('$R_{rs}\ (sr^{-1})$')
 plt.savefig('./shallowat/insitu/fig/Rrs_thau2022_mes.png',dpi=300)
 
+
+fig, axs = plt.subplots(1,1, figsize=(7.5, 5.5), sharey=True, sharex=True)
+fig.subplots_adjust(bottom=0.15, top=0.9, left=0.18, right=0.95, hspace=0.2, wspace=0.15)
+# set color value
+norm = mpl.colors.Normalize(vmin=0, vmax=11)
+sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+sm.set_array([])
+axs.minorticks_on()
+for ID,Rrs in Rrs_tot.groupby('ID'):
+
+    print(ID)
+    # compute stats
+    Rrs_ = Rrs.median(dim='date')
+    color = ID
+
+    Rrs_.plot(ax=axs, color=cmap(norm(color)), lw=2, alpha=0.75,label=str(ID))
+plt.legend(fontsize=12)
+
+axs.set_title('ID')
+axs.set_xlabel('$Wavelength\ (nm)$')
+axs.set_ylabel('$R_{rs}\ (sr^{-1})$')
+plt.savefig('./shallowat/insitu/fig/Rrs_thau2022_ID.png',dpi=300)
