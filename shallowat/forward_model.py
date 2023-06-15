@@ -93,7 +93,6 @@ def rrs2Rrs(rrs, eta=0.52, gamma=1.7):
     return eta * rrs / (1 - gamma * rrs)
 
 
-
 def Rrs_to_iops(Rrs, wl_nir_threshold=715):
     '''
 
@@ -124,7 +123,6 @@ def u_to_Rrs(u):
     return g1 * u + g2 * u ** 2
 
 
-
 def abg(a_bg_ref, S_bg, wl_ref=440):
     '''
 
@@ -141,7 +139,8 @@ a_tot= aw + abg(0.1,0.02)
 
 
 # root = os.path.dirname(os.path.abspath(__file__))
-dir = '/home/arserr/shallowat/data/bottom'  # '../data/bottom'
+dir = '/home/arserr/shallowat/data/bottom'  #
+dir = './data/bottom'
 
 # file from https://doi.pangaea.de/10.1594/PANGAEA.864310
 file = opj(dir, 'MoretonBay_Spectra.nc')
