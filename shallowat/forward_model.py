@@ -193,7 +193,9 @@ depth=2
 sza=30
 vza=10
 
-
+#-------------------------------------
+#-------------------------------------
+# add in situ data here for a_t and bbp
 aw, bbw = ad.iopw().get_iopw(wl)#, Twater=Twater,salinity=salinity)
 bb_tot = bbw + 0.005
 a_tot= aw + abg(0.2,0.02)
