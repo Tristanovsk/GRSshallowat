@@ -220,7 +220,7 @@ norm = mpl.colors.Normalize(vmin=0, vmax=9)
 sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
 sm.set_array([])
 for i_ax,type in enumerate(types):
-    Rbottom = refl.reflectance.sel(name=type).interp(wl=wl) / np.pi
+    Rbottom = refl.reflectance.sel(name=type).interp(wl=wl)
     axs[i_ax].minorticks_on()
 
     divider = make_axes_locatable(axs[i_ax])
@@ -263,7 +263,7 @@ norm = mpl.colors.Normalize(vmin=0, vmax=9)
 sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
 sm.set_array([])
 for i_ax,type in enumerate(types):
-    Rbottom = refl.reflectance.sel(name=type).interp(wl=wl) / np.pi
+    Rbottom = refl.reflectance.sel(name=type).interp(wl=wl)
     axs[i_ax].minorticks_on()
 
     divider = make_axes_locatable(axs[i_ax])
