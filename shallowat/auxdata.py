@@ -10,7 +10,7 @@ import numpy as np
 opj = os.path.join
 
 root = os.path.dirname(os.path.abspath(__file__))
-subdir = '../data/iops'
+subdir = './data/iops'
 
 F0_file = opj(root, subdir, 'Thuillier_2003_0.3nm.dat')
 
@@ -88,3 +88,4 @@ class cdom:
     def get_acdom(self):
         self.a = self.a440 * np.exp(-self.S440 * (self.wl - 440.))
         return self.a
+

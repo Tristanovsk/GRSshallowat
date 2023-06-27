@@ -6,8 +6,10 @@ import xarray as xr
 import pandas as pd
 
 import matplotlib.pyplot as plt
+from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 import shallowat.auxdata as ad
+from shallowat.data.water_refractive_index.auxdata import water_refractive_index as water_refrac
 
 rc = {"font.family": "serif", "mathtext.fontset": "stix", 'font.size': 16, 'axes.labelsize': 18}
 plt.rcParams.update(rc)
@@ -25,13 +27,13 @@ fig,ax=plt.subplots(1,1,figsize=(10,5))
 
 wl_range = slice(350,800)
 
-iopw.PsiS.PsiS.sel(wl=wl_range).plot(x='wl',ax=ax,label='$Corr. Salinity\ (m^{-1}\cdot psu^{-1})$')
-iopw.PsiT.PsiT.sel(wl=wl_range).plot(x='wl',ax=ax,label='$Corr.\ Temperature\ (m^{-1}\cdot K^{-1})$')
-plt.legend()
-ax.minorticks_on()
-ax.set_xlabel('Wavelength (nm)')
-ax.set_ylabel('Correction factor')
-plt.tight_layout()
+# iopw.PsiS.PsiS.sel(wl=wl_range).plot(x='wl',ax=ax,label='$Corr. Salinity\ (m^{-1}\cdot psu^{-1})$')
+# iopw.PsiT.PsiT.sel(wl=wl_range).plot(x='wl',ax=ax,label='$Corr.\ Temperature\ (m^{-1}\cdot K^{-1})$')
+# plt.legend()
+# ax.minorticks_on()
+# ax.set_xlabel('Wavelength (nm)')
+# ax.set_ylabel('Correction factor')
+# plt.tight_layout()
 
 
 #---------------------
@@ -47,25 +49,25 @@ norm = mpl.colors.Normalize(vmin=np.min(Twaters), vmax=np.max(Twaters))
 sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
 sm.set_array([])
 
-fig,axs=plt.subplots(2,3,figsize=(20,10),sharey=True)
-fig.subplots_adjust(bottom=0.1, top=1.0, left=0.08, right=0.95,hspace=0.2,wspace=0.05)
-
-axs_=axs.ravel()
-for ii, salinity in enumerate(salinities):
-    axs_[ii].set_title('PSU={:.1f}'.format(salinity))
-    for Twater in Twaters:
-        aw, bbw = ad.iopw().get_iopw(wl, Twater=Twater,salinity=salinity)
-        axs_[ii].plot(wl,aw, color=cmap(norm(Twater)))
-axs[0,0].set_ylabel('$Absorption\ coef.\ (m^{-1})$')
-axs[1,0].set_ylabel('$Absorption\ coef.\ (m^{-1})$')
-for i in range(3):
-    axs[1, i].set_xlabel('$Wavelength\ (nm)$')
-fig.colorbar(sm, ax=axs,shrink=0.5,label='$Temperature\ (degC)$' , anchor=(0.5,0),location='top')
-
-# same figure but in log scale
-plt.semilogy()
-
-plt.figure()
+# fig,axs=plt.subplots(2,3,figsize=(20,10),sharey=True)
+# fig.subplots_adjust(bottom=0.1, top=1.0, left=0.08, right=0.95,hspace=0.2,wspace=0.05)
+#
+# axs_=axs.ravel()
+# for ii, salinity in enumerate(salinities):
+#     axs_[ii].set_title('PSU={:.1f}'.format(salinity))
+#     for Twater in Twaters:
+#         aw, bbw = ad.iopw().get_iopw(wl, Twater=Twater,salinity=salinity)
+#         axs_[ii].plot(wl,aw, color=cmap(norm(Twater)))
+# axs[0,0].set_ylabel('$Absorption\ coef.\ (m^{-1})$')
+# axs[1,0].set_ylabel('$Absorption\ coef.\ (m^{-1})$')
+# for i in range(3):
+#     axs[1, i].set_xlabel('$Wavelength\ (nm)$')
+# fig.colorbar(sm, ax=axs,shrink=0.5,label='$Temperature\ (degC)$' , anchor=(0.5,0),location='top')
+#
+# # same figure but in log scale
+# plt.semilogy()
+#
+# plt.figure()
 Twater=15
 
 norm = mpl.colors.Normalize(vmin=0, vmax=80)
@@ -133,28 +135,154 @@ def abg(a_bg_ref, S_bg, wl_ref=440):
     '''
     return a_bg_ref * np.exp(-S_bg * (wl - wl_ref))
 
-aw, bbw = ad.iopw().get_iopw(wl, Twater=Twater,salinity=salinity)
-bb_tot = bbw +0.2
-a_tot= aw + abg(0.1,0.02)
+def theta_air2water(theta,nw=1.333):
+    '''
 
+    :param theta: incident angle in degree
+    :param nw: water refractive index
+    :return:
+    '''
+    sin_sza_w = np.sin(np.radians(theta))/nw
+    return np.degrees(np.arcsin(sin_sza_w))
+
+def DuC(u_ratio,a_coef=[1.03,2.4]):
+    return a_coef[0]*(1+a_coef[1]*u_ratio)**0.5
+
+def DuB(u_ratio,a_coef=[1.04,5.4]):
+    return a_coef[0]*(1+a_coef[1]*u_ratio)**0.5
+
+def lee1999(a_tot,bb_tot,Rbottom,depth,sza,vza=0,Rrs_deep_only=False):
+
+    wl=a_tot.wl.values
+    nw = water_refrac().n_harmel(wl)
+    # spectrally dependent
+    #sza_w = theta_air2water(sza,nw=nw)
+    # set constant for convenience
+    sza_w = theta_air2water(sza,nw=np.mean(nw))
+    vza_w = theta_air2water(vza)
+
+    cos_sza_w = np.cos(np.radians(sza_w))
+    cos_vza_w = np.cos(np.radians(vza_w))
+
+    kappa = a_tot + bb_tot
+    u = bb_tot / kappa
+    rrs_dp = u_to_Rrs(u)
+
+    if Rrs_deep_only:
+        return rrs2Rrs(rrs_dp)
+
+    # Lee et al. 1999, Eq. 9
+    rrs_tot = rrs_dp * (1 - np.exp(-(1 / cos_sza_w + DuC(bb_tot / kappa)/cos_vza_w) * kappa * depth)) + Rbottom/np.pi * np.exp(
+            -(1 / cos_sza_w + DuB(bb_tot / kappa)/cos_vza_w) * kappa * depth)
+
+    # get above water Rrs:
+    return rrs2Rrs(rrs_tot)
 
 # root = os.path.dirname(os.path.abspath(__file__))
 dir = '/home/arserr/shallowat/data/bottom'  #
-dir = './data/bottom'
+dir = './shallowat/data/bottom'
 
 # file from https://doi.pangaea.de/10.1594/PANGAEA.864310
 file = opj(dir, 'MoretonBay_Spectra.nc')
 refl = xr.open_dataset(file)
-kappa = a_tot + bb_tot
-u = bb_tot / kappa
-Rrs = u_to_Rrs(u)
 
-Rbottom = refl.reflectance.isel(name=14).interp(wl=wl)/np.pi
+Rbottom = refl.reflectance.isel(name=-1).interp(wl=wl)
+
+
+depth=2
+sza=30
+vza=10
+
+
+aw, bbw = ad.iopw().get_iopw(wl)#, Twater=Twater,salinity=salinity)
+bb_tot = bbw + 0.005
+a_tot= aw + abg(0.2,0.02)
+
 
 plt.figure()
-Rrs.plot(label='Rrs_dp')
+Rrs_dp = lee1999(a_tot,bb_tot,Rbottom,depth,sza,vza=vza,Rrs_deep_only=True)
+Rrs_dp.plot(label='Rrs_dp')
 Rbottom.plot(label='Rrs_bottom')
-
-(Rrs +Rbottom * np.exp(-(a_tot + bb_tot))).plot(label='Rrs')
+Rrs = lee1999(a_tot,bb_tot,Rbottom,depth,sza,vza=vza)
+Rrs.plot(label='Rrs')
 plt.legend()
 
+#-----------------------------
+# final plots
+#-----------------------------
+size=0.8
+types = ['Average White Sand','Average Zostera muelleri','Brown mud']
+fig, axs = plt.subplots(1,3, figsize=(22, 7.5), sharey=True, sharex=True)
+fig.subplots_adjust(bottom=0.15, top=0.9, left=0.06, right=0.95, hspace=0.12, wspace=0.1)
+# set color value
+cmap = plt.cm.Spectral_r
+norm = mpl.colors.Normalize(vmin=0, vmax=9)
+sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+sm.set_array([])
+for i_ax,type in enumerate(types):
+    Rbottom = refl.reflectance.sel(name=type).interp(wl=wl) / np.pi
+    axs[i_ax].minorticks_on()
+
+    divider = make_axes_locatable(axs[i_ax])
+    axtop = divider.append_axes("top", size=size, pad=0)#, sharex=axs[i_ax])
+    Rbottom.plot(ax=axtop,color='gray')
+    axtop.set_ylabel('')
+    axtop.text(0.01,0.96, '$R_{bottom}$',
+        horizontalalignment='left',
+        verticalalignment='top',
+        transform=axtop.transAxes)
+    axtop.set_title(type)
+    axtop.set_xticklabels([])
+    axtop.set_xlabel('')
+    axtop.minorticks_on()
+    for depth in [0.5,1,2,3,4,5,6,7,8,9]:
+        lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza).plot(ax=axs[i_ax],color=cmap(norm(depth)),label=str(depth)+' m')
+    axs[i_ax].legend(fontsize=12)
+    axs[i_ax].set_xlabel('$Wavelength\ (nm)$')
+    axs[i_ax].set_title('')
+
+axs[0].set_ylabel('$R_{rs}\ (sr^{-1})$')
+
+plt.savefig('./fig/Rrs_simu_bottom_example.png',dpi=300)
+
+#-----------------------------
+# for all bottom reflectances
+#-----------------------------
+
+plt.ioff()
+types=refl.name.values[:-1]
+Ntype= len(types)
+Ncols=4
+Nrows =int(np.ceil(Ntype/Ncols))
+fig, axs_ = plt.subplots(Nrows,Ncols, figsize=(Ncols*6, Nrows*7.5), sharey=True)
+fig.subplots_adjust(bottom=0.1, top=0.95, left=0.06, right=0.95, hspace=0.2, wspace=0.1)
+axs =  axs_.ravel()
+# set color value
+cmap = plt.cm.Spectral_r
+norm = mpl.colors.Normalize(vmin=0, vmax=9)
+sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+sm.set_array([])
+for i_ax,type in enumerate(types):
+    Rbottom = refl.reflectance.sel(name=type).interp(wl=wl) / np.pi
+    axs[i_ax].minorticks_on()
+
+    divider = make_axes_locatable(axs[i_ax])
+    axtop = divider.append_axes("top", size=size, pad=0)#, sharex=axs[i_ax])
+    Rbottom.plot(ax=axtop,color='gray')
+    axtop.set_ylabel('')
+    axtop.text(0.01,0.96, '$R_{bottom}$',
+        horizontalalignment='left',
+        verticalalignment='top',
+        transform=axtop.transAxes)
+    axtop.set_title(type)
+    axtop.set_xticklabels([])
+    axtop.set_xlabel('')
+    axtop.minorticks_on()
+    for depth in [0.5,1,2,3,4,5,6,7,8,9]:
+        lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza).plot(ax=axs[i_ax],color=cmap(norm(depth)),label=str(depth)+' m')
+    axs[i_ax].legend(fontsize=12)
+    axs[i_ax].set_xlabel('$Wavelength\ (nm)$')
+    axs[i_ax].set_title('')
+for i in range(Nrows):
+    axs_[i,0].set_ylabel('$R_{rs}\ (sr^{-1})$')
+plt.savefig('./fig/Rrs_simu_bottom_all_examples.png', dpi=300)

@@ -16,7 +16,7 @@ class rot:
     '''
 
     def __init__(self):
-        file = os.path.join(os.path.dirname(__file__),'rayleigh_bodhaine.txt')
+        file = os.path.join(os.path.dirname(__file__), 'rayleigh_bodhaine.txt')
         data = pd.read_csv(file, skiprows=16, sep=' ', header=None)
         data.columns = ('wl', 'rot', 'dpol')
         self.arr = data.set_index('wl').to_xarray()
@@ -49,8 +49,8 @@ class water_refractive_index:
 
     def __init__(self):
 
-        self.n_mc09 = pd.read_csv(os.path.join(os.path.dirname(__file__),"Max_Chapados_2009_data.txt"), sep=' ').set_index('wl_micron').to_xarray()
-        self.n_hq73 = pd.read_csv(os.path.join(os.path.dirname(__file__),"RefractiveIndex_hale_querry_1973.csv"), sep='\s+').set_index(
+        self.n_mc09 = pd.read_csv(os.path.join(os.path.dirname(__file__), "Max_Chapados_2009_data.txt"), sep=' ').set_index('wl_micron').to_xarray()
+        self.n_hq73 = pd.read_csv(os.path.join(os.path.dirname(__file__), "RefractiveIndex_hale_querry_1973.csv"), sep='\s+').set_index(
             'wl_micron').to_xarray()
 
     def n_K2012(self, wl):

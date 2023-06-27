@@ -1,6 +1,4 @@
-import os
 import numpy as np
-import xarray as xr
 import pandas as pd
 
 import matplotlib.pyplot as plt
@@ -11,7 +9,7 @@ plt.rcParams.update(rc)
 plt.rcParams["font.serif"] = ["Times New Roman"] + plt.rcParams["font.serif"]
 
 import invRrs.auxdata.auxdata as ad
-import data.water_refractive_index.auxdata as water
+import shallowat.data.water_refractive_index.auxdata as water
 
 
 water_data =  pd.read_csv('data/iops/purewater_abs_coefficients_v3.dat',skiprows=4,sep='\t')

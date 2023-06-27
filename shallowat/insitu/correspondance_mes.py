@@ -34,7 +34,7 @@ info_xr = info.to_xarray()
 
 #dff = pd.read_csv('/home/arserr/Documents/MALAIGUE/info_thau34_nov2022.csv', sep=',')
 Rrs_files = glob.glob(opj(datadir,'trios_novembre_2022', 'TH_PR*Rrs.xlsx'))
-ed_files = glob.glob(opj(datadir,'trios_novembre_2022','TH_PR*ed.xlsx'))
+ed_files = glob.glob(opj(datadir,'trios_novembre_2022', 'TH_PR*ed.xlsx'))
 Ls_files = glob.glob(opj(datadir,'trios_novembre_2022', 'TH_PR*Ls.xlsx'))
 Lt_files = glob.glob(opj(datadir,'trios_novembre_2022', 'TH_PR*Lt.xlsx'))
 
