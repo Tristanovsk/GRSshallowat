@@ -20,14 +20,40 @@ plt.rcParams["font.serif"] = ["Times New Roman"] + plt.rcParams["font.serif"]
 
 opj =os.path.join
 
-idir = '/home/arserr/shallowat/shallowat/insitu/data/trios_novembre_2022/'
+print('Choix de la mission : \n 1 : Mission de Novembre \n 2 : Mission de Juin')
+choix=input()
 
-info = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/data/info_thau34_nov2022.csv', sep=',')
-info = info.rename(columns={'Station ID':'ID'})
-info = info.rename(columns={'Visibilité fond' : 'visi_fond'})
-info['ID']=info.ID.str.replace('PR','').astype(int)
-info =info.set_index('ID')
-info_xr = info.to_xarray()
+if choix == '1' :
+    idir='/home/arserr/shallowat/shallowat/insitu/data/novembre_2022/trios_novembre_2022'
+    odir='/home/arserr/shallowat/fig/novembre_2022'
+elif choix == '2' :
+    idir='/home/arserr/shallowat/shallowat/insitu/data/juin_2023/trios_juin_2023'
+    odir='/home/arserr/shallowat/fig/juin_2023'
+else:
+    print('Erreur de choix, veuillez recommencer et choisir 1 ou 2')
+
+if choix == '1':
+
+    info = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/data/novembre_2022/info_thau34_nov2022.csv')
+    info = info.rename(columns={'Station ID': 'ID'})
+    info = info.rename(columns={'Profondeur (m)': 'depth'})
+    info = info.rename(columns={'Visibilité fond': 'visi_fond'})
+    info['ID'] = info.ID.str.replace('PR', '').astype(int)
+    info = info.set_index('ID')
+    info_xr = info.to_xarray()
+
+elif choix == '2':
+
+    info = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/data/juin_2023/info_thau34_jun2023.csv')
+    info = info.rename(columns={'Station ID': 'ID'})
+    info = info.rename(columns={'Profondeur (m)': 'depth'})
+    info = info.rename(columns={'Visibilité fond': 'visi_fond'})
+    info['ID'] = info.ID.str.replace('PR', '').astype(int)
+    info = info.set_index('ID')
+    info_xr = info.to_xarray()
+    surfwater_trios = xr.open_dataset('/home/arserr/shallowat/shallowat/insitu/data/juin_2023/surfwater_trios.nc')
+else:
+    print('Erreur de choix, veuillez recommencer et choisir 1 ou 2')
 
 
 iopw = ad.iopw()
@@ -210,14 +236,15 @@ def Rrs_reader(file, full=False):
 
 # Import des valuers insitu de Rrs_____________________________________________________________________________________________________________________
 
-Rrs_tot = []
-for file in Rrs_files:
-    basename = os.path.basename(file)
-    args = basename.split('_')
-    ID = (int(args[1].replace('PR', '')))
-    Rrs = Rrs_reader(file).assign_coords({'ID': ID})
-    Rrs_tot.append(Rrs)
-Rrs_tot = xr.concat(Rrs_tot, 'ID').sortby('ID')
+if choix=='1' :
+    Rrs_tot = []
+    for file in Rrs_files:
+        basename = os.path.basename(file)
+        args = basename.split('_')
+        ID = (int(args[1].replace('PR', '')))
+        Rrs = Rrs_reader(file).assign_coords({'ID': ID})
+        Rrs_tot.append(Rrs)
+    Rrs_tot = xr.concat(Rrs_tot, 'ID').sortby('ID')
 
 # root = os.path.dirname(os.path.abspath(__file__))
 dir = '/home/arserr/shallowat/data/bottom'  #
@@ -229,7 +256,7 @@ refl = xr.open_dataset(file)
 
 Rbottom = refl.reflectance.isel(name=-1).interp(wl=wl)
 
-depth_stations = [3,2.5,]
+depth_bathy = [2.5,1.5,8.5,4.5,9.0,6.5,4.5,3.0,2.0,1.5]
 sza = 30
 vza = 10
 
@@ -237,37 +264,37 @@ vza = 10
 # -------------------------------------
 # add in situ data here for a_t and bbp
 
-fit = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/cdom_fit_param.csv', sep=',')
+fit = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/cdom_fit_param'+choix+'.csv', sep=',')
 fit = fit.set_index('ID')
 fit = fit.astype(float)
 fit = fit.to_xarray()
 
-bbp_insitu = pd.read_csv('/home/arserr/bbp_mean_per_id.csv', sep=',')
+bbp_insitu = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/bbp_mean'+choix+'.csv', sep=',')
 bbp_insitu = bbp_insitu.set_index('ID')
 bbp_insitu = bbp_insitu.astype(float)
 bbp_insitu = bbp_insitu.to_xarray()
 
-ratio_bbp = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/param_interp_bbp.csv', sep=',')
-ratio_bbp = ratio_bbp.set_index('ID')
-ratio_bbp = ratio_bbp.astype(float)
-ratio_bbp = ratio_bbp.to_xarray()
+# ratio_bbp = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/param_interp_bbp'+choix+'.csv', sep=',')
+# ratio_bbp = ratio_bbp.set_index('ID')
+# ratio_bbp = ratio_bbp.astype(float)
+# ratio_bbp = ratio_bbp.to_xarray()
 
-# plt.figure()
-# for id in fit.ID.values:
-#     a_ref = fit.sel(ID=id).a_cdom440.values
-#     S_ref = fit.sel(ID=id).Scdom.values
-#     bbp_ref = bbp_insitu.sel(ID=id).bbp_mean.values
-#     aw, bbw = ad.iopw().get_iopw(wl, Twater=Twater, salinity=salinity)
-#     bb_tot = bbw + bbp_ref
-#     a_tot = aw + abg(a_ref, S_ref)
-#     plt.figure(str(id))
-#     Rrs_dp = lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza, Rrs_deep_only=True)
-#     Rrs_dp.plot(label='Rrs_dp ID=' + str(id))
-#     Rbottom.plot(label='Rrs_bottom ID=' + str(id))
-#     Rrs = lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza)
-#     Rrs.plot(label='Rrs ID=' + str(id))
-#     plt.legend()
-# aw, bbw = ad.iopw().get_iopw(wl)  # , Twater=Twater,salinity=salinity)
+plt.figure()
+for id in fit.ID.values:
+    a_ref = fit.sel(ID=id).a_cdom440.values
+    S_ref = fit.sel(ID=id).Scdom.values
+    bbp_ref = bbp_insitu.sel(ID=id).bbp_mean.values
+    aw, bbw = ad.iopw().get_iopw(wl, Twater=Twater, salinity=salinity)
+    bb_tot = bbw + bbp_ref
+    a_tot = aw + abg(a_ref, S_ref)
+    plt.figure(str(id))
+    Rrs_dp = lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza, Rrs_deep_only=True)
+    Rrs_dp.plot(label='Rrs_dp ID=' + str(id))
+    Rbottom.plot(label='Rrs_bottom ID=' + str(id))
+    Rrs = lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza)
+    Rrs.plot(label='Rrs ID=' + str(id))
+    plt.legend()
+aw, bbw = ad.iopw().get_iopw(wl)  # , Twater=Twater,salinity=salinity)
 
 # -----------------------------
 # final plots
@@ -369,91 +396,214 @@ ratio_bbp = ratio_bbp.to_xarray()
 # for all bottom reflectances
 # -----------------------------
 
-# plt.ioff()
-# types = refl.name.values[:-1]
-# Ntype = len(types)
-# Ncols = 4
-# Nrows = int(np.ceil(Ntype / Ncols))
-# fig, axs_ = plt.subplots(Nrows, Ncols, figsize=(Ncols * 6, Nrows * 7.5), sharey=True)
-# fig.subplots_adjust(bottom=0.1, top=0.95, left=0.06, right=0.95, hspace=0.2, wspace=0.1)
-# axs = axs_.ravel()
-# # set color value
-# cmap = plt.cm.Spectral_r
-# norm = mpl.colors.Normalize(vmin=0, vmax=9)
-# sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
-# sm.set_array([])
-# for i_ax, type in enumerate(types):
-#     Rbottom = refl.reflectance.sel(name=type).interp(wl=wl)
-#     axs[i_ax].minorticks_on()
-#
-#     divider = make_axes_locatable(axs[i_ax])
-#     axtop = divider.append_axes("top", size=size, pad=0)  # , sharex=axs[i_ax])
-#     Rbottom.plot(ax=axtop, color='gray')
-#     axtop.set_ylabel('')
-#     axtop.text(0.01, 0.96, '$R_{bottom}$',
-#                horizontalalignment='left',
-#                verticalalignment='top',
-#                transform=axtop.transAxes)
-#     axtop.set_title(type)
-#     axtop.set_xticklabels([])
-#     axtop.set_xlabel('')
-#     axtop.minorticks_on()
-#     for depth in [0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9]:
-#         lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza).plot(ax=axs[i_ax], color=cmap(norm(depth)),
-#                                                                   label=str(depth) + ' m')
-#     axs[i_ax].legend(fontsize=12)
-#     axs[i_ax].set_xlabel('$Wavelength\ (nm)$')
-#     axs[i_ax].set_title('')
-# for i in range(Nrows):
-#     axs_[i, 0].set_ylabel('$R_{rs}\ (sr^{-1})$')
-# plt.savefig('./fig/Rrs_simu_bottom_all_examples2.png', dpi=300)
+plt.ioff()
+types = refl.name.values[:-1]
+Ntype = len(types)
+Ncols = 4
+Nrows = int(np.ceil(Ntype / Ncols))
 
-# Comparaison Rrs modèle de Lee et InSitu
-
-for id,Rrs in Rrs_tot.groupby('ID'):
-    if id != 11 :
-        # compute stats
-        Rrs_ = Rrs.median(dim='date')
-        depth=info_xr['Profondeur (m)'].sel(ID=id).values
-        size = 0.8
-        types = ['Average White Sand', 'Average Zostera muelleri', 'Brown mud']
-        fig, axs = plt.subplots(1, 3, figsize=(22, 7.5), sharey=True, sharex=True)
-        fig.subplots_adjust(bottom=0.15, top=0.9, left=0.06, right=0.95, hspace=0.12, wspace=0.1)
-    # set color value
-        cmap = plt.cm.Spectral_r
-        norm = mpl.colors.Normalize(vmin=0, vmax=9)
-        sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
-        sm.set_array([])
-
+# set color value
+cmap = plt.cm.Spectral_r
+norm = mpl.colors.Normalize(vmin=0, vmax=9)
+sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+sm.set_array([])
+for id in surfwater_trios.ID.values :
+    fig, axs_ = plt.subplots(Nrows, Ncols, figsize=(Ncols * 6, Nrows * 7.5), sharey=True)
+    fig.subplots_adjust(bottom=0.1, top=0.95, left=0.06, right=0.95, hspace=0.2, wspace=0.1)
+    axs = axs_.ravel()
+    if info_xr.visi_fond.sel(ID=id).values=='Oui' :
         for i_ax, type in enumerate(types):
+            size = 0.8
             Rbottom = refl.reflectance.sel(name=type).interp(wl=wl)
             axs[i_ax].minorticks_on()
+
             divider = make_axes_locatable(axs[i_ax])
             axtop = divider.append_axes("top", size=size, pad=0)  # , sharex=axs[i_ax])
             Rbottom.plot(ax=axtop, color='gray')
             axtop.set_ylabel('')
             axtop.text(0.01, 0.96, '$R_{bottom}$',
-                   horizontalalignment='left',
-                   verticalalignment='top',
-                   transform=axtop.transAxes)
+                       horizontalalignment='left',
+                       verticalalignment='top',
+                       transform=axtop.transAxes)
             axtop.set_title(type)
             axtop.set_xticklabels([])
             axtop.set_xlabel('')
             axtop.minorticks_on()
+            for depth in [0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9]:
+                lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza).plot(ax=axs[i_ax], color=cmap(norm(depth)),
+                                                                          label=str(depth) + ' m')
+            surfwater_trios.Rrs.sel(ID=id).plot(ax=axs[i_ax], color='black',label = 'In_Situ '+str(info_xr.sel(ID=id).depth.values))
 
-            # depth=5
-            a_ref = fit.sel(ID=id).a_cdom440.values
-            S_ref = fit.sel(ID=id).Scdom.values
-            bbp_ref1 = bbp_insitu.sel(ID=id).bbp_mean.values
-            aw, bbw = ad.iopw().get_iopw(wl, Twater=Twater, salinity=salinity)
-            bb_tot1 = bbw + bbp_ref1
-            a_tot = aw + abg(a_ref, S_ref)
-            lee1999(a_tot, bb_tot1, Rbottom, depth, sza, vza=vza).plot(ax=axs[i_ax], color='black',
-                                                                      label='Lee_1999 '+str(depth)+'m')
-            Rrs_.plot(ax=axs[i_ax], color=cmap(norm(info_xr['Profondeur (m)'].sel(ID=id))),
-                                                                      label='In_Situ '+str(depth)+'m')
-            axs[i_ax].set_xlabel('$Wavelength\ (nm)$')
             axs[i_ax].legend(fontsize=12)
-            plt.suptitle('PR_ID='+str(id))
-        axs[0].set_ylabel('$R_{rs}\ (sr^{-1})$')
-        plt.savefig('./fig/comparaison_Rrs_insitu_model'+str(id)+'.png', dpi=300)
+            axs[i_ax].set_xlabel('$Wavelength\ (nm)$')
+            axs[i_ax].set_title('')
+        for i in range(Nrows):
+            axs_[i, 0].set_ylabel('$R_{rs}\ (sr^{-1})$')
+        plt.savefig('./fig/Rrs_simu_bottom_all_examples2_ID'+str(id)+'png', dpi=300)
+        plt.close()
+
+# Comparaison Rrs modèle de Lee et InSitu pour les points ou le disque de Secchi touche le fond
+
+# if choix=='1' :
+#     for id,Rrs in Rrs_tot.groupby('ID') :
+#         if id != 11 :
+#             # compute stats
+#             Rrs_ = Rrs.median(dim='date')
+#             depth=info_xr['depth'].sel(ID=id).values
+#             size = 0.8
+#             types = ['Average White Sand', 'Average Zostera muelleri', 'Brown mud']
+#             fig, axs = plt.subplots(1, 3, figsize=(22, 7.5), sharey=True, sharex=True)
+#             fig.subplots_adjust(bottom=0.15, top=0.9, left=0.06, right=0.95, hspace=0.12, wspace=0.1)
+#         # set color value
+#             cmap = plt.cm.Spectral_r
+#             norm = mpl.colors.Normalize(vmin=0, vmax=9)
+#             sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+#             sm.set_array([])
+#
+#             for i_ax, type in enumerate(types):
+#                 Rbottom = refl.reflectance.sel(name=type).interp(wl=wl)
+#                 axs[i_ax].minorticks_on()
+#                 divider = make_axes_locatable(axs[i_ax])
+#                 axtop = divider.append_axes("top", size=size, pad=0)  # , sharex=axs[i_ax])
+#                 Rbottom.plot(ax=axtop, color='gray')
+#                 axtop.set_ylabel('')
+#                 axtop.text(0.01, 0.96, '$R_{bottom}$',
+#                        horizontalalignment='left',
+#                        verticalalignment='top',
+#                        transform=axtop.transAxes)
+#                 axtop.set_title(type)
+#                 axtop.set_xticklabels([])
+#                 axtop.set_xlabel('')
+#                 axtop.minorticks_on()
+#
+#                 # depth=5
+#                 a_ref = fit.sel(ID=id).a_cdom440.values
+#                 S_ref = fit.sel(ID=id).Scdom.values
+#                 bbp_ref = bbp_insitu.sel(ID=id).bbp_mean.values
+#                 aw, bbw = ad.iopw().get_iopw(wl, Twater=Twater, salinity=salinity)
+#                 bb_tot = bbw + bbp_ref
+#                 a_tot = aw + abg(a_ref, S_ref)
+#                 # lee1999(a_tot, bb_tot, Rbottom, depth-1.0, sza, vza=vza).plot(ax=axs[i_ax], color='green',
+#                 #                                                           label='Lee_1999 '+str(depth-1)+'m')
+#                 lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza).plot(ax=axs[i_ax], color='black',
+#                                                                              label='Lee_1999 ' + str(depth) + 'm')
+#                 # lee1999(a_tot, bb_tot, Rbottom, depth +1.0, sza, vza=vza).plot(ax=axs[i_ax], color='red',
+#                 #                                                           label='Lee_1999 ' + str(depth +1) + 'm')
+#                 Rrs_.plot(ax=axs[i_ax], color=cmap(norm(info_xr['depth'].sel(ID=id)))),
+#                                                                            label='In_Situ '+str(depth)+'m'
+#                 axs[i_ax].set_xlabel('$Wavelength\ (nm)$')
+#                 axs[i_ax].legend(fontsize=12)
+#                 plt.suptitle('PR_ID='+str(id))
+#             axs[0].set_ylabel('$R_{rs}\ (sr^{-1})$')
+#             plt.savefig('./fig/comparaison_Rrs_insitu_modele'+str(id)+'.png', dpi=300)
+#
+# if choix == '2':
+
+#     for id,Rrs in surfwater_trios.groupby('ID'):
+#         # compute stats
+#         Rrs_ = Rrs.median
+#         depth = info_xr['depth'].sel(ID=id).values
+#         size = 0.8
+#         types = ['Average White Sand', 'Average Zostera muelleri', 'Brown mud']
+#         fig, axs = plt.subplots(1, 3, figsize=(22, 7.5), sharey=True, sharex=True)
+#         fig.subplots_adjust(bottom=0.15, top=0.9, left=0.06, right=0.95, hspace=0.12, wspace=0.1)
+#         # set color value
+#         cmap = plt.cm.Spectral_r
+#         norm = mpl.colors.Normalize(vmin=0, vmax=9)
+#         sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+#         sm.set_array([])
+#
+#         for i_ax, type in enumerate(types):
+#             Rbottom = refl.reflectance.sel(name=type).interp(wl=wl)
+#             axs[i_ax].minorticks_on()
+#             divider = make_axes_locatable(axs[i_ax])
+#             axtop = divider.append_axes("top", size=size, pad=0)  # , sharex=axs[i_ax])
+#             Rbottom.plot(ax=axtop, color='gray')
+#             axtop.set_ylabel('')
+#             axtop.text(0.01, 0.96, '$R_{bottom}$',
+#                         horizontalalignment='left',
+#                         verticalalignment='top',
+#                         transform=axtop.transAxes)
+#             axtop.set_title(type)
+#             axtop.set_xticklabels([])
+#             axtop.set_xlabel('')
+#             axtop.minorticks_on()
+#
+#             # depth=5
+#             a_ref = fit.sel(ID=id).a_cdom440.values
+#             S_ref = fit.sel(ID=id).Scdom.values
+#             bbp_ref = bbp_insitu.sel(ID=id).bbp_mean.values
+#             aw, bbw = ad.iopw().get_iopw(wl, Twater=Twater, salinity=salinity)
+#             bb_tot = bbw + bbp_ref
+#             a_tot = aw + abg(a_ref, S_ref)
+#             lee1999(a_tot, bb_tot, Rbottom, depth - 1.0, sza, vza=vza).plot(ax=axs[i_ax], color='green',
+#                                                                             label='Lee_1999 ' + str(
+#                                                                                 depth - 1) + 'm')
+#             lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza).plot(ax=axs[i_ax], color='black',
+#                                                                        label='Lee_1999 ' + str(depth) + 'm')
+#             lee1999(a_tot, bb_tot, Rbottom, depth + 1.0, sza, vza=vza).plot(ax=axs[i_ax], color='blue',
+#                                                                                label='Lee_1999 ' + str(
+#                                                                                    depth + 1) + 'm')
+#             surfwater_trios.Rrs.sel(ID=id).plot(ax=axs[i_ax], color=cmap(norm(info_xr['depth'].sel(ID=id)))),
+#                                                                        label='In_Situ '+str(depth)+'m'
+#             axs[i_ax].set_xlabel('$Wavelength\ (nm)$')
+#             axs[i_ax].legend(fontsize=12)
+#             plt.suptitle('PR_ID=' + str(id))
+#         axs[0].set_ylabel('$R_{rs}\ (sr^{-1})$')
+#         plt.savefig('./fig/comparaison_Rrs_insitu_modele' + str(id) + '.png', dpi=300)
+
+
+#
+
+
+# # Obtention des Rrs attendus avant exploitation des données trios
+# for id in bbp_insitu.ID.values:
+#     if id != 11 :
+#         # compute stats
+#         depth=info_xr['depth'].sel(ID=id).values
+#         size = 0.8
+#         types = ['Average White Sand', 'Average Zostera muelleri', 'Brown mud']
+#         fig, axs = plt.subplots(1, 3, figsize=(22, 7.5), sharey=True, sharex=True)
+#         fig.subplots_adjust(bottom=0.15, top=0.9, left=0.06, right=0.95, hspace=0.12, wspace=0.1)
+#     # set color value
+#         cmap = plt.cm.Spectral_r
+#         norm = mpl.colors.Normalize(vmin=0, vmax=9)
+#         sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+#         sm.set_array([])
+#
+#         for i_ax, type in enumerate(types):
+#             Rbottom = refl.reflectance.sel(name=type).interp(wl=wl)
+#             axs[i_ax].minorticks_on()
+#             divider = make_axes_locatable(axs[i_ax])
+#             axtop = divider.append_axes("top", size=size, pad=0)  # , sharex=axs[i_ax])
+#             Rbottom.plot(ax=axtop, color='gray')
+#             axtop.set_ylabel('')
+#             axtop.text(0.01, 0.96, '$R_{bottom}$',
+#                    horizontalalignment='left',
+#                    verticalalignment='top',
+#                    transform=axtop.transAxes)
+#             axtop.set_title(type)
+#             axtop.set_xticklabels([])
+#             axtop.set_xlabel('')
+#             axtop.minorticks_on()
+#
+#             # depth=5
+#             a_ref = fit.sel(ID=id).a_cdom440.values
+#             S_ref = fit.sel(ID=id).Scdom.values
+#             bbp_ref = bbp_insitu.sel(ID=id).bbp_mean.values
+#             aw, bbw = ad.iopw().get_iopw(wl, Twater=Twater, salinity=salinity)
+#             bb_tot = bbw + bbp_ref
+#             a_tot = aw + abg(a_ref, S_ref)
+#             lee1999(a_tot, bb_tot, Rbottom, depth-1.0, sza, vza=vza).plot(ax=axs[i_ax], color='green',
+#                                                                       label='Lee_1999 '+str(depth-1)+'m')
+#             lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza).plot(ax=axs[i_ax], color='black',
+#                                                                          label='Lee_1999 ' + str(depth) + 'm')
+#             lee1999(a_tot, bb_tot, Rbottom, depth +1.0, sza, vza=vza).plot(ax=axs[i_ax], color='red',
+#                                                                       label='Lee_1999 ' + str(depth +1) + 'm')
+#             # Rrs_.plot(ax=axs[i_ax], color=cmap(norm(info_xr['Profondeur (m)'].sel(ID=id))),
+#             #                                                           label='In_Situ '+str(depth_b)+'m')
+#             axs[i_ax].set_xlabel('$Wavelength\ (nm)$')
+#             axs[i_ax].legend(fontsize=12)
+#             plt.suptitle('PR_ID='+str(id))
+#         axs[0].set_ylabel('$R_{rs}\ (sr^{-1})$')
+#         plt.savefig(odir+'/comparaison_Rrs_3depth'+str(id)+'.png', dpi=300)

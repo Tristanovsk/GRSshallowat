@@ -15,12 +15,22 @@ import xarray as xr
 import csv
 import scipy.optimize as sc
 
-
-
 opj =os.path.join
 
+print('Choix de la mission : \n 1 : Mission de Novembre \n 2 : Mission de Juin')
+choix=input()
+
+if choix == '1' :
+    idir='/home/arserr/shallowat/shallowat/insitu/data/novembre_2022/cdom_bbp_acs_novembre_2022'
+    odir='/home/arserr/shallowat/shallowat/insitu/fig/NOV_2022'
+elif choix == '2' :
+    idir='/home/arserr/shallowat/shallowat/insitu/data/juin_2023/cdom_bbp_acs_juin_2023'
+    odir='/home/arserr/shallowat/shallowat/insitu/fig/JUN_2023'
+else: 
+    print('Erreur de choix, veuillez recommencer et choisir 1 ou 2')
+
 # Importation des différents de jeux de données des échantillons filtrés récoltés sur l'étang de Thau en Novembre 2022
-idir = '/home/arserr/Documents/MALAIGUE/Data/acdom_novembre_2022'
+# idir = '/home/arserr/shallowat/shallowat/insitu/data/novembre_2022/acdom_novembre_2022'
 
 bbp_files=glob.glob(opj(idir, 'IDpr*_bbp.l2.csv'))
 l2_files_tot = glob.glob(opj(idir, 'IDpr*_acs.l2.csv'))
@@ -98,7 +108,11 @@ for file in l2_files_tot :
     basename = os.path.basename(file)
 
     args = basename.split('_')
-    ID = int(args[0].replace('IDpr', ''))
+    if choix=='1' :
+        ID = int(args[0].replace('IDpr',''))
+    else :
+        ID = int(args[0].replace('IDprTHPR',''))
+           
     arrtot = acs_readertot(file, full=False, wl_common=wl_common)
     # add coord for ID for concatenation
     arrtot = arrtot.assign_coords({'ID': ID})
@@ -169,7 +183,11 @@ for file in l2_files_cdom:
     basename = os.path.basename(file)
 
     args = basename.split('_')
-    ID = int(args[0].replace('IDpr',''))
+    if choix=='1' :
+        ID = int(args[0].replace('IDpr',''))
+    else :
+        ID = int(args[0].replace('IDprTHPR',''))
+        
     # print(basename,ID)
     arrcdom = acs_readercdom(file, full=False, wl_common=wl_common)
     # add coord for ID for concatenation
@@ -205,10 +223,15 @@ def bbp_reader(file,full=True) :
         return xr.merge([bbp_mean,bbp_median,bbp_std])
   
 xarrbbp=[]
+
 for file in bbp_files :
     basename = os.path.basename(file)
     args = basename.split('_')
-    ID = int(args[0].replace('IDpr', ''))
+    if choix=='1' :
+        ID = int(args[0].replace('IDpr',''))
+    else :
+        ID = int(args[0].replace('IDprTHPR',''))
+        
     arr = bbp_reader(file,full=False)
     arr=arr.assign_coords({'ID' : ID})
     xarrbbp.append(arr)
@@ -223,7 +246,7 @@ def func(x,a,b,c) :
     return a*np.exp(-b*(x-440))+c
 
 
-with open('cdom_fit_param.csv', 'w+') as fichier:
+with open('cdom_fit_param'+choix+'.csv', 'w+') as fichier:
     wrt = csv.writer(fichier)
     wrt.writerow(['ID', 'a_cdom440', 'Scdom'])
     for id, xarr_ in xarrcdom.groupby('ID'):
@@ -241,23 +264,22 @@ with open('cdom_fit_param.csv', 'w+') as fichier:
         plt.plot(x, func(x, *popt), c='red', label='a_cdom:{:.3f}\n S_cdom {:.4f}'.format(a_cdom440, Scdom))
         plt.legend()
         plt.suptitle('Fit ID:'+str(id))
-        plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/S_cdom_fit_ID'+str(id))
+        plt.savefig(odir+'/S_cdom_fit_ID'+str(id))
         plt.show()
 
 
 # Tracé de la pente spectrale en focntion de acdom(440)
         
-pente=pd.read_csv('/home/arserr/shallowat/shallowat/insitu/cdom_fit_param.csv', sep=',')
+pente=pd.read_csv('/home/arserr/shallowat/shallowat/insitu/cdom_fit_param'+choix+'.csv', sep=',')
 pente.astype(float)
 a440 = pente.loc[:, 'a_cdom440']
 S = pente.loc[:, 'Scdom']
 numero = pente.loc[:, 'ID']
-
 plt.scatter(a440, S, marker='+',label="Pente spectrale")
 plt.xlabel('a_cdom(440)')
 plt.ylabel('Scdom')
 plt.legend()
-plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/S_cdom')
+plt.savefig(odir+'/S_cdom')
 plt.show()
 
 '_____________________________________________________________________________________________________'
@@ -265,7 +287,7 @@ plt.show()
 
 # Lecture du fichier contenant acdom(440) et Scdom obtenus par le fit exponentiel du code cdom_fit et on le convertit en xarray avec ID pour 
 # coordonnées
-fit = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/cdom_fit_param.csv',sep=',')
+fit = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/cdom_fit_param'+choix+'.csv',sep=',')
 fit = fit.set_index('ID')
 fit = fit.astype(float)
 fit = fit.to_xarray()
@@ -286,13 +308,13 @@ xarr=xr.merge([xarr,b_tot])
 # Tracé des figures absorption, atténuation et diffusion pour l'ensemble des échantillons
 
 xarr.a_tot.plot(hue='ID')
-plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/absoprtion')
+plt.savefig(odir+'/absorption')
 plt.show()
 xarr.c_tot.plot(hue='ID')
-plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/attenuation')
+plt.savefig(odir+'/attenuation')
 plt.show()
 xarr.b_tot.plot(hue='ID')
-plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/diffusion')
+plt.savefig(odir+'/diffusion')
 plt.show()
 
 
@@ -327,8 +349,9 @@ for id in xarr.ID.values :
     plt.legend(loc='lower right',fontsize=8)
     
     plt.suptitle('ID='+str(id))
-    plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/a_b_c_ID'+str(id))
+    plt.savefig(odir+'/a_b_c_ID'+str(id))
     plt.show()
+
 
 
 '_____________________________________________________________________________________________________'
@@ -336,7 +359,7 @@ for id in xarr.ID.values :
 # Tracé des courbes de backscattering 
 
 xarrbbp.bbp.plot(hue='ID',marker='+')
-plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/bbp_all')
+plt.savefig(odir+'/bbp_all')
 plt.show()
 
 
@@ -346,18 +369,47 @@ ratio_diff=[]
 diffusion=xarr.b_tot
 backscattering = xarrbbp.bbp
 
-with open('ratio_diff.csv','w+') as fichier :
+with open('ratio_diff'+choix+'.csv','w+') as fichier :
     wrt=csv.writer(fichier)
-    wrt.writerow(['wl','440.0', '532.0', '650.0'])
+    wrt.writerow(['ID','440.0', '532.0', '650.0'])
     for id in xarr.ID.values :
         ratio=((backscattering.sel(wl=440.0,ID=id).values/diffusion.sel(wl=441.4,ID=id).values)*100,(backscattering.sel(wl=532.0,ID=id).values/diffusion.sel(wl=532.3,ID=id).values)*100,(backscattering.sel(wl=650.0,ID=id).values)/(diffusion.sel(wl=649.8,ID=id).values)*100)
-        ratioID=('ID'+str(id),ratio)
+        ratioID=(id,ratio[0],ratio[1],ratio[2])
         ratio_diff.append(ratio)
         wrt.writerow(ratioID)
         plt.plot([440.0,532.0,650.0],ratio,label=id,marker='.')
         plt.xlabel("Wavelength (nm)")
         plt.ylabel("bbp/btot (%)")
         plt.legend()
-        plt.savefig('/home/arserr/shallowat/shallowat/insitu/plots/ratio_bbp_b_all')
+        plt.savefig(odir+'/ratio_bbp_b_all')
     plt.show()
+
+# fig=plt.figure()
+# for id in xarr.ID.values :
+#     partial=xarr.sel(ID=id)
+#     aref = partial.a_cdom440.values
+#     S = partial.Scdom.values
+#     apart=(partial.a_tot)-(aref*np.exp(-S*(xarr.wl.values-440)))
+#     b_tot=(partial.c_tot)-(partial.a_tot)
+    
+#     plt.subplot(311)
+#     plt.plot(wl_common,partial.a_tot,label="a_tot")
+#     plt.plot(wl_common,partial.a_cdom,label="a_cdom")
+#     plt.plot(wl_common,apart,label="a_part")
+#     plt.tick_params('x', labelbottom=False)
+#     plt.ylabel("Absoprtion")
+#     plt.legend(loc='upper right',fontsize=8)
+    
+    
+#     plt.suptitle('ID='+str(id))
+#     plt.savefig(odir+'/a_b_c_ID'+str(id))
+# plt.show()
+
+with open('bbp_mean'+choix+'.csv','w+') as fichier :
+    wrt=csv.writer(fichier)
+    wrt.writerow(['ID','bbp_mean'])
+    for id in xarr.ID.values :
+        wrt.writerow((id,xarrbbp.sel(ID=id).bbp.mean('wl').values))
+    
+
 

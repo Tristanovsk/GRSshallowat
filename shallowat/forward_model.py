@@ -158,8 +158,8 @@ def lee1999(a_tot,bb_tot,Rbottom,depth,sza,vza=0,Rrs_deep_only=False):
     # spectrally dependent
     #sza_w = theta_air2water(sza,nw=nw)
     # set constant for convenience
-    sza_w = theta_air2water(sza,nw=np.mean(nw))
-    vza_w = theta_air2water(vza)
+    sza_w = theta_air2water(sza,nw=np.mean(nw)) #solar zenith angle underwater
+    vza_w = theta_air2water(vza) #view zenith angle underwater
 
     cos_sza_w = np.cos(np.radians(sza_w))
     cos_vza_w = np.cos(np.radians(vza_w))
@@ -196,6 +196,7 @@ vza=10
 #-------------------------------------
 #-------------------------------------
 # add in situ data here for a_t and bbp
+
 aw, bbw = ad.iopw().get_iopw(wl)#, Twater=Twater,salinity=salinity)
 bb_tot = bbw + 0.005
 a_tot= aw + abg(0.2,0.02)

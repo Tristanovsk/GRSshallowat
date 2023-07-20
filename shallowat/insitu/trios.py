@@ -16,13 +16,28 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 rc = {"font.family": "serif", "mathtext.fontset": "stix", 'font.size': 16, 'axes.labelsize': 18}
 plt.rcParams.update(rc)
 plt.rcParams["font.serif"] = ["Times New Roman"] + plt.rcParams["font.serif"]
+plt.rcParams['axes.facecolor']='white'
 
 
 opj =os.path.join
 
-idir = '/home/arserr/shallowat/shallowat/insitu/data/trios_novembre_2022/'
+print('Choix de la mission : \n 1 : Mission de Novembre \n 2 : Mission de Juin')
+choix=input()
 
-info = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/data/info_thau34_nov2022.csv', sep=',')
+if choix == '1' :
+    idir='/home/arserr/shallowat/shallowat/insitu/data/novembre_2022/trios_novembre_2022'
+    odir='/home/arserr/shallowat/shallowat/insitu/fig/NOV_2022'
+elif choix == '2' :
+    idir='/home/arserr/shallowat/shallowat/insitu/data/juin_2023/trios_juin_2023'
+    odir='/home/arserr/shallowat/shallowat/insitu/fig/JUN_2023'
+else: 
+    print('Erreur de choix, veuillez recommencer et choisir 1 ou 2')
+
+if choix=='1' : 
+    info = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/data/novembre_2022/info_thau34_nov2022.csv', sep=',')
+elif choix=='2' :
+    info = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/data/juin_2023/info_thau34_jun2023.csv', sep=',')
+    
 info = info.rename(columns={'Station ID':'ID'})
 info = info.rename(columns={'Visibilité fond' : 'visi_fond'})
 info['ID']=info.ID.str.replace('PR','').astype(int)

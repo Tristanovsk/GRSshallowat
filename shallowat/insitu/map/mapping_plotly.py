@@ -22,12 +22,12 @@ def plot_map(df, param, title='', ctitle='', filename='', **kwargs):
         go.Scattermapbox(lat=df.lat, lon=df.lon, text=df[param], mode='markers',
 
                            marker=dict(
-                               size=10, color=df[param], opacity=1,
+                               size=15, color=df[param], opacity=1, #cmin=0, cmax=100,
                                # line_width=2,
                                # line_color='grey'
                                colorbar=dict(title_font_size=20,
                                              title=ctitle,
-                                             tickfont=dict(size=18),
+                                             tickfont=dict(size=18)
                                              ),
                               colorscale='spectral_r')
                          ),
@@ -62,16 +62,27 @@ def plot_map(df, param, title='', ctitle='', filename='', **kwargs):
     if filename == '':
         po.plot(fig)
     else:
-        fig.write_image('/home/arserr/shallowat/shallowat/insitu/map/'+filename + '.png')
+        fig.write_image('/home/arserr/shallowat/shallowat/insitu/map/' + filename + '.png')
         # po.plot(fig, filename=filename)
 
 
-dataframe = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/map/params.csv', sep=',',index_col=0)
+dataframe_nov = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/map/params_map_nov.csv', sep=',',index_col=0)
+dataframe_june = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/map/params_map_june.csv', sep=',',index_col=0)
+# dataframe = pd.read_csv('/home/arserr/shallowat/shallowat/insitu/map/params_map_both.csv', sep=',')#index_col=0)
 
-plot_map(dataframe,'a_ref',title='Mission de terrain, Étang de Thau, Nov 2022')
+params_nov=dataframe_nov.columns.to_list()
+params_nov=params_nov[3:]
 
-params=dataframe.columns.to_list()
-params=params[3:]
+params_june=dataframe_june.columns.to_list()
+params_june=params_june[2:]
 
-for p in params :
-    plot_map(dataframe,p,title='Mission de terrain, Étang de Thau, Nov 2022',ctitle=p,filename=p+'_geoloc')
+#for p in params_nov :
+for p in ['TU_mean_FNU'] :
+    plot_map(dataframe_june,p,title='Mission de terrain, Étang de Thau, Juin 2023',ctitle=p,filename=p+'_geoloc')
+        
+    
+    
+    
+    
+    
+    
