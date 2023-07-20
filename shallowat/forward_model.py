@@ -85,6 +85,10 @@ datadir = './data'
 # parameters back_ssa model
 g1 = 0.045
 g2 = 0.08
+# Lee et al. 1999
+g1,g2=0.084,0.17
+# QAA
+g1,g2 = 0.089, 0.125
 g1sq = g1 ** 2
 
   
@@ -117,7 +121,7 @@ def Rrs_to_iops(Rrs, wl_nir_threshold=715):
 
 
 def Rrs_to_u(Rrs):
-    deltas = g1sq - 4 * g2 * Rrs
+    deltas = g1sq + 4 * g2 * Rrs
     # simplification first root is the positive one
     return (-g1 + np.sqrt(deltas)) / (2 * g2)
 
@@ -199,7 +203,7 @@ vza=10
 
 aw, bbw = ad.iopw().get_iopw(wl)#, Twater=Twater,salinity=salinity)
 bb_tot = bbw + 0.005
-a_tot= aw + abg(0.2,0.02)
+a_tot= aw + abg(0.4,0.014)
 
 
 plt.figure()
@@ -239,7 +243,7 @@ for i_ax,type in enumerate(types):
     axtop.set_xlabel('')
     axtop.minorticks_on()
     for depth in [0.5,1,2,3,4,5,6,7,8,9]:
-        lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza).plot(ax=axs[i_ax],color=cmap(norm(depth)),label=str(depth)+' m')
+        lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza,Rrs_deep_only=False).plot(ax=axs[i_ax],color=cmap(norm(depth)),label=str(depth)+' m')
     axs[i_ax].legend(fontsize=12)
     axs[i_ax].set_xlabel('$Wavelength\ (nm)$')
     axs[i_ax].set_title('')
