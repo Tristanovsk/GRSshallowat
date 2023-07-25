@@ -186,10 +186,16 @@ def lee1999(a_tot,bb_tot,Rbottom,depth,sza,vza=0,Rrs_deep_only=False):
 dir = '/home/arserr/shallowat/data/bottom'  #
 dir = './shallowat/data/bottom'
 
+# open in situ data
+xarr = xr.open_dataset('./shallowat/insitu/data/iop_l2_TH_jun2023.nc')
+xarr['bp']  = xarr.c_tot-xarr.a_tot
+
+# open Trios Rrs
+trios = xr.open_dataset('./shallowat/insitu/data/surfwater_trios.nc')
+
 # file from https://doi.pangaea.de/10.1594/PANGAEA.864310
 file = opj(dir, 'MoretonBay_Spectra.nc')
 refl = xr.open_dataset(file)
-
 Rbottom = refl.reflectance.isel(name=-1).interp(wl=wl)
 
 
@@ -200,57 +206,59 @@ vza=10
 #-------------------------------------
 #-------------------------------------
 # add in situ data here for a_t and bbp
+for ID in trios.ID.values:
+    aw, bbw = ad.iopw().get_iopw(wl)#, Twater=Twater,salinity=salinity)
+    bb_tot = bbw + xarr.sel(ID=ID).bp.interp(wl=wl) *0.015
+    a_tot= aw + xarr.sel(ID=ID).a_tot.interp(wl=wl)
+    Rrs_insitu = trios.sel(ID=ID).Rrs
 
-aw, bbw = ad.iopw().get_iopw(wl)#, Twater=Twater,salinity=salinity)
-bb_tot = bbw + 0.005
-a_tot= aw + abg(0.4,0.014)
+    # plt.figure()
+    # Rrs_dp = lee1999(a_tot,bb_tot,Rbottom,depth,sza,vza=vza,Rrs_deep_only=True)
+    # Rrs_dp.plot(label='Rrs_dp')
+    # Rbottom.plot(label='Rrs_bottom')
+    # Rrs = lee1999(a_tot,bb_tot,Rbottom,depth,sza,vza=vza)
+    # Rrs.plot(label='Rrs')
+    # plt.legend()
 
+    #-----------------------------
+    # final plots
+    #-----------------------------
+    size=0.8
+    types = ['Average White Sand','Average Zostera muelleri','Brown mud']
+    fig, axs = plt.subplots(1,3, figsize=(22, 7.65), sharey=True, sharex=True)
+    fig.subplots_adjust(bottom=0.15, top=0.86, left=0.06, right=0.95, hspace=0.12, wspace=0.1)
+    # set color value
+    cmap = plt.cm.Spectral_r
+    norm = mpl.colors.Normalize(vmin=0, vmax=9)
+    sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+    sm.set_array([])
+    for i_ax,type in enumerate(types):
+        Rbottom = refl.reflectance.sel(name=type).interp(wl=wl)
+        axs[i_ax].minorticks_on()
 
-plt.figure()
-Rrs_dp = lee1999(a_tot,bb_tot,Rbottom,depth,sza,vza=vza,Rrs_deep_only=True)
-Rrs_dp.plot(label='Rrs_dp')
-Rbottom.plot(label='Rrs_bottom')
-Rrs = lee1999(a_tot,bb_tot,Rbottom,depth,sza,vza=vza)
-Rrs.plot(label='Rrs')
-plt.legend()
+        divider = make_axes_locatable(axs[i_ax])
+        axtop = divider.append_axes("top", size=size, pad=0)#, sharex=axs[i_ax])
+        Rbottom.plot(ax=axtop,color='gray')
+        axtop.set_ylabel('')
+        axtop.text(0.01,0.96, '$R_{bottom}$',
+            horizontalalignment='left',
+            verticalalignment='top',
+            transform=axtop.transAxes)
+        axtop.set_title(type)
+        axtop.set_xticklabels([])
+        axtop.set_xlabel('')
+        axtop.minorticks_on()
+        for depth in [0.5,1,2,3,4,5,6,7,8,9]:
+            lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza,Rrs_deep_only=False).plot(ax=axs[i_ax],color=cmap(norm(depth)),label=str(depth)+' m')
+        Rrs_insitu.plot(ax=axs[i_ax],c='black',label='in situ',lw=2.5)
+        axs[i_ax].legend(fontsize=12)
+        axs[i_ax].set_xlabel('$Wavelength\ (nm)$')
+        axs[i_ax].set_ylabel('')
+        axs[i_ax].set_title('')
 
-#-----------------------------
-# final plots
-#-----------------------------
-size=0.8
-types = ['Average White Sand','Average Zostera muelleri','Brown mud']
-fig, axs = plt.subplots(1,3, figsize=(22, 7.5), sharey=True, sharex=True)
-fig.subplots_adjust(bottom=0.15, top=0.9, left=0.06, right=0.95, hspace=0.12, wspace=0.1)
-# set color value
-cmap = plt.cm.Spectral_r
-norm = mpl.colors.Normalize(vmin=0, vmax=9)
-sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
-sm.set_array([])
-for i_ax,type in enumerate(types):
-    Rbottom = refl.reflectance.sel(name=type).interp(wl=wl)
-    axs[i_ax].minorticks_on()
-
-    divider = make_axes_locatable(axs[i_ax])
-    axtop = divider.append_axes("top", size=size, pad=0)#, sharex=axs[i_ax])
-    Rbottom.plot(ax=axtop,color='gray')
-    axtop.set_ylabel('')
-    axtop.text(0.01,0.96, '$R_{bottom}$',
-        horizontalalignment='left',
-        verticalalignment='top',
-        transform=axtop.transAxes)
-    axtop.set_title(type)
-    axtop.set_xticklabels([])
-    axtop.set_xlabel('')
-    axtop.minorticks_on()
-    for depth in [0.5,1,2,3,4,5,6,7,8,9]:
-        lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza,Rrs_deep_only=False).plot(ax=axs[i_ax],color=cmap(norm(depth)),label=str(depth)+' m')
-    axs[i_ax].legend(fontsize=12)
-    axs[i_ax].set_xlabel('$Wavelength\ (nm)$')
-    axs[i_ax].set_title('')
-
-axs[0].set_ylabel('$R_{rs}\ (sr^{-1})$')
-
-plt.savefig('./fig/Rrs_simu_bottom_example.png',dpi=300)
+    axs[0].set_ylabel('$R_{rs}\ (sr^{-1})$')
+    plt.suptitle('Station ID '+str(ID))
+    plt.savefig('./fig/Rrs_simu_bottom_ID'+str(ID)+'.png',dpi=300)
 
 #-----------------------------
 # for all bottom reflectances
