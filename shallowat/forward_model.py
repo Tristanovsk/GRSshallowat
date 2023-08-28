@@ -301,3 +301,61 @@ for i_ax,type in enumerate(types):
 for i in range(Nrows):
     axs_[i,0].set_ylabel('$R_{rs}\ (sr^{-1})$')
 plt.savefig('./fig/Rrs_simu_bottom_all_examples.png', dpi=300)
+
+
+
+#-----------------------------
+# with S2 data
+#-----------------------------
+
+types = ['Average White Sand', 'Average Zostera muelleri', 'Brown mud']
+types=refl.name.values[:-1]
+types=[ 'Average Calerpa taxifolia',
+
+'Average White Sand',
+
+       'Average Zostera muelleri', 'Brown mud', 'Dark brown mud',
+
+       'flat - seagrass', 'wet white sand']
+
+def acdom(wl,a,S) :
+    return a*np.exp(-S*(wl-440))
+
+stats = xr.open_dataset('./shallowat/data/s2_thau_Rrs_sand.nc')
+aw, bbw = ad.iopw().get_iopw(wl)#, Twater=Twater,salinity=salinity)
+iop_avg = xarr.mean('ID')
+a_cdom_avg = acdom(wl,iop_avg.a_cdom_440.values,iop_avg.S_cdom.values)
+bb_tot = bbw + iop_avg.bp.interp(wl=wl)*0.015
+a_tot= aw + iop_avg.a_tot.interp(wl=wl)-a_cdom_avg + acdom(wl,0.19,0.017)
+cmap = plt.cm.Spectral_r
+norm = mpl.colors.Normalize(vmin=1, vmax=7)
+sm = mpl.cm.ScalarMappable(norm=norm, cmap=cmap)
+sm.set_array([])
+depth=2.5
+fig, axs = plt.subplots(1, 3, figsize=(18, 5), sharex=True,sharey=True)
+fig.subplots_adjust(bottom=0.15, top=0.95, left=0.1, right=0.95, hspace=0.12, wspace=0.1)
+type = 'Average White Sand'
+
+for iax, (_, group) in enumerate(stats.groupby('time')):
+    date = group.time.dt.date.values
+    axs[0].plot(group.wl, group['median'], label=date)
+Rrs_mean = stats['median'].mean('time')
+Rrs_q25 = stats['median'].quantile(0.25, 'time')
+Rrs_q75 = stats['median'].quantile(0.75, 'time')
+
+axs[1].fill_between(Rrs_mean.wl, Rrs_q25, Rrs_q75, alpha=0.3, color='grey')
+axs[1].plot(Rrs_mean.wl, Rrs_mean, c='k', lw=2)
+for i_ax, type in enumerate(types):
+    Rbottom = refl.reflectance.sel(name=type).interp(wl=wl)
+    lee1999(a_tot, bb_tot, Rbottom, depth, sza, vza=vza, Rrs_deep_only=False).plot(ax=axs[2],
+
+                                                                                   label=type)
+axs[2].plot(Rrs_mean.wl, Rrs_mean, c='k', marker='o',lw=2,label='S2')
+for ii in range(3):
+    axs[ii].axhline(y=0, color='gray', lw=1)
+    axs[ii].set_xlabel('$Wavelength\ (nm)$')
+axs[2].set_title('')
+axs[0].set_ylabel('$R_{rs}\ (sr^{-1})$')
+axs[2].legend(fontsize=10)
+axs[0].legend(fontsize=10)
+plt.savefig('./fig/Rrs_S2_simu_examples.png', dpi=300)
