@@ -1,0 +1,14 @@
+name: shallowat
+channels:
+  - conda-forge
+  - default
+dependencies:
+  - python=3.12
+  - numpy
+  - scipy
+  - pandas
+  - xarray
+  - netcdf4
+  - pip>=20.1  # pip is needed as dependency
+  - pip:
+    - -r requirements.txt

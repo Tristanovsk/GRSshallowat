@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shallowat"
+dynamic = ["version", "dependencies"]
+description = "Remote sensing reflectance of optically shallow waters: forward model and bottom reflectance library"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "T. Harmel", email = "tristan.harmel@gmail.com" }]
+requires-python = ">=3.9"
+keywords = ["ocean color", "remote sensing reflectance", "shallow water", "bathymetry", "bottom reflectance"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+
+[project.urls]
+Homepage = "https://github.com/Tristanovsk/shallowat"
+Documentation = "https://shallowat.readthedocs.io"
+Source = "https://github.com/Tristanovsk/shallowat"
+Changelog = "https://github.com/Tristanovsk/shallowat/blob/master/CHANGELOG.md"
+
+[project.optional-dependencies]
+# convert the original .xlsx spectral library (bottom.moreton_bay_xlsx_to_netcdf)
+excel = ["openpyxl>=3.0"]
+notebooks = ["jupyterlab", "ipywidgets", "openpyxl>=3.0"]
+test = ["pytest"]
+all = ["shallowat[excel,notebooks,test]"]
+
+[tool.setuptools.dynamic]
+version = { attr = "shallowat.__version__" }
+dependencies = { file = ["requirements.txt"] }
+
+[tool.setuptools.packages.find]
+# shallowat.insitu holds the field-campaign processing scripts, not distributed
+include = ["shallowat", "shallowat.data*"]
+
+[tool.setuptools.package-data]
+"shallowat.data" = ["*.nc", "bottom/*.nc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

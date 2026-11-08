@@ -1,0 +1,103 @@
+# shallowat
+
+[![Documentation](https://readthedocs.org/projects/shallowat/badge/?version=latest)](https://shallowat.readthedocs.io/en/latest/)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Tristanovsk/shallowat/blob/master/LICENSE)
+
+**Remote sensing reflectance (Rrs) of optically shallow waters: forward model,
+bottom reflectance library and retrieval of depth and bottom composition.**
+
+shallowat computes the above-water remote sensing reflectance of optically
+shallow waters, where light reflected by the bottom reaches the surface, from
+the inherent optical properties (IOPs) of the water column, the bottom
+reflectance and the depth. It is built on
+[invRrs](https://github.com/Tristanovsk/invRrs) for the optical properties of
+pure seawater and the refractive index of water.
+
+📖 **Documentation:** <https://shallowat.readthedocs.io>
+
+## Features
+
+- **Semi-analytical shallow water model** of Lee et al. (1998, 1999): water
+  column and bottom contributions, with the path elongation factors of the
+  upwelling photons and refracted sun and viewing angles.
+- **Deep water relationship** $r_{rs} = g_0 u + g_1 u^2$ with the coefficients
+  of Gordon et al. (1988), Lee et al. (1999) or the QAA (Lee et al., 2002).
+- **Pure seawater IOPs** corrected for temperature and salinity, from invRrs.
+- **Bottom reflectance library**: 25 spectra of sand, mud, seagrass,
+  macro-algae and cyanobacteria (Moreton Bay, PANGAEA 864310).
+- **Retrieval of depth and bottom composition** (linear mixture of
+  end-members) by bounded least squares, for known IOPs.
+- **Case study**: Thau lagoon (France), in situ IOPs (AC-S), TriOS and
+  Sentinel-2 Rrs.
+
+## Installation
+
+shallowat requires Python >= 3.9 and
+[invRrs](https://github.com/Tristanovsk/invRrs), which is not on PyPI:
+
+```bash
+git clone https://github.com/Tristanovsk/invRrs.git
+pip install -e invRrs
+
+git clone https://github.com/Tristanovsk/shallowat.git
+cd shallowat
+pip install -e .
+```
+
+## Quick start
+
+```python
+import numpy as np
+import xarray as xr
+import shallowat as sw
+
+wl = np.arange(400, 801, 5.)
+
+# IOPs of the water column: pure seawater (invRrs) + CDOM/particles
+a, bb = sw.water_iops(wl, a_nw=0.3 * np.exp(-0.015 * (wl - 440)), bb_p=0.01,
+                      Twater=20, salinity=38)
+
+# bottom reflectance from the spectral library
+rho = sw.load_bottom(wl=wl).reflectance.sel(name='Average White Sand')
+
+model = sw.ShallowWater(sza=30, vza=10)
+depths = [0.5, 1, 2, 5, 10]
+depth = xr.DataArray(depths, coords={'depth': depths})
+Rrs = model.Rrs(a, bb, rho, depth)  # (wl, depth), sr-1
+Rrs_deep = model.Rrs_deep(a, bb)    # optically deep water
+
+# retrieve depth and fractions of sand/seagrass for known IOPs
+em = sw.load_bottom(wl=wl).reflectance.sel(
+    name=['Average White Sand', 'Average Zostera muelleri']).values
+fit = model.fit_depth_bottom(Rrs.sel(depth=2), a, bb, em)
+fit['depth'], fit['fractions']
+```
+
+## Repository layout
+
+| Path | Content |
+| --- | --- |
+| `shallowat/` | the package (`model`, `bottom`, data) |
+| `shallowat/insitu/` | processing scripts of the Thau field campaigns (2022-2023), not distributed |
+| `examples/` | scripts reproducing the figures of `fig/` |
+| `docs/` | Sphinx documentation (Read the Docs) |
+| `tests/` | unit tests (`pytest`) |
+
+## References
+
+- Lee, Z., Carder, K. L., Mobley, C. D., Steward, R. G., & Patch, J. S. (1998).
+  Hyperspectral remote sensing for shallow waters. I. A semianalytical model.
+  *Applied Optics*, 37(27), 6329-6338.
+- Lee, Z., Carder, K. L., Mobley, C. D., Steward, R. G., & Patch, J. S. (1999).
+  Hyperspectral remote sensing for shallow waters. 2. Deriving bottom depths
+  and water properties by optimization. *Applied Optics*, 38(18), 3831-3843.
+- Lee, Z., Carder, K. L., & Arnone, R. A. (2002). Deriving inherent optical
+  properties from water color: a multiband quasi-analytical algorithm for
+  optically deep waters. *Applied Optics*, 41(27), 5755-5772.
+- Roelfsema, C. M., & Phinn, S. R. (2017). Spectral reflectance library of
+  selected biotic and abiotic coral reef features in Heron Reef and Moreton
+  Bay. PANGAEA, https://doi.org/10.1594/PANGAEA.864310
+
+## License
+
+Apache 2.0, see [LICENSE](LICENSE).
