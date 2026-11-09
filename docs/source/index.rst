@@ -18,6 +18,7 @@ Tristanovsk/shallowat documentation
    :caption: Tutorials
 
    tutorials/forward_model
+   tutorials/deep_water_models
    tutorials/thau_lagoon
 
 .. toctree::

@@ -83,6 +83,10 @@ sr\ :sup:`-1`).
    model.deep.B, model.deep.rmse                      # (g1, g2, g3), fit error (sr-1)
    model.set_geometry(sza=45, vza=20, azi=90)         # new geometry, coefficients updated
 
+The tutorial :doc:`tutorials/deep_water_models` compares this relationship
+with those of Gordon et al. (1988), Lee et al. (1999) and the QAA
+(Lee et al., 2002).
+
 Shallow water
 -------------
 

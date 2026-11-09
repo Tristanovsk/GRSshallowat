@@ -4,6 +4,14 @@ All notable changes to shallowat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Documentation
+- Tutorial `deep_water_models`: comparison of the invRrs deep water
+  reflectance with the relationships of Gordon et al. (1988), Lee et al.
+  (1999) and the QAA, as a function of $b_b/a$, of the geometry, for three
+  water types, and impact on shallow water simulations and depth retrieval.
+
 ## [0.3.0] - 2026-11-09
 
 ### Changed
