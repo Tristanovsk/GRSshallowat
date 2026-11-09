@@ -46,7 +46,7 @@ Optional dependencies
      - Packages
    * - ``excel``
      - Convert the original ``.xlsx`` spectral library
-       (:py:func:`shallowat.bottom.moreton_bay_xlsx_to_netcdf`)
+       (:py:func:`shallowat.bottom.build_moreton_bay_library`)
      - openpyxl
    * - ``notebooks``
      - Run the tutorial notebooks

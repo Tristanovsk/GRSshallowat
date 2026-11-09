@@ -23,8 +23,11 @@ pure seawater and the refractive index of water.
 - **Deep water relationship** $r_{rs} = g_0 u + g_1 u^2$ with the coefficients
   of Gordon et al. (1988), Lee et al. (1999) or the QAA (Lee et al., 2002).
 - **Pure seawater IOPs** corrected for temperature and salinity, from invRrs.
-- **Bottom reflectance library**: 25 spectra of sand, mud, seagrass,
-  macro-algae and cyanobacteria (Moreton Bay, PANGAEA 864310).
+- **Bottom reflectance library**: 24 spectra of sand, mud, seagrass,
+  macro-algae and cyanobacteria (Moreton Bay, PANGAEA 864310), spectrally
+  smoothed with a noise-adaptive kernel so that the measurement noise is not
+  propagated into the simulations (original spectra also available), with
+  the metadata of each measurement.
 - **Retrieval of depth and bottom composition** (linear mixture of
   end-members) by bounded least squares, for known IOPs.
 - **Case study**: Thau lagoon (France), in situ IOPs (AC-S), TriOS and

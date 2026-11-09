@@ -26,7 +26,7 @@ Source = "https://github.com/Tristanovsk/shallowat"
 Changelog = "https://github.com/Tristanovsk/shallowat/blob/master/CHANGELOG.md"
 
 [project.optional-dependencies]
-# convert the original .xlsx spectral library (bottom.moreton_bay_xlsx_to_netcdf)
+# convert the original .xlsx spectral library (bottom.build_moreton_bay_library)
 excel = ["openpyxl>=3.0"]
 notebooks = ["jupyterlab", "ipywidgets", "openpyxl>=3.0"]
 test = ["pytest"]

@@ -4,6 +4,30 @@ All notable changes to shallowat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Spectrally smoothed bottom library (`MoretonBay_Spectra.nc`, default of
+  `load_bottom`): Gaussian-weighted local quadratic regression with a
+  wavelength-dependent width (6 nm FWHM from 450 to 850 nm, up to 25-30 nm at
+  the noisy ends), oxygen A-band (753-771 nm) bridged, regular 1 nm grid from
+  350 to 950 nm. It avoids propagating the measurement noise into the
+  simulated Rrs (about 3 times less high-frequency noise in shallow water for
+  the noisiest spectra).
+- Variables `reflectance_noise` (noise estimate of the original spectra) and
+  `smoothing_fwhm`; per-spectrum metadata of the measurements from the
+  original file (location, date, field of view, sample storage...) and
+  `taxon` (corrected spelling) as coordinates; CF/source attributes.
+- `MoretonBay_Spectra_raw.nc` with the original spectra, loaded with
+  `load_bottom(raw=True)`.
+- `bottom.smooth_spectra`, `bottom.fwhm_default`, `bottom.read_moreton_bay_xlsx`,
+  `bottom.build_moreton_bay_library`.
+
+### Changed
+- `bottom.moreton_bay_xlsx_to_netcdf` replaced by `bottom.build_moreton_bay_library`.
+- The exact duplicate `'Average White sand'` is removed from the default library
+  (kept in the raw file).
+
 ## [0.2.0] - 2026-11-08
 
 ### Added

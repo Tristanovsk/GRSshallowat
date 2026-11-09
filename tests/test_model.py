@@ -74,3 +74,39 @@ def test_fit_depth_bottom(model, iops):
     res = model.fit_depth_bottom(Rrs, a, bb, em)
     assert res['depth'] == pytest.approx(3., rel=1e-3)
     np.testing.assert_allclose(res['fractions'], [0.7, 0.3], atol=1e-3)
+
+
+def test_smooth_spectra_preserves_band_and_removes_noise():
+    from shallowat.bottom import smooth_spectra
+    rng = np.random.default_rng(0)
+    x = np.arange(400, 900, 0.69)
+    # smooth continuum with a 20 nm wide absorption band (like Chl-a at 675 nm)
+    truth = 0.1 + 1e-4 * (x - 400) - 0.03 * np.exp(-0.5 * ((x - 675) / (20 / 2.3548)) ** 2)
+    noisy = truth + rng.normal(0, 0.002, x.size)
+    wl_out = np.arange(450, 851, 1.)
+    smoothed, noise = smooth_spectra(x, noisy[None], wl_out, fwhm=6.)
+    ref = np.interp(wl_out, x, truth)
+    # residual noise much lower than the original one (0.002)
+    assert np.sqrt(np.mean((smoothed[0] - ref) ** 2)) < 0.6 * 0.002
+    # band depth kept within 10 %
+    assert abs((smoothed[0] - ref)[wl_out == 675][0]) < 0.003
+    # noise estimate close to the true value
+    assert np.median(noise) == pytest.approx(0.002, rel=0.15)
+
+
+def test_bottom_library_files():
+    smoothed = sw.load_bottom()
+    raw = sw.load_bottom(raw=True)
+    assert 'Average White sand' in raw.name.values
+    assert 'Average White sand' not in smoothed.name.values
+    assert np.all(np.diff(smoothed.wl.values) == 1.)
+    assert smoothed.wl.values[[0, -1]].tolist() == [350., 950.]
+    for var in ('reflectance', 'reflectance_noise', 'smoothing_fwhm'):
+        assert var in smoothed
+    assert (smoothed.reflectance >= 0).all()
+    assert 'PANGAEA.864310' in smoothed.attrs['references']
+    assert str(smoothed.taxon.sel(name='Average Calerpa taxifolia').values) == 'Caulerpa taxifolia'
+    # the smoothed spectra are much less noisy than the original ones
+    r = raw.reflectance.sel(name='Average Halodue univervis').interp(wl=smoothed.wl)
+    s = smoothed.reflectance.sel(name='Average Halodue univervis')
+    assert float(s.diff('wl', 2).sel(wl=slice(400, 450)).std()) < 0.2 * float(r.diff('wl', 2).sel(wl=slice(400, 450)).std())
