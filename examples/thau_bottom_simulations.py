@@ -28,12 +28,13 @@ os.makedirs(odir, exist_ok=True)
 plt.rcParams.update({'font.family': 'serif', 'mathtext.fontset': 'stix', 'font.size': 16, 'axes.labelsize': 18})
 
 wl = np.linspace(350, 950, 601)
-sza, vza = 30, 10
+sza, vza, azi = 30, 10, 135
 depths = [0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 # ratio bbp/bp used to get the particulate backscattering from the AC-S data
 bbp_ratio = 0.015
 
-model = sw.ShallowWater(sza=sza, vza=vza, g='qaa')
+# deep water reflectance from invRrs (grow_pow relationship of bb/a, above water)
+model = sw.ShallowWater(sza=sza, vza=vza, azi=azi)
 bottom = sw.load_bottom(wl=wl)
 
 # in situ IOPs (AC-S) and Rrs (TriOS), June 2023

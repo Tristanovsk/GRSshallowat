@@ -13,10 +13,11 @@ Lee et al. (1998, 1999), in :py:class:`shallowat.model.ShallowWater`.
      A["water IOPs<br/>a, b<sub>b</sub>"] --> M["ShallowWater"]
      B["bottom reflectance ρ"] --> M
      H["depth H"] --> M
-     G["geometry<br/>θ<sub>s</sub>, θ<sub>v</sub>"] --> M
+     G["geometry<br/>θ<sub>s</sub>, θ<sub>v</sub>, φ"] --> M
      M --> R["R<sub>rs</sub> (above water)"]
      W["invRrs<br/>pure seawater a<sub>w</sub>, b<sub>bw</sub>, n<sub>w</sub>"] --> A
      W --> G
+     D["invRrs<br/>deep water R<sub>rs</sub>(b<sub>b</sub>/a, θ<sub>s</sub>, θ<sub>v</sub>, φ)"] --> M
 
 Optical properties of the water column
 --------------------------------------
@@ -40,34 +41,47 @@ albedo are
 Optically deep water
 --------------------
 
-The subsurface remote sensing reflectance of optically deep water is a
-second-order polynomial of :math:`u`:
+The remote sensing reflectance of optically deep water comes from
+`invRrs <https://github.com/Tristanovsk/invRrs>`__
+(:py:class:`shallowat.model.DeepWater`): a saturating power law of the
+ratio of backscattering to absorption :math:`x = b_b/a`
+(``iop_var='bb_a'``, ``model='grow_pow'``)
 
 .. math::
    :label: rrs_deep
 
-   r_{rs}^{dp} = g_0\, u + g_1\, u^2
+   R_{rs}^{dp} = \frac{g_1\, x^{g_3}}{g_2 + x^{g_3}}
 
-.. list-table:: Coefficients available in :py:data:`shallowat.model.G_COEFS`
-   :header-rows: 1
-   :widths: 25 15 15 45
+Its coefficients were fitted on OSOAA vector radiative transfer computations
+of the coupled atmosphere-surface-water system (polarization, rough sea
+surface) for a wide range of turbidity, and are tabulated as a function of
+the sun zenith angle (0-80°), viewing zenith angle (0-62.4°) and relative
+azimuth (0-180°). They are interpolated at the geometry of the
+:py:class:`~shallowat.model.ShallowWater` model, with the root mean square
+error of the fit (``model.deep.rmse``, about 2 × 10\ :sup:`-3` sr\ :sup:`-1`
+above the surface).
 
-   * - Name
-     - :math:`g_0`
-     - :math:`g_1`
-     - Reference
-   * - ``qaa`` (default)
-     - 0.089
-     - 0.125
-     - Lee et al. (2002)
-   * - ``lee1999``
-     - 0.084
-     - 0.17
-     - Lee et al. (1999)
-   * - ``gordon1988``
-     - 0.0949
-     - 0.0794
-     - Gordon et al. (1988)
+The relationship is used **above the surface** (level 0+, ``level=1``,
+default): it includes the transmission through the rough surface computed by
+the radiative transfer, and the shallow water model of Lee et al. reaches
+exactly the invRrs reflectance for large depths. The subsurface
+reflectance needed by the shallow water model is obtained with the inverse
+of the surface transfer (Lee et al., 2002):
+
+.. math::
+
+   r_{rs}^{dp} = \frac{R_{rs}^{dp}}{\eta + \gamma R_{rs}^{dp}}, \qquad \eta = 0.52,\ \gamma = 1.7
+
+The relationship fitted **just below the surface** (level 0-, ``level=0``)
+gives :math:`r_{rs}^{dp}` directly. Use it only if the subsurface reflectance
+is needed: its fit error is about twice larger (median 4 × 10\ :sup:`-3`
+sr\ :sup:`-1`).
+
+.. code-block:: python
+
+   model = sw.ShallowWater(sza=30, vza=10, azi=135)   # level=1 (0+), default
+   model.deep.B, model.deep.rmse                      # (g1, g2, g3), fit error (sr-1)
+   model.set_geometry(sza=45, vza=20, azi=90)         # new geometry, coefficients updated
 
 Shallow water
 -------------
@@ -100,20 +114,23 @@ water column and reflected by the bottom:
 The sun and viewing zenith angles in water, :math:`\theta_w` and
 :math:`\theta_v`, are refracted (Snell's law) with the refractive index of
 seawater at 550 nm (:py:meth:`invRrs.data.water_refractive_index.auxdata.WaterRefractiveIndex.n_harmel`).
-Eq. :eq:`rrs_shallow` tends to Eq. :eq:`rrs_deep` for :math:`H \to \infty`
-and to :math:`\rho/\pi` for :math:`H \to 0`.
+Eq. :eq:`rrs_shallow` tends to the deep water reflectance
+(Eq. :eq:`rrs_deep`) for :math:`H \to \infty` and to :math:`\rho/\pi` for
+:math:`H \to 0`.
 
 Above-water reflectance
 -----------------------
 
-The above-water remote sensing reflectance accounts for the transmission
-through the surface and the internal reflection (Lee et al., 2002):
+The above-water remote sensing reflectance of the shallow water accounts
+for the transmission through the surface and the internal reflection (Lee et
+al., 2002):
 
 .. math::
 
    R_{rs} = \frac{\eta\, r_{rs}}{1 - \gamma\, r_{rs}}, \qquad \eta = 0.52,\ \gamma = 1.7
 
-and :py:func:`shallowat.model.Rrs2rrs` gives the inverse relationship.
+and :py:func:`shallowat.model.Rrs2rrs` gives the inverse relationship
+(used for the invRrs deep water reflectance, see above).
 
 Usage
 -----
@@ -132,7 +149,7 @@ spectrum per depth:
    a, bb = sw.water_iops(wl, a_nw=0.3 * np.exp(-0.015 * (wl - 440)), bb_p=0.01)
    rho = sw.load_bottom(wl=wl).reflectance.sel(name='Average White Sand')
 
-   model = sw.ShallowWater(sza=30, vza=10, g='qaa')
+   model = sw.ShallowWater(sza=30, vza=10, azi=135)
    depths = [0.5, 1, 2, 5, 10]
    depth = xr.DataArray(depths, coords={'depth': depths})
    Rrs = model.Rrs(a, bb, rho, depth)                 # (wl, depth)
@@ -141,9 +158,8 @@ spectrum per depth:
 References
 ----------
 
-- Gordon, H. R., Brown, O. B., Evans, R. H., Brown, J. W., Smith, R. C.,
-  Baker, K. S., & Clark, D. K. (1988). A semianalytic radiance model of ocean
-  color. *Journal of Geophysical Research*, 93(D9), 10909-10924.
+- invRrs, T. Harmel: inversion of the remote sensing reflectance of clear to
+  extremely turbid waters, https://github.com/Tristanovsk/invRrs
 - Lee, Z., Carder, K. L., Mobley, C. D., Steward, R. G., & Patch, J. S. (1998).
   Hyperspectral remote sensing for shallow waters. I. A semianalytical model.
   *Applied Optics*, 37(27), 6329-6338.

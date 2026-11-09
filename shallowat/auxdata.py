@@ -2,7 +2,7 @@
 Pure water optical properties and other ancillary data.
 
 Kept for backward compatibility: the data and classes now come from
-`invRrs <https://invrrs.readthedocs.io>`_ (note the keyword ``Salinity`` of
+`invRrs <https://github.com/Tristanovsk/invRrs>`__ (note the keyword ``Salinity`` of
 :py:meth:`invRrs.data.auxdata.iopw.get_iopw`).
 '''
 

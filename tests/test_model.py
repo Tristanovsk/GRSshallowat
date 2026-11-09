@@ -20,14 +20,37 @@ def model():
 def test_conversions_roundtrip():
     rrs = np.linspace(0.001, 0.05, 20)
     np.testing.assert_allclose(sw.Rrs2rrs(sw.rrs2Rrs(rrs)), rrs)
-    for g in sw.G_COEFS:
-        u = np.linspace(0.01, 0.5, 20)
-        np.testing.assert_allclose(sw.rrs_to_u(sw.u_to_rrs(u, g), g), u)
 
 
-def test_unknown_g():
+def test_deep_water_invRrs(iops):
+    from invRrs.solver import load_lut, LUT_BB_A_FILE
+    a, bb = iops
+    deep = sw.DeepWater(sza=30, vza=0, azi=0, level=1)
+    # coefficients of the invRrs grow_pow relationship (bb/a) at a LUT node
+    g = load_lut(LUT_BB_A_FILE).sel(level=1, model='grow_pow', sza=30, vza=0, azi=0).squeeze()
+    x = (bb / a) ** float(g.g3)
+    np.testing.assert_allclose(deep(a, bb), float(g.g1) * x / (float(g.g2) + x))
+    assert 0 < deep.rmse < 0.01
+    # coordinates of the inputs are kept
+    assert deep(a, bb).dims == ('wl',)
+
+
+def test_deep_water_levels(iops):
+    a, bb = iops
+    m1 = sw.ShallowWater(sza=30, vza=10, level=1)
+    m0 = sw.ShallowWater(sza=30, vza=10, level=0)
+    # above-water reflectance of the two levels agree within the fit errors
+    np.testing.assert_allclose(m0.Rrs_deep(a, bb), m1.Rrs_deep(a, bb), rtol=0.1)
+    np.testing.assert_allclose(m0.rrs_deep(a, bb), m0.deep(a, bb))
+
+
+def test_deep_water_errors():
     with pytest.raises(ValueError):
-        sw.u_to_rrs(0.1, 'foo')
+        sw.DeepWater(level=2)
+    with pytest.raises(ValueError):
+        sw.DeepWater(sza=85)
+    with pytest.raises(ValueError):
+        sw.ShallowWater(vza=70)
 
 
 def test_refraction(model):

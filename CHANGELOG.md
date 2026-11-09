@@ -4,7 +4,26 @@ All notable changes to shallowat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-11-09
+
+### Changed
+- **The optically deep water reflectance now comes from invRrs** (`DeepWater`):
+  relationship `grow_pow` of $b_b/a$ (`iop_var='bb_a'`) fitted on OSOAA vector
+  radiative transfer computations, interpolated at the sun zenith, viewing
+  zenith and relative azimuth angles. It is used above the surface (0+,
+  `level=1`, default) and converted below the surface with `Rrs2rrs`, so that
+  the shallow water model tends exactly to the invRrs reflectance for large
+  depths; the subsurface (0-) relationship is available with `level=0`.
+  The above-water deep water Rrs is about 5-10 % higher than with the former
+  QAA coefficients in the visible.
+- `ShallowWater` takes the relative azimuth `azi` (default 135°) and checks
+  that the geometry is within the invRrs look-up table (sza ≤ 80°, vza ≤ 62.4°).
+- The fit error of the deep water relationship is available as `model.deep.rmse`.
+
+### Removed
+- Literature relationships $r_{rs} = g_0 u + g_1 u^2$: `G_COEFS`
+  (QAA, Lee et al. 1999, Gordon et al. 1988), `u_to_rrs`, `rrs_to_u` and the
+  `g` argument of `ShallowWater`.
 
 ### Added
 - Spectrally smoothed bottom library (`MoretonBay_Spectra.nc`, default of
@@ -23,7 +42,7 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - `bottom.smooth_spectra`, `bottom.fwhm_default`, `bottom.read_moreton_bay_xlsx`,
   `bottom.build_moreton_bay_library`.
 
-### Changed
+### Changed (bottom library)
 - `bottom.moreton_bay_xlsx_to_netcdf` replaced by `bottom.build_moreton_bay_library`.
 - The exact duplicate `'Average White sand'` is removed from the default library
   (kept in the raw file).

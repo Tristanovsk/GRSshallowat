@@ -20,8 +20,10 @@ pure seawater and the refractive index of water.
 - **Semi-analytical shallow water model** of Lee et al. (1998, 1999): water
   column and bottom contributions, with the path elongation factors of the
   upwelling photons and refracted sun and viewing angles.
-- **Deep water relationship** $r_{rs} = g_0 u + g_1 u^2$ with the coefficients
-  of Gordon et al. (1988), Lee et al. (1999) or the QAA (Lee et al., 2002).
+- **Optically deep water reflectance from invRrs**: relationship of $b_b/a$
+  fitted on vector radiative transfer computations (rough surface,
+  polarization), interpolated at the sun and viewing geometry, with its fit
+  error; used above the surface (0+), or below (0-) if needed.
 - **Pure seawater IOPs** corrected for temperature and salinity, from invRrs.
 - **Bottom reflectance library**: 24 spectra of sand, mud, seagrass,
   macro-algae and cyanobacteria (Moreton Bay, PANGAEA 864310), spectrally
@@ -63,7 +65,7 @@ a, bb = sw.water_iops(wl, a_nw=0.3 * np.exp(-0.015 * (wl - 440)), bb_p=0.01,
 # bottom reflectance from the spectral library
 rho = sw.load_bottom(wl=wl).reflectance.sel(name='Average White Sand')
 
-model = sw.ShallowWater(sza=30, vza=10)
+model = sw.ShallowWater(sza=30, vza=10, azi=135)  # geometry of the invRrs deep water model
 depths = [0.5, 1, 2, 5, 10]
 depth = xr.DataArray(depths, coords={'depth': depths})
 Rrs = model.Rrs(a, bb, rho, depth)  # (wl, depth), sr-1
@@ -94,6 +96,7 @@ fit['depth'], fit['fractions']
 - Lee, Z., Carder, K. L., Mobley, C. D., Steward, R. G., & Patch, J. S. (1999).
   Hyperspectral remote sensing for shallow waters. 2. Deriving bottom depths
   and water properties by optimization. *Applied Optics*, 38(18), 3831-3843.
+- invRrs, T. Harmel: https://github.com/Tristanovsk/invRrs
 - Lee, Z., Carder, K. L., & Arnone, R. A. (2002). Deriving inherent optical
   properties from water color: a multiband quasi-analytical algorithm for
   optically deep waters. *Applied Optics*, 41(27), 5755-5772.
