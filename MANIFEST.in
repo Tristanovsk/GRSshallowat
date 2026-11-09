@@ -1,0 +1,5 @@
+include README.md LICENSE CHANGELOG.md requirements.txt
+prune shallowat/insitu
+prune examples
+prune docs
+prune tests

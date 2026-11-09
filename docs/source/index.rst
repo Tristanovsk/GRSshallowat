@@ -1,0 +1,35 @@
+Tristanovsk/shallowat documentation
+===================================
+
+.. include:: _readme.md
+   :parser: myst_parser.sphinx_
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Contents:
+
+   installation
+   model
+   bottom
+   retrieval
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Tutorials
+
+   tutorials/forward_model
+   tutorials/deep_water_models
+   tutorials/thau_lagoon
+
+.. toctree::
+   :maxdepth: 1
+   :caption: About
+
+   changelog
+
+.. toctree::
+   :maxdepth: 3
+   :caption: shallowat API
+   :hidden:
+
+   api

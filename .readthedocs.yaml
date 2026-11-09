@@ -1,0 +1,18 @@
+version: 2
+
+build:
+  os: ubuntu-22.04
+  tools:
+    python: "mambaforge-22.9"
+
+sphinx:
+  configuration: docs/source/conf.py
+  fail_on_warning: false
+
+formats: all
+
+# Dependencies (including Sphinx) come from docs/requirements.txt, installed
+# through the conda environment. The package is imported from the repository
+# (see conf.py) and invRrs, which is not on PyPI, is mocked for autodoc.
+conda:
+  environment: docs/environment.yml

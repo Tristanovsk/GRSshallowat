@@ -1,0 +1,92 @@
+# Changelog
+
+All notable changes to shallowat are documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and the project follows [Semantic Versioning](https://semver.org/).
+
+## [0.3.1] - 2026-11-09
+
+### Documentation
+- Tutorial `deep_water_models`: comparison of the invRrs deep water
+  reflectance with the relationships of Gordon et al. (1988), Lee et al.
+  (1999) and the QAA, as a function of $b_b/a$, of the geometry, for three
+  water types, and impact on shallow water simulations and depth retrieval.
+
+## [0.3.0] - 2026-11-09
+
+### Changed
+- **The optically deep water reflectance now comes from invRrs** (`DeepWater`):
+  relationship `grow_pow` of $b_b/a$ (`iop_var='bb_a'`) fitted on OSOAA vector
+  radiative transfer computations, interpolated at the sun zenith, viewing
+  zenith and relative azimuth angles. It is used above the surface (0+,
+  `level=1`, default) and converted below the surface with `Rrs2rrs`, so that
+  the shallow water model tends exactly to the invRrs reflectance for large
+  depths; the subsurface (0-) relationship is available with `level=0`.
+  The above-water deep water Rrs is about 5-10 % higher than with the former
+  QAA coefficients in the visible.
+- `ShallowWater` takes the relative azimuth `azi` (default 135°) and checks
+  that the geometry is within the invRrs look-up table (sza ≤ 80°, vza ≤ 62.4°).
+- The fit error of the deep water relationship is available as `model.deep.rmse`.
+
+### Removed
+- Literature relationships $r_{rs} = g_0 u + g_1 u^2$: `G_COEFS`
+  (QAA, Lee et al. 1999, Gordon et al. 1988), `u_to_rrs`, `rrs_to_u` and the
+  `g` argument of `ShallowWater`.
+
+### Added
+- Spectrally smoothed bottom library (`MoretonBay_Spectra.nc`, default of
+  `load_bottom`): Gaussian-weighted local quadratic regression with a
+  wavelength-dependent width (6 nm FWHM from 450 to 850 nm, up to 25-30 nm at
+  the noisy ends), oxygen A-band (753-771 nm) bridged, regular 1 nm grid from
+  350 to 950 nm. It avoids propagating the measurement noise into the
+  simulated Rrs (about 3 times less high-frequency noise in shallow water for
+  the noisiest spectra).
+- Variables `reflectance_noise` (noise estimate of the original spectra) and
+  `smoothing_fwhm`; per-spectrum metadata of the measurements from the
+  original file (location, date, field of view, sample storage...) and
+  `taxon` (corrected spelling) as coordinates; CF/source attributes.
+- `MoretonBay_Spectra_raw.nc` with the original spectra, loaded with
+  `load_bottom(raw=True)`.
+- `bottom.smooth_spectra`, `bottom.fwhm_default`, `bottom.read_moreton_bay_xlsx`,
+  `bottom.build_moreton_bay_library`.
+
+### Changed (bottom library)
+- `bottom.moreton_bay_xlsx_to_netcdf` replaced by `bottom.build_moreton_bay_library`.
+- The exact duplicate `'Average White sand'` is removed from the default library
+  (kept in the raw file).
+
+## [0.2.0] - 2026-11-08
+
+### Added
+- Installable package (`pyproject.toml`, `requirements.txt`), Apache-2.0 license.
+- `shallowat.model`: shallow water model of Lee et al. (1998, 1999) as the
+  `ShallowWater` class (`Rrs`, `rrs`, `rrs_components`, `Rrs_deep`,
+  `attenuation`, `bottom_contribution`), with selectable deep water
+  coefficients (`G_COEFS`: QAA, Lee et al. 1999, Gordon et al. 1988).
+- `ShallowWater.fit_depth_bottom`: retrieval of the depth and of the fractions
+  of bottom end-members for known IOPs.
+- `shallowat.water_iops`: total IOPs from pure seawater (invRrs) and
+  non-water components.
+- `shallowat.bottom`: `load_bottom` and `moreton_bay_xlsx_to_netcdf` for the
+  Moreton Bay spectral library.
+- Unit tests, Read the Docs documentation with tutorials.
+
+### Changed
+- Pure (sea)water IOPs and water refractive index now come from
+  [invRrs](https://github.com/Tristanovsk/invRrs); `shallowat.auxdata`
+  re-exports them for backward compatibility. Note the keyword `Salinity` of
+  `iopw.get_iopw` and the update of the pure water absorption (Pope and Fry,
+  1997, reference temperature 22 °C).
+- Scripts moved to `examples/`: `forward_model.py` becomes
+  `thau_bottom_simulations.py` (rewritten with the package),
+  `forward_model_Arthur.py` keeps its original content.
+
+### Fixed
+- Bottom library: the substrate `type` of the spectra was shifted in the
+  netCDF file (e.g. *Calerpa Cupressoides* tagged as seagrass); it is now a
+  coordinate along `name`, rebuilt from the original names.
+
+### Removed
+- Data and modules duplicated from invRrs (`data/iops`, `data/lut`,
+  `data/pigments`, `data/water_refractive_index`) and
+  `bottom_reflectance.py` (replaced by `shallowat.bottom`).
