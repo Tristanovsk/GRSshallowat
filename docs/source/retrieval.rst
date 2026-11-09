@@ -26,8 +26,19 @@ bias of the end-member brightness.
 
 .. code-block:: python
 
+   import numpy as np
+   import shallowat as sw
+
+   wl = np.arange(400, 801, 5.)
+   a, bb = sw.water_iops(wl, a_nw=0.3 * np.exp(-0.015 * (wl - 440)), bb_p=0.01)
+   model = sw.ShallowWater(sza=30, vza=10)
+
    bottom = sw.load_bottom(wl=wl)
    em = bottom.reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri']).values
+
+   # Rrs: measured spectrum on wl (here simulated: 2 m, 70 % sand, 30 % seagrass)
+   Rrs = model.Rrs(a.values, bb.values, 0.7 * em[0] + 0.3 * em[1], 2.)
+
    fit = model.fit_depth_bottom(Rrs, a, bb, em, sigma=0.05 * Rrs + 2e-5)
    fit['depth'], fit['fractions'], fit['Rrs']
 
