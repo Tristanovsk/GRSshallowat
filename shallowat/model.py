@@ -23,6 +23,8 @@ relationship of invRrs fitted on vector radiative transfer computations
 refractive index of water also come from invRrs.
 '''
 
+import functools
+
 import numpy as np
 
 from invRrs.data.auxdata import iopw
@@ -113,6 +115,94 @@ def water_iops(wl, a_nw=0., bb_p=0., Twater=20, salinity=0):
     a = (aw + a_nw).rename('a')
     bb = (bbw + bb_p).rename('bb')
     return a, bb
+
+
+@functools.lru_cache(maxsize=None)
+def _aphy_star(species):
+    from invRrs.utils import data
+    return data().load_iop_phyto(species)[0]
+
+
+def phyto_absorption(wl, species='Bricaud1995'):
+    r'''
+    Chl-a specific absorption coefficient of phytoplankton
+    :math:`a^*_{phy}(\lambda)` (m2 mg-1) of invRrs
+    (:py:meth:`invRrs.utils.data.load_iop_phyto`), interpolated at `wl`.
+
+    :param wl: wavelength (nm), 350 to 800
+    :param species: dataset of invRrs, e.g. 'Bricaud1995' or 'Ciotti2002_Sf03'
+    :return: numpy array on `wl`
+    '''
+    wl = np.asarray(wl, dtype=float)
+    return _aphy_star(species).interp(wl=wl).values
+
+
+def iop_model(wl, chl=1., ag440=0.1, bbp550=0.01, S_g=0.015, Y=1., species='Bricaud1995',
+              Twater=20, salinity=0):
+    r'''
+    Total IOPs of the water column from three parameters (Chl-a, absorption of
+    CDOM and detritus, particulate backscattering), as in the shallow water
+    inversion of Lee et al. (1999):
+
+    .. math::
+
+        a &= a_w + \mathrm{Chl}\, a^*_{phy}(\lambda) + a_{g}(440)\, e^{-S_g(\lambda - 440)} \\
+        b_b &= b_{bw} + b_{bp}(550) \left(\frac{550}{\lambda}\right)^Y
+
+    :param wl: wavelength (nm), 350 to 800
+    :param chl: Chl-a concentration (mg m-3)
+    :param ag440: absorption of CDOM and detritus at 440 nm (m-1)
+    :param bbp550: particulate backscattering at 550 nm (m-1)
+    :param S_g: spectral slope of the CDOM and detritus absorption (nm-1)
+    :param Y: spectral slope of the particulate backscattering
+    :param species: phytoplankton absorption dataset (:func:`phyto_absorption`)
+    :param Twater: water temperature (deg C)
+    :param salinity: salinity (PSU)
+    :return: a, bb (xarray.DataArray on `wl`, m-1)
+    '''
+    wl = np.asarray(wl, dtype=float)
+    a_nw = chl * phyto_absorption(wl, species) + ag440 * np.exp(-S_g * (wl - 440))
+    bb_p = bbp550 * (550 / wl) ** Y
+    return water_iops(wl, a_nw=a_nw, bb_p=bb_p, Twater=Twater, salinity=salinity)
+
+
+def _stick_breaking(v):
+    r'''
+    Fractions :math:`f_i \ge 0` with :math:`\sum f_i = 1` from :math:`n - 1`
+    values :math:`v_i \in [0, 1]`: :math:`f_i = v_i \prod_{j<i} (1 - v_j)`,
+    :math:`f_n = \prod_{j<n} (1 - v_j)`.
+    '''
+    f = np.empty(len(v) + 1)
+    rest = 1.
+    for i, vi in enumerate(v):
+        f[i] = rest * vi
+        rest *= 1. - vi
+    f[-1] = rest
+    return f
+
+
+class _BottomMixture:
+    '''
+    Fitted parameters of a linear mixture of bottom end-members: fractions
+    summing to one (stick-breaking, `sum_to_one=True`) or independent
+    fractions between 0 and 1.
+    '''
+
+    def __init__(self, rho_endmembers, sum_to_one=False):
+        self.rho = np.atleast_2d(np.asarray(rho_endmembers, dtype=float))
+        self.n_em = self.rho.shape[0]
+        self.sum_to_one = sum_to_one
+        n = self.n_em - 1 if sum_to_one else self.n_em
+        # initial values: equal fractions
+        self.x0 = 1. / (self.n_em - np.arange(n)) if sum_to_one else np.full(n, 1. / self.n_em)
+        self.lower = np.zeros(n)
+        self.upper = np.ones(n)
+
+    def fractions(self, x):
+        return _stick_breaking(x) if self.sum_to_one else np.asarray(x)
+
+    def reflectance(self, x):
+        return self.fractions(x) @ self.rho
 
 
 class DeepWater(Rrs_inversion):
@@ -220,6 +310,8 @@ class ShallowWater:
             nw = float(WaterRefractiveIndex().n_harmel(np.array([550.]), temp_C=Twater,
                                                        salinity=salinity)[0])
         self.nw = nw
+        self.Twater = Twater
+        self.salinity = salinity
         self.eta = eta
         self.gamma = gamma
         self.deep = DeepWater(sza=sza, vza=vza, azi=azi, level=level)
@@ -318,14 +410,18 @@ class ShallowWater:
         return rrs_bottom / (rrs_column + rrs_bottom)
 
     def fit_depth_bottom(self, Rrs, a, bb, rho_endmembers, depth_init=2., depth_bounds=(0.01, 30.),
-                         sigma=None):
+                         sigma=None, sum_to_one=False):
         r'''
         Retrieve the depth and the fractions of bottom end-members from an
         above-water remote sensing reflectance, the IOPs of the water column
         being known (bounded least squares, :py:func:`scipy.optimize.least_squares`).
 
         The bottom reflectance is a linear mixture
-        :math:`\rho = \sum_i f_i \rho_i` with :math:`0 \le f_i \le 1`.
+        :math:`\rho = \sum_i f_i \rho_i` with :math:`f_i \ge 0`. With
+        `sum_to_one` (default), :math:`\sum_i f_i = 1`, so that a dark shallow
+        bottom cannot mimic a bright deep one and the depth is better
+        constrained. Otherwise, each :math:`f_i` is independently between 0
+        and 1 (e.g., a single end-member scaled by a brightness factor).
 
         :param Rrs: above-water remote sensing reflectance (sr-1), array on `wl`
         :param a: total absorption coefficient (m-1), array on `wl`
@@ -336,6 +432,7 @@ class ShallowWater:
         :param sigma: uncertainty of `Rrs` to weight the residuals (scalar or
             array); the fit error of the deep water relationship
             (`self.deep.rmse`) is a reasonable lower bound
+        :param sum_to_one: constrain the bottom fractions to sum to one
         :return: dict with `depth`, `fractions`, `Rrs` (fitted) and the scipy
             `result`
         '''
@@ -344,20 +441,97 @@ class ShallowWater:
         Rrs = np.asarray(Rrs, dtype=float)
         a = np.asarray(a, dtype=float)
         bb = np.asarray(bb, dtype=float)
-        rho_em = np.atleast_2d(np.asarray(rho_endmembers, dtype=float))
-        n_em = rho_em.shape[0]
+        mix = _BottomMixture(rho_endmembers, sum_to_one)
         sig = 1. if sigma is None else np.asarray(sigma, dtype=float)
-        valid = np.isfinite(Rrs) & np.isfinite(a) & np.isfinite(bb) & np.all(np.isfinite(rho_em), axis=0)
+        valid = np.isfinite(Rrs) & np.isfinite(a) & np.isfinite(bb) & np.all(np.isfinite(mix.rho), axis=0)
 
         def model(x):
-            return self.Rrs(a, bb, x[1:] @ rho_em, x[0])
+            return self.Rrs(a, bb, mix.reflectance(x[1:]), x[0])
 
         def residual(x):
             res = (model(x) - Rrs) / sig
             return res[valid]
 
-        x0 = np.concatenate([[depth_init], np.full(n_em, 1. / n_em)])
-        lower = np.concatenate([[depth_bounds[0]], np.zeros(n_em)])
-        upper = np.concatenate([[depth_bounds[1]], np.ones(n_em)])
+        x0 = np.concatenate([[depth_init], mix.x0])
+        lower = np.concatenate([[depth_bounds[0]], mix.lower])
+        upper = np.concatenate([[depth_bounds[1]], mix.upper])
         result = least_squares(residual, x0, bounds=(lower, upper))
-        return {'depth': result.x[0], 'fractions': result.x[1:], 'Rrs': model(result.x), 'result': result}
+        return {'depth': result.x[0], 'fractions': mix.fractions(result.x[1:]), 'Rrs': model(result.x),
+                'result': result}
+
+    def fit_iops_depth_bottom(self, Rrs, wl, rho_endmembers, chl_init=1., ag440_init=0.1, bbp550_init=0.01,
+                              depth_init=2., chl_bounds=(0.01, 100.), ag440_bounds=(1e-4, 5.),
+                              bbp550_bounds=(1e-5, 1.), depth_bounds=(0.01, 30.), S_g=0.015, Y=1.,
+                              species='Bricaud1995', sigma=None, sum_to_one=False):
+        r'''
+        Retrieve the IOPs of the water column, the depth and the fractions of
+        bottom end-members from an above-water remote sensing reflectance
+        (Lee et al., 1999). The IOPs are those of :func:`iop_model`: Chl-a,
+        absorption of CDOM and detritus at 440 nm and particulate
+        backscattering at 550 nm (fitted in log10); the spectral slopes `S_g`
+        and `Y` are fixed. The bottom is a mixture of end-members as in
+        :meth:`fit_depth_bottom`. The temperature and salinity of pure water
+        are those of the model.
+
+        Different combinations of IOPs, depth and bottom can give nearly the
+        same Rrs, mostly for deep or dark bottoms: check `result.cost` and, if
+        needed, restart from other initial values.
+
+        :param Rrs: above-water remote sensing reflectance (sr-1), array on `wl`
+        :param wl: wavelength (nm), 350 to 800
+        :param rho_endmembers: bottom reflectances, array of shape (n_endmembers, n_wl)
+        :param chl_init: initial Chl-a (mg m-3)
+        :param ag440_init: initial absorption of CDOM and detritus at 440 nm (m-1)
+        :param bbp550_init: initial particulate backscattering at 550 nm (m-1)
+        :param depth_init: initial depth (m)
+        :param chl_bounds: (min, max) Chl-a (mg m-3)
+        :param ag440_bounds: (min, max) absorption of CDOM and detritus at 440 nm (m-1)
+        :param bbp550_bounds: (min, max) particulate backscattering at 550 nm (m-1)
+        :param depth_bounds: (min, max) depth (m)
+        :param S_g: spectral slope of the CDOM and detritus absorption (nm-1)
+        :param Y: spectral slope of the particulate backscattering
+        :param species: phytoplankton absorption dataset (:func:`phyto_absorption`)
+        :param sigma: uncertainty of `Rrs` to weight the residuals (scalar or array)
+        :param sum_to_one: constrain the bottom fractions to sum to one
+        :return: dict with `chl`, `ag440`, `bbp550`, `depth`, `fractions`, the
+            fitted `a`, `bb` and `Rrs`, and the scipy `result`
+        '''
+        from scipy.optimize import least_squares
+
+        Rrs = np.asarray(Rrs, dtype=float)
+        wl = np.asarray(wl, dtype=float)
+        mix = _BottomMixture(rho_endmembers, sum_to_one)
+        sig = 1. if sigma is None else np.asarray(sigma, dtype=float)
+        # spectral shapes, computed once
+        aw, bbw = iopw().get_iopw(wl, Twater=self.Twater, Salinity=self.salinity)
+        aw, bbw = np.asarray(aw, dtype=float), np.asarray(bbw, dtype=float)
+        aphy = phyto_absorption(wl, species)
+        ag = np.exp(-S_g * (wl - 440))
+        bbp = (550 / wl) ** Y
+        valid = np.isfinite(Rrs) & np.isfinite(aw) & np.isfinite(aphy) & np.all(np.isfinite(mix.rho), axis=0)
+
+        def iops(x):
+            chl, ag440, bbp550 = 10 ** x[:3]
+            return aw + chl * aphy + ag440 * ag, bbw + bbp550 * bbp
+
+        def model(x):
+            a, bb = iops(x)
+            return self.Rrs(a, bb, mix.reflectance(x[4:]), x[3])
+
+        def residual(x):
+            res = (model(x) - Rrs) / sig
+            return res[valid]
+
+        log = np.log10
+        x0 = np.concatenate([log([chl_init, ag440_init, bbp550_init]), [depth_init], mix.x0])
+        lower = np.concatenate([log([chl_bounds[0], ag440_bounds[0], bbp550_bounds[0]]), [depth_bounds[0]],
+                                mix.lower])
+        upper = np.concatenate([log([chl_bounds[1], ag440_bounds[1], bbp550_bounds[1]]), [depth_bounds[1]],
+                                mix.upper])
+        x0 = np.clip(x0, lower, upper)
+        result = least_squares(residual, x0, bounds=(lower, upper), x_scale='jac')
+        a, bb = iops(result.x)
+        chl, ag440, bbp550 = 10 ** result.x[:3]
+        return {'chl': chl, 'ag440': ag440, 'bbp550': bbp550, 'depth': result.x[3],
+                'fractions': mix.fractions(result.x[4:]), 'a': a, 'bb': bb, 'Rrs': model(result.x),
+                'result': result}

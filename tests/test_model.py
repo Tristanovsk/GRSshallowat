@@ -133,3 +133,51 @@ def test_bottom_library_files():
     r = raw.reflectance.sel(name='Average Halodue univervis').interp(wl=smoothed.wl)
     s = smoothed.reflectance.sel(name='Average Halodue univervis')
     assert float(s.diff('wl', 2).sel(wl=slice(400, 450)).std()) < 0.2 * float(r.diff('wl', 2).sel(wl=slice(400, 450)).std())
+
+
+def test_stick_breaking():
+    from shallowat.model import _stick_breaking
+    rng = np.random.default_rng(0)
+    for n in (1, 2, 4):
+        f = _stick_breaking(rng.uniform(size=n))
+        assert f.size == n + 1
+        assert np.all(f >= 0)
+        assert f.sum() == pytest.approx(1.)
+    np.testing.assert_allclose(_stick_breaking([1 / 3, 1 / 2]), [1 / 3, 1 / 3, 1 / 3])
+
+
+def test_fit_depth_bottom_sum_to_one(model, iops):
+    a, bb = iops
+    bottom = sw.load_bottom(wl=wl)
+    em = bottom.reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri', 'Brown mud']).values
+    true_f = np.array([0.5, 0.2, 0.3])
+    Rrs = model.Rrs(a.values, bb.values, true_f @ em, 2.)
+    res = model.fit_depth_bottom(Rrs, a, bb, em, sum_to_one=True)
+    assert res['fractions'].sum() == pytest.approx(1.)
+    assert res['depth'] == pytest.approx(2., rel=1e-3)
+    np.testing.assert_allclose(res['fractions'], true_f, atol=1e-3)
+
+
+def test_iop_model():
+    a, bb = sw.iop_model(wl, chl=2., ag440=0.1, bbp550=0.01, Y=1.5, salinity=35)
+    aw, bbw = sw.water_iops(wl, salinity=35)
+    a_nw = 2. * sw.phyto_absorption(wl) + 0.1 * np.exp(-0.015 * (wl - 440))
+    np.testing.assert_allclose(a - aw, a_nw)
+    np.testing.assert_allclose(bb - bbw, 0.01 * (550 / wl) ** 1.5)
+    assert np.all(sw.phyto_absorption(wl) > 0)
+
+
+@pytest.mark.parametrize('sum_to_one', [False, True])
+def test_fit_iops_depth_bottom(model, sum_to_one):
+    bottom = sw.load_bottom(wl=wl)
+    em = bottom.reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri']).values
+    true_f = np.array([0.6, 0.4])
+    a, bb = sw.iop_model(wl, chl=2., ag440=0.2, bbp550=0.02, Twater=model.Twater, salinity=model.salinity)
+    Rrs = model.Rrs(a.values, bb.values, true_f @ em, 1.5)
+    res = model.fit_iops_depth_bottom(Rrs, wl, em, sum_to_one=sum_to_one)
+    assert res['chl'] == pytest.approx(2., rel=1e-2)
+    assert res['ag440'] == pytest.approx(0.2, rel=1e-2)
+    assert res['bbp550'] == pytest.approx(0.02, rel=1e-2)
+    assert res['depth'] == pytest.approx(1.5, rel=1e-2)
+    np.testing.assert_allclose(res['fractions'], true_f, atol=1e-2)
+    np.testing.assert_allclose(res['Rrs'], Rrs, rtol=1e-4)

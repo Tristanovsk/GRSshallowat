@@ -6,6 +6,20 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `ShallowWater.fit_iops_depth_bottom`: retrieval of the IOPs, the depth and
+  the bottom fractions together (Lee et al., 1999), with the three-parameter
+  IOP model `iop_model` (Chl-a, absorption of CDOM and detritus at 440 nm,
+  particulate backscattering at 550 nm, fitted in log10; fixed slopes `S_g`
+  and `Y`) and the Chl-a specific phytoplankton absorption of invRrs
+  (`phyto_absorption`).
+- `sum_to_one` argument of `fit_depth_bottom` (and `fit_iops_depth_bottom`):
+  constrains the bottom fractions to sum to one (stick-breaking
+  parametrization). Default `False`, results unchanged: on the Thau lagoon
+  spectra, the end-members are brighter than the bottom and the constraint
+  degrades the fits.
+- `ShallowWater.Twater` and `ShallowWater.salinity` attributes.
+
 ### Changed
 - invRrs >= 1.2.0 is required (`invRrs.solver.load_lut`).
 - `DeepWater.set_coef` takes the coefficients from the public attribute `B` of
