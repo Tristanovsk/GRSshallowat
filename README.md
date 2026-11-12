@@ -1,7 +1,7 @@
 # shallowat
 
 [![Documentation](https://readthedocs.org/projects/shallowat/badge/?version=latest)](https://shallowat.readthedocs.io/en/latest/)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Tristanovsk/shallowat/blob/master/LICENSE)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Tristanovsk/shallowat/blob/main/LICENSE)
 
 **Remote sensing reflectance (Rrs) of optically shallow waters: forward model,
 bottom reflectance library and retrieval of depth and bottom composition.**
