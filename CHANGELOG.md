@@ -4,6 +4,13 @@ All notable changes to shallowat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- invRrs >= 1.2.0 is required (`invRrs.solver.load_lut`).
+- `DeepWater.set_coef` takes the coefficients from the public attribute `B` of
+  `invRrs.solver.Rrs_inversion.set_coef` instead of its private `_B_np`.
+
 ## [0.3.1] - 2026-11-09
 
 ### Documentation

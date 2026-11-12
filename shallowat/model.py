@@ -158,11 +158,12 @@ class DeepWater(Rrs_inversion):
         mean square error of the fit (`rmse`, sr-1).
         '''
         super().set_coef(sza=sza, vza=vza, azi=azi)
-        if not np.all(np.isfinite(self._B_np)):
+        # numpy coefficients so that grow_pow keeps the coordinates of its input
+        B = np.asarray(self.B, dtype=float)
+        if not np.all(np.isfinite(B)):
             raise ValueError('geometry outside the invRrs look-up table: sza={}, vza={}, azi={} '
                              '(sza 0-80, vza 0-62.4, azi 0-180 deg)'.format(sza, vza, azi))
-        # numpy coefficients so that grow_pow keeps the coordinates of its input
-        self.B = self._B_np
+        self.B = B
         self.sza, self.vza, self.azi = sza, vza, azi
         #: root mean square error of the fitted relationship (sr-1)
         self.rmse = float(self._rmse_lut.interp(sza=sza, vza=vza, azi=azi))
