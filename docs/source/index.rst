@@ -22,6 +22,12 @@ Tristanovsk/shallowat documentation
    tutorials/thau_lagoon
 
 .. toctree::
+   :maxdepth: 2
+   :caption: Research (prototypes)
+
+   tutorials/research/vertical_profiles
+
+.. toctree::
    :maxdepth: 1
    :caption: About
 

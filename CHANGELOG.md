@@ -18,6 +18,15 @@ and the project follows [Semantic Versioning](https://semver.org/).
   results identical within the solver tolerance).
 - `iop_model` and `water_iops` are ~2x faster, `fit_iops_depth_bottom` ~2x.
 
+### Documentation
+- Tutorial `forward_model`: bottom fractions summing to one, and retrieval of
+  the IOPs, depth and bottom (`fit_iops_depth_bottom`) on simulated spectra.
+- Tutorial `thau_lagoon`: retrieval of the IOPs, depth and bottom from the
+  TriOS spectra, compared with the in situ IOPs.
+- Retrieval page: fixed the `fit_iops_depth_bottom` example (it reused `Rrs`
+  on another wavelength grid) and corrected the reduction of the scatter of
+  the fractions with `sum_to_one` (2 to 4, not 3 to 6).
+
 ## [0.4.0] - 2026-11-13
 
 ### Added

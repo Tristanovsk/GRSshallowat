@@ -30,8 +30,9 @@ With ``sum_to_one=True``, the fractions are constrained to
 :math:`\sum_i f_i = 1` (parametrized by stick-breaking, so that the bounds of
 the least squares are enough). A dark shallow bottom can then no longer mimic
 a bright deep one, which tightens the retrieval when the end-members are
-representative of the bottom (on simulated spectra, the scatter of the
-fractions is divided by 3 to 6), but degrades it when they are too bright.
+representative of the bottom (on the simulated spectra of
+:doc:`tutorials/forward_model`, the scatter of the fractions is divided by 2
+to 4 with two end-members), but degrades it when they are too bright.
 
 .. code-block:: python
 
@@ -80,11 +81,10 @@ together with :math:`H` and the bottom fractions.
 
 .. code-block:: python
 
-   wl = np.arange(400, 751, 5.)
-   em = sw.load_bottom(wl=wl).reflectance.sel(
-       name=['Average White Sand', 'Average Zostera muelleri']).values
+   # same Rrs, wl, em and model as above; wavelengths above 750 nm left out
+   Rrs_fit = np.where(wl <= 750, Rrs, np.nan)
 
-   fit = model.fit_iops_depth_bottom(Rrs, wl, em, sigma=0.05 * Rrs + 2e-5)
+   fit = model.fit_iops_depth_bottom(Rrs_fit, wl, em, sigma=0.05 * Rrs + 2e-5)
    fit['chl'], fit['ag440'], fit['bbp550'], fit['depth'], fit['fractions']
 
 .. note::
@@ -94,7 +94,8 @@ together with :math:`H` and the bottom fractions.
    ``fit['result'].cost`` between several initial values (``depth_init``,
    ``chl_init``). With a single slope, Chl and :math:`a_g(440)` are weakly
    separated: their sum, the non-water absorption, is better retrieved than
-   each of them. On the TriOS spectra of the Thau lagoon (450-700 nm),
+   each of them (:doc:`tutorials/forward_model`). On the TriOS spectra of the
+   Thau lagoon (450-700 nm, :doc:`tutorials/thau_lagoon`),
    :math:`a_{nw}(440)` and :math:`b_{bp}(550)` agree with the in situ values
    (with :math:`b_{bp} = 0.015\, b_p`) within 25 % and 40 % at six of the ten
    stations, and are overestimated at the four others.
