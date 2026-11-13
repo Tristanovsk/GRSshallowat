@@ -24,8 +24,10 @@ refractive index of water also come from invRrs.
 '''
 
 import functools
+import threading
 
 import numpy as np
+from scipy.interpolate import RegularGridInterpolator
 
 from invRrs.data.auxdata import iopw
 from invRrs.data.water_refractive_index.auxdata import WaterRefractiveIndex
@@ -93,6 +95,21 @@ def Du(u, coef):
     return coef[0] * (1 + coef[1] * u) ** 0.5
 
 
+@functools.lru_cache(maxsize=None)
+def _iopw():
+    # tables of pure (sea)water read once per process (iopw() reads several csv files)
+    return iopw()
+
+
+_iopw_lock = threading.Lock()
+
+
+def _pure_water(wl, Twater, salinity):
+    # get_iopw stores its results as attributes of the shared iopw instance
+    with _iopw_lock:
+        return _iopw().get_iopw(wl, Twater=Twater, Salinity=salinity)
+
+
 def water_iops(wl, a_nw=0., bb_p=0., Twater=20, salinity=0):
     r'''
     Total absorption and backscattering coefficients of the water column,
@@ -111,7 +128,7 @@ def water_iops(wl, a_nw=0., bb_p=0., Twater=20, salinity=0):
     :return: a, bb (xarray.DataArray on `wl`, m-1)
     '''
     wl = np.asarray(wl, dtype=float)
-    aw, bbw = iopw().get_iopw(wl, Twater=Twater, Salinity=salinity)
+    aw, bbw = _pure_water(wl, Twater, salinity)
     a = (aw + a_nw).rename('a')
     bb = (bbw + bb_p).rename('bb')
     return a, bb
@@ -181,6 +198,25 @@ def _stick_breaking(v):
     return f
 
 
+def _stick_breaking_jac(v):
+    r'''
+    Jacobian :math:`\partial f_i / \partial v_k` of :func:`_stick_breaking`,
+    array of shape (n, n - 1); computed with products (no division by
+    :math:`1 - v_k`, which can be zero at the bounds).
+    '''
+    v = np.asarray(v, dtype=float)
+    n = len(v)
+    J = np.zeros((n + 1, n))
+    for k in range(n):
+        others = 1. - v
+        others[k] = 1.
+        cp = np.concatenate([[1.], np.cumprod(others)])  # cp[i] = prod_{j<i, j!=k} (1 - v_j)
+        J[k, k] = cp[k]
+        J[k + 1:n, k] = -v[k + 1:] * cp[k + 1:n]
+        J[n, k] = -cp[n]
+    return J
+
+
 class _BottomMixture:
     '''
     Fitted parameters of a linear mixture of bottom end-members: fractions
@@ -203,6 +239,25 @@ class _BottomMixture:
 
     def reflectance(self, x):
         return self.fractions(x) @ self.rho
+
+    def fractions_jac(self, x):
+        '''Jacobian of the fractions with respect to the parameters, (n_em, n_param).'''
+        return _stick_breaking_jac(x) if self.sum_to_one else np.eye(self.n_em)
+
+
+@functools.lru_cache(maxsize=None)
+def _deep_lut(level, model):
+    '''
+    Look-up table of the invRrs deep water relationship at `level` and the
+    trilinear interpolator of its fit error on (sza, vza, azi), same values as
+    ``rmse.interp(sza=, vza=, azi=)`` and NaN outside the grid. Shared by all
+    the :class:`DeepWater` instances.
+    '''
+    lut = load_lut(LUT_BB_A_FILE).sel(level=level).squeeze()
+    rmse = lut.rmse.sel(model=model).transpose('sza', 'vza', 'azi')
+    rmse_interp = RegularGridInterpolator((rmse.sza.values, rmse.vza.values, rmse.azi.values),
+                                          rmse.values, bounds_error=False, fill_value=np.nan)
+    return lut, rmse_interp
 
 
 class DeepWater(Rrs_inversion):
@@ -236,9 +291,7 @@ class DeepWater(Rrs_inversion):
         if level not in (0, 1):
             raise ValueError('level must be 0 (0-) or 1 (0+), got {!r}'.format(level))
         self.level = level
-        lut = load_lut(LUT_BB_A_FILE).sel(level=level).squeeze()
-        self.lut_coef = lut
-        self._rmse_lut = lut.rmse.sel(model=self.model)
+        self.lut_coef, self._rmse_interp = _deep_lut(level, self.model)
         self.set_coef(sza=sza, vza=vza, azi=azi)
 
     def set_coef(self, sza=30., vza=0., azi=135.):
@@ -256,7 +309,7 @@ class DeepWater(Rrs_inversion):
         self.B = B
         self.sza, self.vza, self.azi = sza, vza, azi
         #: root mean square error of the fitted relationship (sr-1)
-        self.rmse = float(self._rmse_lut.interp(sza=sza, vza=vza, azi=azi))
+        self.rmse = float(self._rmse_interp([sza, vza, azi])[0])
 
     def __call__(self, a, bb):
         '''
@@ -316,7 +369,7 @@ class ShallowWater:
         self.gamma = gamma
         self.deep = DeepWater(sza=sza, vza=vza, azi=azi, level=level)
         self.level = level
-        self.set_geometry(sza, vza, azi)
+        self._set_angles(sza, vza, azi)
 
     def set_geometry(self, sza, vza=0., azi=135.):
         '''
@@ -324,6 +377,9 @@ class ShallowWater:
         the refracted angles and the coefficients of the deep water relationship.
         '''
         self.deep.set_coef(sza=sza, vza=vza, azi=azi)
+        self._set_angles(sza, vza, azi)
+
+    def _set_angles(self, sza, vza, azi):
         self.sza, self.vza, self.azi = sza, vza, azi
         self.sza_w = theta_air2water(sza, self.nw)
         self.vza_w = theta_air2water(vza, self.nw)
@@ -448,14 +504,37 @@ class ShallowWater:
         def model(x):
             return self.Rrs(a, bb, mix.reflectance(x[1:]), x[0])
 
+        # the IOPs are fixed: deep water reflectance and attenuations computed
+        # once, on the valid wavelengths
+        rrs_dp = self.rrs_deep(a, bb)[valid]
+        K_C, K_B = (K[valid] for K in self.attenuation(a, bb))
+        rho_pi = mix.rho[:, valid] / np.pi
+        Rrs_v = Rrs[valid]
+        sig_v = np.broadcast_to(sig, Rrs.shape)[valid]
+        eta, gamma = self.eta, self.gamma
+
+        def terms(x):
+            T_C, T_B = np.exp(-K_C * x[0]), np.exp(-K_B * x[0])
+            bottom = mix.fractions(x[1:]) @ rho_pi
+            rrs = rrs_dp * (1 - T_C) + bottom * T_B
+            return rrs, T_C, T_B, bottom
+
         def residual(x):
-            res = (model(x) - Rrs) / sig
-            return res[valid]
+            rrs = terms(x)[0]
+            return (eta * rrs / (1 - gamma * rrs) - Rrs_v) / sig_v
+
+        def jacobian(x):
+            # analytic derivatives of rrs2Rrs(rrs(depth, fractions)) / sigma
+            rrs, T_C, T_B, bottom = terms(x)
+            dRrs_drrs = eta / (1 - gamma * rrs) ** 2 / sig_v
+            d_depth = rrs_dp * K_C * T_C - K_B * bottom * T_B
+            d_param = (mix.fractions_jac(x[1:]).T @ rho_pi) * T_B  # (n_param, n_wl)
+            return dRrs_drrs[:, None] * np.column_stack([d_depth, d_param.T])
 
         x0 = np.concatenate([[depth_init], mix.x0])
         lower = np.concatenate([[depth_bounds[0]], mix.lower])
         upper = np.concatenate([[depth_bounds[1]], mix.upper])
-        result = least_squares(residual, x0, bounds=(lower, upper))
+        result = least_squares(residual, x0, jac=jacobian, bounds=(lower, upper))
         return {'depth': result.x[0], 'fractions': mix.fractions(result.x[1:]), 'Rrs': model(result.x),
                 'result': result}
 
@@ -503,7 +582,7 @@ class ShallowWater:
         mix = _BottomMixture(rho_endmembers, sum_to_one)
         sig = 1. if sigma is None else np.asarray(sigma, dtype=float)
         # spectral shapes, computed once
-        aw, bbw = iopw().get_iopw(wl, Twater=self.Twater, Salinity=self.salinity)
+        aw, bbw = _pure_water(wl, self.Twater, self.salinity)
         aw, bbw = np.asarray(aw, dtype=float), np.asarray(bbw, dtype=float)
         aphy = phyto_absorption(wl, species)
         ag = np.exp(-S_g * (wl - 440))

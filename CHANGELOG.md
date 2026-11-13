@@ -4,6 +4,20 @@ All notable changes to shallowat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Performance
+- The pure (sea)water IOP tables of invRrs are read once per process instead
+  of at every call of `water_iops`, `iop_model` and `fit_iops_depth_bottom`.
+- `DeepWater.set_coef` interpolates the fit error `rmse` with a trilinear
+  interpolator built once per level (same values as `xarray.interp`), and
+  `ShallowWater` no longer sets the geometry twice at creation:
+  `set_geometry` is ~8x faster, `ShallowWater()` ~3x.
+- `fit_depth_bottom` computes the deep water reflectance and the attenuations
+  once (the IOPs are fixed) and uses the analytic Jacobian (~1.5-2x faster;
+  results identical within the solver tolerance).
+- `iop_model` and `water_iops` are ~2x faster, `fit_iops_depth_bottom` ~2x.
+
 ## [0.4.0] - 2026-11-13
 
 ### Added

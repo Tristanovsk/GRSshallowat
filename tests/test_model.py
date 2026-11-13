@@ -181,3 +181,66 @@ def test_fit_iops_depth_bottom(model, sum_to_one):
     assert res['depth'] == pytest.approx(1.5, rel=1e-2)
     np.testing.assert_allclose(res['fractions'], true_f, atol=1e-2)
     np.testing.assert_allclose(res['Rrs'], Rrs, rtol=1e-4)
+
+
+def test_stick_breaking_jac():
+    from scipy.optimize import approx_fprime
+    from shallowat.model import _stick_breaking, _stick_breaking_jac
+    rng = np.random.default_rng(1)
+    for v in (rng.uniform(size=1), rng.uniform(size=3), np.array([0.3, 1., 0.5]), np.array([0., 0.4])):
+        J = _stick_breaking_jac(v)
+        J_fd = np.array([approx_fprime(v, lambda x, i=i: _stick_breaking(x)[i], 1e-7) for i in range(v.size + 1)])
+        np.testing.assert_allclose(J, J_fd, atol=1e-6)
+
+
+@pytest.mark.parametrize('sum_to_one', [False, True])
+def test_fit_depth_bottom_jacobian(model, iops, sum_to_one):
+    # analytic Jacobian of the residuals == finite differences of the forward model
+    from shallowat.model import _BottomMixture
+    a, bb = iops
+    em = sw.load_bottom(wl=wl).reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri',
+                                                     'Brown mud']).values
+    Rrs = model.Rrs(a.values, bb.values, np.array([0.5, 0.2, 0.3]) @ em, 2.) * (1 + 0.02 * np.sin(wl / 9))
+    sigma = 1e-4 * (1 + wl / 800)
+    res = model.fit_depth_bottom(Rrs, a, bb, em, sigma=sigma, sum_to_one=sum_to_one)
+    mix = _BottomMixture(em, sum_to_one)
+    x = res['result'].x
+    J_fd = np.empty((wl.size, x.size))
+    for k in range(x.size):
+        h = np.zeros_like(x)
+        h[k] = 1e-6
+        f = [model.Rrs(a.values, bb.values, mix.reflectance(y[1:]), y[0]) / sigma for y in (x + h, x - h)]
+        J_fd[:, k] = (f[0] - f[1]) / 2e-6
+    np.testing.assert_allclose(res['result'].jac, J_fd, rtol=1e-5, atol=1e-6 * np.abs(J_fd).max())
+
+
+def test_deep_water_rmse_interpolation():
+    # fast interpolator of the fit error == xarray interpolation of the LUT
+    from invRrs.solver import load_lut, LUT_BB_A_FILE
+    for level in (0, 1):
+        rmse = load_lut(LUT_BB_A_FILE).sel(level=level).squeeze().rmse.sel(model='grow_pow')
+        deep = sw.DeepWater(level=level)
+        for sza, vza, azi in [(0, 0, 0), (33.3, 17.1, 97.), (80, 62.3, 180)]:
+            deep.set_coef(sza=sza, vza=vza, azi=azi)
+            assert deep.rmse == pytest.approx(float(rmse.interp(sza=sza, vza=vza, azi=azi)), rel=1e-12)
+
+
+def test_set_geometry_matches_new_model():
+    m = sw.ShallowWater(sza=30, vza=10)
+    m.set_geometry(50, 20, 60)
+    ref = sw.ShallowWater(sza=50, vza=20, azi=60)
+    np.testing.assert_array_equal(m.deep.B, ref.deep.B)
+    assert (m.deep.rmse, m.mu_s, m.mu_v) == (ref.deep.rmse, ref.mu_s, ref.mu_v)
+
+
+def test_pure_water_cached():
+    # pure water tables read once and shared; results identical to a fresh invRrs iopw
+    from invRrs.data.auxdata import iopw
+    from shallowat.model import _iopw
+    a1, _ = sw.water_iops(wl, Twater=12, salinity=30)
+    a2, bb2 = sw.water_iops(wl + 1, Twater=25, salinity=0)
+    assert _iopw.cache_info().currsize == 1
+    aw, bbw = iopw().get_iopw(wl + 1, Twater=25, Salinity=0)
+    np.testing.assert_array_equal(a2, aw)
+    np.testing.assert_array_equal(bb2, bbw)
+    assert not np.allclose(a1.values, a2.values)
