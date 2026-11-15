@@ -6,6 +6,44 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Deep water relationships of invRrs fitted on reflectances normalized by the
+  downwelling irradiance, with an illumination term $(1 + c f_d)$:
+  `DeepWater(model='poly2_fd')` (polynomial of $u = b_b/(a+b_b)$) and
+  `model='grow_pow_k_fd'` (saturating power law of $x_k = b_b/(a + k\,a_{sed})$,
+  `a_sed` argument of `DeepWater.__call__`), also through
+  `ShallowWater(model=...)`. $f_d$, the diffuse fraction of the downwelling
+  irradiance, is the table of invRrs for the atmosphere of the simulations at
+  the sun zenith angle (`DeepWater.diffuse_fraction`), or given with `fd`.
+  These models need the wavelengths: IOPs as `xarray.DataArray` with a `wl`
+  coordinate, or the new `wl` argument of `rrs_deep`, `Rrs_deep`,
+  `rrs_components`, `rrs`, `Rrs`, `bottom_contribution` and
+  `fit_depth_bottom` (`fit_iops_depth_bottom` passes its own). Coefficients and
+  illumination factor identical to those of `invRrs.solver.Rrs_inversion`.
+  The default stays `model='grow_pow'`, whose reflectance (simulations
+  normalized at the top of the atmosphere) includes the atmospheric
+  transmittance of the simulations: for a moderately absorbing water
+  (sza 30°, vza 10°), `poly2_fd` differs from it by +0.5 % at 400 nm, -3 % at
+  550 nm and -7 % at 650 nm, `grow_pow_k_fd` by +15 %, +8 % and +4 %.
+- `DeepWater.c` (illumination coefficient) and `DeepWater.illumination(wl)`.
+
+### Changed
+- invRrs >= 1.3.2 is required; the models `poly2_fd` and `grow_pow_k_fd` need
+  the Ed-normalized coefficient LUT of invRrs (after 1.3.2, commit 84f60e8).
+- `DeepWater` interpolates the coefficients and the fit error with its own
+  trilinear interpolator (same values as `xarray.interp`) instead of
+  `invRrs.solver.Rrs_inversion.set_coef`, so that it no longer depends on the
+  private attributes of the invRrs solver.
+
+### Fixed
+- **Changes results for `level=0`:** the coefficients of the relationship
+  below the surface are tabulated against the viewing angle in water
+  (convention of invRrs, `set_coef(vza_air=True)`): `DeepWater` and
+  `ShallowWater` now refract the viewing angle with `nw` for `level=0`,
+  instead of using the angle in air. The subsurface deep water reflectance
+  changes by -0.2 % at vza 10°, -3 % at 30°, -6 % at 40° and -11 % at 50°
+  (sza 30°). `level=1` (default) is unchanged.
+
 ### Performance
 - The pure (sea)water IOP tables of invRrs are read once per process instead
   of at every call of `water_iops`, `iop_model` and `fit_iops_depth_bottom`.

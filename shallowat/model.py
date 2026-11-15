@@ -33,6 +33,12 @@ from invRrs.data.auxdata import iopw
 from invRrs.data.water_refractive_index.auxdata import WaterRefractiveIndex
 from invRrs.solver import Rrs_inversion, load_lut, LUT_BB_A_FILE
 
+try:
+    # relationships normalized by Ed with an illumination term (invRrs after 1.3.2)
+    from invRrs.solver import LUT_ED_FD_FILE
+except ImportError:  # pragma: no cover
+    LUT_ED_FD_FILE = None
+
 #: Coefficients :math:`(D_0, D_1)` of the path elongation factor
 #: :math:`D_u^C = D_0 (1 + D_1 u)^{0.5}` of the water column (Lee et al., 1999)
 DU_COLUMN = (1.03, 2.4)
@@ -245,81 +251,202 @@ class _BottomMixture:
         return _stick_breaking_jac(x) if self.sum_to_one else np.eye(self.n_em)
 
 
+#: Relationships of the optically deep water reflectance available in :class:`DeepWater`:
+#: coefficient LUT of invRrs and whether they include the illumination term :math:`(1 + c f_d)`
+DEEP_MODELS = {
+    'grow_pow': dict(file=LUT_BB_A_FILE, fd=False),
+    'poly2_fd': dict(file=LUT_ED_FD_FILE, fd=True),
+    'grow_pow_k_fd': dict(file=LUT_ED_FD_FILE, fd=True),
+}
+
+
 @functools.lru_cache(maxsize=None)
 def _deep_lut(level, model):
     '''
-    Look-up table of the invRrs deep water relationship at `level` and the
-    trilinear interpolator of its fit error on (sza, vza, azi), same values as
-    ``rmse.interp(sza=, vza=, azi=)`` and NaN outside the grid. Shared by all
-    the :class:`DeepWater` instances.
+    Coefficients of the invRrs deep water relationship `model` at `level`
+    (with the illumination coefficient `c` for the models normalized by
+    :math:`E_d`), as the trilinear interpolator of (coefficients, rmse) on
+    (sza, vza, azi), same values as ``lut.interp(sza=, vza=, azi=)`` and NaN
+    outside the grid, and the LUT. Shared by all the :class:`DeepWater`
+    instances.
     '''
-    lut = load_lut(LUT_BB_A_FILE).sel(level=level).squeeze()
-    rmse = lut.rmse.sel(model=model).transpose('sza', 'vza', 'azi')
-    rmse_interp = RegularGridInterpolator((rmse.sza.values, rmse.vza.values, rmse.azi.values),
-                                          rmse.values, bounds_error=False, fill_value=np.nan)
-    return lut, rmse_interp
+    spec = DEEP_MODELS[model]
+    if spec['file'] is None:
+        raise ImportError("model='{}' needs the Ed-normalized coefficient LUT of invRrs "
+                          "(fitting_res_Ed_PSDs_article_v2023.nc, invRrs after 1.3.2)".format(model))
+    lut = load_lut(spec['file'])
+    if 'var' in lut.dims:
+        lut = lut.sel(var='bb_a')
+    lut = lut.sel(level=level, model=model)
+    names = {'grow_pow': ['g1', 'g2', 'g3'], 'poly2_fd': ['g1', 'g2', 'c'],
+             'grow_pow_k_fd': ['g1', 'g2', 'g3', 'c']}[model] + ['rmse']
+    gs = lut[names].to_array().transpose('sza', 'vza', 'azi', 'variable')
+    interp = RegularGridInterpolator((gs.sza.values, gs.vza.values, gs.azi.values), gs.values,
+                                     bounds_error=False, fill_value=np.nan)
+    return interp, lut
 
 
 class DeepWater(Rrs_inversion):
     r'''
-    Remote sensing reflectance of optically deep water from invRrs: the
-    saturating power law of :math:`x = b_b/a` (``iop_var='bb_a'``,
-    ``model='grow_pow'``)
+    Remote sensing reflectance of optically deep water from the IOP-reflectance
+    relationships of invRrs, fitted on OSOAA vector radiative transfer
+    computations (polarization, rough sea surface), with coefficients
+    interpolated at the observation geometry.
 
-    .. math::
+    - ``model='grow_pow'`` (default): saturating power law of
+      :math:`x = b_b/a` of the invRrs article,
 
-        R_{rs}^{dp} = \frac{g_1\, x^{g_3}}{g_2 + x^{g_3}}
+      .. math::
 
-    whose coefficients were fitted on OSOAA vector radiative transfer
-    computations (polarization, rough sea surface) and are interpolated at the
-    observation geometry (:py:meth:`invRrs.solver.Rrs_inversion.set_coef`).
+          R_{rs}^{dp} = \frac{g_1\, x^{g_3}}{g_2 + x^{g_3}};
+
+      its simulations were normalized at the top of the atmosphere
+      (:math:`I/(\pi\mu_0)`), so that the reflectance includes the
+      atmospheric transmittance of the simulations (0.73 at 350 nm, 0.95 at
+      560 nm for :math:`\theta_s = 30°`).
+    - ``model='poly2_fd'``: polynomial of :math:`u = b_b/(a+b_b)` fitted on
+      the reflectances normalized by the downwelling irradiance
+      (:math:`L_u(0^-)/E_d(0^-)`, :math:`L_w(0^+)/E_d(0^+)`), with an
+      illumination term,
+
+      .. math::
+
+          R_{rs}^{dp} = (g_1 u + g_2 u^2)\,(1 + c\, f_d);
+
+    - ``model='grow_pow_k_fd'``: same, with the saturating power law of
+      :math:`x_k = b_b/(a + k\, a_{sed})` (:math:`k` = 0.136, `a_sed` the
+      absorption of the mineral particles, included in `a`, 0 by default):
+      for the same total absorption, absorbing minerals lower the reflectance.
+
+    :math:`f_d = 1 - E_{d,dir}/E_d` is the diffuse fraction of the
+    downwelling irradiance above the surface: by default the table of invRrs
+    for the atmosphere of the simulations (fine aerosol, AOT(550) = 0.1) at
+    the sun zenith angle, interpolated in wavelength
+    (:meth:`diffuse_fraction`), or the values given with `fd` (e.g. measured).
 
     Only the look-up table of the coefficients is loaded: the other
     attributes of :py:class:`invRrs.solver.Rrs_inversion` (constituent IOPs,
     sensor bands) are not needed.
 
     :param sza: sun zenith angle (deg), 0 to 80
-    :param vza: viewing zenith angle (deg), 0 to 62.4
+    :param vza: viewing zenith angle in air (deg), 0 to 62.4; refracted with
+        `nw` for ``level=0``, whose coefficients are tabulated against the
+        viewing angle in water
     :param azi: relative azimuth angle between sun and viewing directions
         (deg), 0 to 180
     :param level: 1 for above water (0+, default), 0 for just below the surface (0-)
+    :param model: 'grow_pow' (default), 'poly2_fd' or 'grow_pow_k_fd'
+    :param fd: diffuse fraction of the downwelling irradiance (scalar or
+        array on the wavelengths of the IOPs) for the models '\*_fd'; None:
+        table of invRrs
+    :param nw: water refractive index used to refract `vza` for ``level=0``
     '''
     iop_var = 'bb_a'
     model = 'grow_pow'
 
-    def __init__(self, sza=30., vza=0., azi=135., level=1):
+    def __init__(self, sza=30., vza=0., azi=135., level=1, model='grow_pow', fd=None, nw=1.34):
         if level not in (0, 1):
             raise ValueError('level must be 0 (0-) or 1 (0+), got {!r}'.format(level))
+        if model not in DEEP_MODELS:
+            raise ValueError('model must be one of {}, got {!r}'.format(list(DEEP_MODELS), model))
         self.level = level
-        self.lut_coef, self._rmse_interp = _deep_lut(level, self.model)
+        self.model = model
+        self.iop_var = 'bssa' if model == 'poly2_fd' else 'bb_a'
+        self.nw = nw
+        self._interp, self.lut_coef = _deep_lut(level, model)
+        self.uses_fd = DEEP_MODELS[model]['fd']
+        if self.uses_fd:
+            self._fd_lut = self.lut_coef.fd
+            self.k_sed = float(self.lut_coef.attrs.get('k_sed', 0.)) if model == 'grow_pow_k_fd' else 0.
+        self.fd = fd
         self.set_coef(sza=sza, vza=vza, azi=azi)
 
     def set_coef(self, sza=30., vza=0., azi=135.):
         '''
-        Interpolate the coefficients of the relationship at the geometry
-        (see :py:meth:`invRrs.solver.Rrs_inversion.set_coef`) and the root
-        mean square error of the fit (`rmse`, sr-1).
+        Interpolate the coefficients of the relationship (`B`, and `c` for
+        the models '\\*_fd') and the root mean square error of the fit
+        (`rmse`, sr-1) at the geometry.
         '''
-        super().set_coef(sza=sza, vza=vza, azi=azi)
-        # numpy coefficients so that grow_pow keeps the coordinates of its input
-        B = np.asarray(self.B, dtype=float)
-        if not np.all(np.isfinite(B)):
+        vza_lut = theta_air2water(vza, self.nw) if self.level == 0 else vza
+        out = self._interp([sza, vza_lut, azi])[0]
+        if not np.all(np.isfinite(out)):
             raise ValueError('geometry outside the invRrs look-up table: sza={}, vza={}, azi={} '
                              '(sza 0-80, vza 0-62.4, azi 0-180 deg)'.format(sza, vza, azi))
-        self.B = B
+        coef, self.rmse = out[:-1], float(out[-1])
+        if self.uses_fd:
+            coef, self.c = coef[:-1], float(coef[-1])
+        else:
+            self.c = 0.
+        # numpy coefficients so that the relationships keep the coordinates of their input
+        self.B = coef
         self.sza, self.vza, self.azi = sza, vza, azi
-        #: root mean square error of the fitted relationship (sr-1)
-        self.rmse = float(self._rmse_interp([sza, vza, azi])[0])
 
-    def __call__(self, a, bb):
+    def diffuse_fraction(self, wl):
+        r'''
+        Diffuse fraction of the downwelling irradiance above the surface
+        :math:`f_d` on `wl` (nm): `self.fd` if given, else the table of
+        invRrs at the sun zenith angle, interpolated and extrapolated linearly
+        in log-log space in wavelength (as
+        :py:meth:`invRrs.solver.Rrs_inversion.diffuse_fraction`).
+        '''
+        wl = np.atleast_1d(np.asarray(wl, dtype=float))
+        if self.fd is not None:
+            return np.broadcast_to(np.asarray(self.fd, dtype=float), wl.shape).copy()
+        tab = self._fd_lut.interp(sza=self.sza)
+        lx, ly = np.log(tab.wl_fd.values), np.log(tab.values)
+        lw = np.log(wl)
+        out = np.interp(lw, lx, ly)
+        lo, hi = lw < lx[0], lw > lx[-1]
+        out[lo] = ly[0] + (lw[lo] - lx[0]) * (ly[1] - ly[0]) / (lx[1] - lx[0])
+        out[hi] = ly[-1] + (lw[hi] - lx[-1]) * (ly[-1] - ly[-2]) / (lx[-1] - lx[-2])
+        return np.exp(out)
+
+    def illumination(self, wl):
+        r'''
+        Illumination factor :math:`1 + c f_d` of the models '\*_fd' on `wl`
+        (nm); 1 for 'grow_pow'.
+        '''
+        if not self.uses_fd:
+            return 1.
+        wl = np.atleast_1d(np.asarray(wl, dtype=float))
+        # cached for repeated calls on the same wavelengths (e.g. in the fits)
+        key = (wl.tobytes(), self.sza, self.c, id(self.fd))
+        if getattr(self, '_illum_key', None) != key:
+            self._illum = 1 + self.c * self.diffuse_fraction(wl)
+            self._illum_key = key
+        return self._illum
+
+    def __call__(self, a, bb, wl=None, a_sed=0.):
         '''
         Remote sensing reflectance of optically deep water (sr-1), above water
         for `level=1`, just below the surface for `level=0`.
 
         :param a: total absorption coefficient (m-1)
         :param bb: total backscattering coefficient (m-1)
+        :param wl: wavelengths (nm) of `a` and `bb`, needed by the models
+            '\\*_fd' unless `a` or `bb` is an ``xarray.DataArray`` with a `wl`
+            coordinate
+        :param a_sed: absorption of the mineral particles (m-1), model
+            'grow_pow_k_fd' only
         '''
-        return self.grow_pow(bb / a)
+        if self.model == 'grow_pow':
+            return self.grow_pow(bb / a)
+        if wl is None:
+            wl = next((x.wl for x in (a, bb) if hasattr(x, 'coords') and 'wl' in x.coords), None)
+            if wl is None:
+                raise ValueError("model='{}' needs the wavelengths: give `wl` or IOPs as "
+                                 "xarray.DataArray with a `wl` coordinate".format(self.model))
+        factor = self.illumination(np.asarray(wl))
+        if hasattr(wl, 'dims'):
+            # same coordinates as the IOPs; numpy inputs: wavelength along their last axis
+            factor = wl.copy(data=np.broadcast_to(factor, wl.shape))
+        if self.model == 'poly2_fd':
+            u = bb / (a + bb)
+            F = self.B[0] * u + self.B[1] * u ** 2
+        else:
+            x = (bb / (a + self.k_sed * a_sed)) ** self.B[2]
+            F = self.B[0] * x / (self.B[1] + x)
+        return F * factor
 
 
 class ShallowWater:
@@ -338,6 +465,12 @@ class ShallowWater:
     :param vza: viewing zenith angle (deg), 0 to 62.4
     :param azi: relative azimuth angle between sun and viewing directions (deg)
     :param level: level of the invRrs deep water relationship, 1 (0+) or 0 (0-)
+    :param model: relationship of the deep water reflectance of invRrs,
+        'grow_pow' (default), 'poly2_fd' or 'grow_pow_k_fd' (see :class:`DeepWater`);
+        the models '\*_fd' need the wavelengths: IOPs as ``xarray.DataArray``
+        with a `wl` coordinate, or the `wl` argument of the methods
+    :param fd: diffuse fraction of the downwelling irradiance for the models
+        '\*_fd' (see :class:`DeepWater`); None: table of invRrs
     :param nw: water refractive index used to refract the angles; if None,
         computed at 550 nm from `Twater` and `salinity` with
         :py:meth:`invRrs.data.water_refractive_index.auxdata.WaterRefractiveIndex.n_harmel`
@@ -358,7 +491,7 @@ class ShallowWater:
     '''
 
     def __init__(self, sza=30., vza=0., azi=135., level=1, nw=None, Twater=20, salinity=35,
-                 eta=0.52, gamma=1.7):
+                 eta=0.52, gamma=1.7, model='grow_pow', fd=None):
         if nw is None:
             nw = float(WaterRefractiveIndex().n_harmel(np.array([550.]), temp_C=Twater,
                                                        salinity=salinity)[0])
@@ -367,7 +500,7 @@ class ShallowWater:
         self.salinity = salinity
         self.eta = eta
         self.gamma = gamma
-        self.deep = DeepWater(sza=sza, vza=vza, azi=azi, level=level)
+        self.deep = DeepWater(sza=sza, vza=vza, azi=azi, level=level, model=model, fd=fd, nw=nw)
         self.level = level
         self._set_angles(sza, vza, azi)
 
@@ -386,25 +519,27 @@ class ShallowWater:
         self.mu_s = np.cos(np.radians(self.sza_w))
         self.mu_v = np.cos(np.radians(self.vza_w))
 
-    def rrs_deep(self, a, bb):
+    def rrs_deep(self, a, bb, wl=None):
         r'''
         Subsurface remote sensing reflectance of optically deep water
         :math:`r_{rs}^{dp}` (sr-1).
 
         :param a: total absorption coefficient (m-1)
         :param bb: total backscattering coefficient (m-1)
+        :param wl: wavelengths (nm), for the deep water models '\*_fd' only
+            (see :class:`DeepWater`)
         '''
         if self.level == 1:
-            return Rrs2rrs(self.deep(a, bb), self.eta, self.gamma)
-        return self.deep(a, bb)
+            return Rrs2rrs(self.deep(a, bb, wl=wl), self.eta, self.gamma)
+        return self.deep(a, bb, wl=wl)
 
-    def Rrs_deep(self, a, bb):
+    def Rrs_deep(self, a, bb, wl=None):
         '''
         Above-water remote sensing reflectance of optically deep water (sr-1).
         '''
         if self.level == 1:
-            return self.deep(a, bb)
-        return rrs2Rrs(self.deep(a, bb), self.eta, self.gamma)
+            return self.deep(a, bb, wl=wl)
+        return rrs2Rrs(self.deep(a, bb, wl=wl), self.eta, self.gamma)
 
     def attenuation(self, a, bb):
         r'''
@@ -424,7 +559,7 @@ class ShallowWater:
         K_B = kappa * (1 / self.mu_s + Du(u, DU_BOTTOM) / self.mu_v)
         return K_C, K_B
 
-    def rrs_components(self, a, bb, rho, depth):
+    def rrs_components(self, a, bb, rho, depth, wl=None):
         r'''
         Contributions of the water column and of the bottom to the subsurface
         remote sensing reflectance (sr-1).
@@ -437,36 +572,37 @@ class ShallowWater:
         :param bb: total backscattering coefficient (m-1)
         :param rho: bottom irradiance reflectance (unitless)
         :param depth: bottom depth (m)
+        :param wl: wavelengths (nm), for the deep water models '\*_fd' only
         :return: rrs_column, rrs_bottom
         '''
         K_C, K_B = self.attenuation(a, bb)
-        rrs_column = self.rrs_deep(a, bb) * (1 - np.exp(-K_C * depth))
+        rrs_column = self.rrs_deep(a, bb, wl=wl) * (1 - np.exp(-K_C * depth))
         rrs_bottom = rho / np.pi * np.exp(-K_B * depth)
         return rrs_column, rrs_bottom
 
-    def rrs(self, a, bb, rho, depth):
+    def rrs(self, a, bb, rho, depth, wl=None):
         '''
         Subsurface remote sensing reflectance (sr-1); see :meth:`rrs_components`.
         '''
-        rrs_column, rrs_bottom = self.rrs_components(a, bb, rho, depth)
+        rrs_column, rrs_bottom = self.rrs_components(a, bb, rho, depth, wl=wl)
         return rrs_column + rrs_bottom
 
-    def Rrs(self, a, bb, rho, depth):
+    def Rrs(self, a, bb, rho, depth, wl=None):
         '''
         Above-water remote sensing reflectance (sr-1); see :meth:`rrs_components`.
         '''
-        return rrs2Rrs(self.rrs(a, bb, rho, depth), self.eta, self.gamma)
+        return rrs2Rrs(self.rrs(a, bb, rho, depth, wl=wl), self.eta, self.gamma)
 
-    def bottom_contribution(self, a, bb, rho, depth):
+    def bottom_contribution(self, a, bb, rho, depth, wl=None):
         '''
         Fraction of the subsurface remote sensing reflectance coming from the
         bottom (0 to 1).
         '''
-        rrs_column, rrs_bottom = self.rrs_components(a, bb, rho, depth)
+        rrs_column, rrs_bottom = self.rrs_components(a, bb, rho, depth, wl=wl)
         return rrs_bottom / (rrs_column + rrs_bottom)
 
     def fit_depth_bottom(self, Rrs, a, bb, rho_endmembers, depth_init=2., depth_bounds=(0.01, 30.),
-                         sigma=None, sum_to_one=False):
+                         sigma=None, sum_to_one=False, wl=None):
         r'''
         Retrieve the depth and the fractions of bottom end-members from an
         above-water remote sensing reflectance, the IOPs of the water column
@@ -489,11 +625,16 @@ class ShallowWater:
             array); the fit error of the deep water relationship
             (`self.deep.rmse`) is a reasonable lower bound
         :param sum_to_one: constrain the bottom fractions to sum to one
+        :param wl: wavelengths (nm) of the spectra, for the deep water models
+            '\*_fd' only (unless `a` or `bb` has a `wl` coordinate)
         :return: dict with `depth`, `fractions`, `Rrs` (fitted) and the scipy
             `result`
         '''
         from scipy.optimize import least_squares
 
+        if wl is None and self.deep.uses_fd:
+            wl = next((x.wl for x in (a, bb) if hasattr(x, 'coords') and 'wl' in x.coords), None)
+        wl = None if wl is None else np.asarray(wl, dtype=float)
         Rrs = np.asarray(Rrs, dtype=float)
         a = np.asarray(a, dtype=float)
         bb = np.asarray(bb, dtype=float)
@@ -502,11 +643,11 @@ class ShallowWater:
         valid = np.isfinite(Rrs) & np.isfinite(a) & np.isfinite(bb) & np.all(np.isfinite(mix.rho), axis=0)
 
         def model(x):
-            return self.Rrs(a, bb, mix.reflectance(x[1:]), x[0])
+            return self.Rrs(a, bb, mix.reflectance(x[1:]), x[0], wl=wl)
 
         # the IOPs are fixed: deep water reflectance and attenuations computed
         # once, on the valid wavelengths
-        rrs_dp = self.rrs_deep(a, bb)[valid]
+        rrs_dp = self.rrs_deep(a, bb, wl=wl)[valid]
         K_C, K_B = (K[valid] for K in self.attenuation(a, bb))
         rho_pi = mix.rho[:, valid] / np.pi
         Rrs_v = Rrs[valid]
@@ -595,7 +736,7 @@ class ShallowWater:
 
         def model(x):
             a, bb = iops(x)
-            return self.Rrs(a, bb, mix.reflectance(x[4:]), x[3])
+            return self.Rrs(a, bb, mix.reflectance(x[4:]), x[3], wl=wl)
 
         def residual(x):
             res = (model(x) - Rrs) / sig

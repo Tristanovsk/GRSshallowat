@@ -222,7 +222,86 @@ def test_deep_water_rmse_interpolation():
         deep = sw.DeepWater(level=level)
         for sza, vza, azi in [(0, 0, 0), (33.3, 17.1, 97.), (80, 62.3, 180)]:
             deep.set_coef(sza=sza, vza=vza, azi=azi)
-            assert deep.rmse == pytest.approx(float(rmse.interp(sza=sza, vza=vza, azi=azi)), rel=1e-12)
+            # the coefficients of level 0 are tabulated against the viewing angle in water
+            vza_lut = sw.theta_air2water(vza, 1.34) if level == 0 else vza
+            assert deep.rmse == pytest.approx(float(rmse.interp(sza=sza, vza=vza_lut, azi=azi)), rel=1e-12)
+
+
+def test_deep_water_level0_refracted_vza():
+    from invRrs.solver import load_lut, LUT_BB_A_FILE
+    lut = load_lut(LUT_BB_A_FILE).sel(level=0, model='grow_pow').squeeze()
+    deep = sw.DeepWater(sza=30, vza=40, azi=90, level=0, nw=1.34)
+    g = lut[['g1', 'g2', 'g3']].interp(sza=30, vza=sw.theta_air2water(40, 1.34), azi=90)
+    np.testing.assert_allclose(deep.B, [float(g.g1), float(g.g2), float(g.g3)], rtol=1e-12)
+    # level 1: viewing angle in air
+    deep1 = sw.DeepWater(sza=30, vza=40, azi=90, level=1)
+    g1 = load_lut(LUT_BB_A_FILE).sel(level=1, model='grow_pow').squeeze()[['g1']].interp(sza=30, vza=40, azi=90)
+    assert deep1.B[0] == pytest.approx(float(g1.g1), rel=1e-12)
+
+
+@pytest.mark.parametrize('level', [0, 1])
+def test_deep_water_ed_models(iops, level):
+    from invRrs.solver import load_lut, LUT_ED_FD_FILE
+    a, bb = iops
+    lut = load_lut(LUT_ED_FD_FILE)
+    vza_lut = 0.
+    for name in ('poly2_fd', 'grow_pow_k_fd'):
+        deep = sw.DeepWater(sza=30, vza=0, azi=0, level=level, model=name)
+        g = lut.sel(level=level, model=name, sza=30, vza=vza_lut, azi=0)
+        # diffuse fraction: table of invRrs at the sun zenith angle (nodes at 440 and 560 nm)
+        fd = lut.fd.sel(sza=30)
+        np.testing.assert_allclose(deep.diffuse_fraction([440., 560.]), fd.sel(wl_fd=[440., 560.]), rtol=1e-12)
+        fd_wl = deep.diffuse_fraction(wl)
+        if name == 'poly2_fd':
+            u = bb / (a + bb)
+            F = float(g.g1) * u + float(g.g2) * u ** 2
+        else:
+            x = (bb / a) ** float(g.g3)
+            F = float(g.g1) * x / (float(g.g2) + x)
+        ref = F * (1 + float(g.c) * fd_wl)
+        out = deep(a, bb)  # wavelengths from the wl coordinate
+        assert out.dims == ('wl',)
+        np.testing.assert_allclose(out, ref, rtol=1e-12)
+        # numpy inputs with the wavelengths
+        np.testing.assert_allclose(deep(a.values, bb.values, wl=wl), ref.values, rtol=1e-12)
+        assert deep.rmse == pytest.approx(float(g.rmse), rel=1e-12)
+        with pytest.raises(ValueError):
+            deep(a.values, bb.values)
+    # user diffuse fraction
+    deep = sw.DeepWater(sza=30, vza=0, azi=0, level=level, model='poly2_fd', fd=0.)
+    g = lut.sel(level=level, model='poly2_fd', sza=30, vza=0, azi=0)
+    u = bb / (a + bb)
+    np.testing.assert_allclose(deep(a, bb), float(g.g1) * u + float(g.g2) * u ** 2, rtol=1e-12)
+
+
+def test_deep_water_grow_pow_k_sediment(iops):
+    a, bb = iops
+    deep = sw.DeepWater(sza=30, vza=0, azi=0, model='grow_pow_k_fd')
+    # x_k = bb / (a + k a_sed): for the same total absorption, absorbing minerals lower the reflectance
+    assert deep.k_sed == pytest.approx(0.136)
+    assert np.all(deep(a, bb, a_sed=0.5 * a) < deep(a, bb))
+
+
+def test_shallow_water_ed_model(iops):
+    a, bb = iops
+    m = sw.ShallowWater(sza=30, vza=10, model='poly2_fd')
+    rho = np.full(wl.shape, 0.3)
+    np.testing.assert_allclose(m.Rrs(a, bb, rho, 1e4), m.Rrs_deep(a, bb), rtol=1e-10)
+    # numpy IOPs with the wavelengths: same as the DataArray inputs
+    np.testing.assert_allclose(m.Rrs(a.values, bb.values, rho, 2., wl=wl), m.Rrs(a, bb, rho, 2.), rtol=1e-12)
+    # fit of the depth and bottom on a simulated spectrum
+    em = sw.load_bottom(wl=wl).reflectance.isel(name=[0, 5]).values
+    Rrs = m.Rrs(a.values, bb.values, 0.7 * em[0] + 0.3 * em[1], 3., wl=wl)
+    res = m.fit_depth_bottom(Rrs, a.values, bb.values, em, sum_to_one=True, wl=wl)
+    assert res['depth'] == pytest.approx(3., rel=1e-3)
+    np.testing.assert_allclose(res['fractions'], [0.7, 0.3], atol=1e-3)
+    res = m.fit_iops_depth_bottom(Rrs, wl, em, sum_to_one=True)
+    assert res['result'].success
+
+
+def test_deep_water_model_errors():
+    with pytest.raises(ValueError):
+        sw.DeepWater(model='poly2')
 
 
 def test_set_geometry_matches_new_model():

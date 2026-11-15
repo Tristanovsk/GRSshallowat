@@ -83,6 +83,42 @@ sr\ :sup:`-1`).
    model.deep.B, model.deep.rmse                      # (g1, g2, g3), fit error (sr-1)
    model.set_geometry(sza=45, vza=20, azi=90)         # new geometry, coefficients updated
 
+**Relationships normalized by the downwelling irradiance.** The
+simulations of the ``grow_pow`` relationship were normalized at the top of
+the atmosphere (:math:`I/(\pi\mu_0)`), so that its reflectance includes
+the atmospheric transmittance of the simulations (0.73 at 350 nm, 0.95 at
+560 nm for :math:`\theta_s = 30°`). invRrs also provides relationships fitted
+on the reflectances normalized by the downwelling irradiance
+(:math:`L_u(0^-)/E_d(0^-)` and :math:`L_w(0^+)/E_d(0^+)`), with an
+illumination term:
+
+.. math::
+
+   R_{rs}^{dp} = F\,(1 + c\, f_d)
+
+with :math:`F = g_1 u + g_2 u^2`, :math:`u = b_b/(a+b_b)`
+(``model='poly2_fd'``) or :math:`F = g_1 x_k^{g_3}/(g_2 + x_k^{g_3})`,
+:math:`x_k = b_b/(a + 0.136\, a_{sed})` (``model='grow_pow_k_fd'``), and
+:math:`f_d = 1 - E_{d,dir}/E_d` the diffuse fraction of the downwelling
+irradiance above the surface: the reflectance increases with the share of
+sky light. By default, :math:`f_d` is the table of invRrs for the atmosphere
+of the simulations (fine aerosol, AOT(550) = 0.1) at the sun zenith angle; a
+measured or modelled one can be given with ``fd``. These models need the
+wavelengths of the IOPs (``xarray.DataArray`` with a ``wl`` coordinate, or
+the ``wl`` argument):
+
+.. code-block:: python
+
+   model = sw.ShallowWater(sza=30, vza=10, azi=135, model='poly2_fd')
+   model.deep.B, model.deep.c                     # (g1, g2), illumination coefficient
+   model.deep.diffuse_fraction([443, 560, 665])   # f_d of the invRrs table
+   Rrs = model.Rrs(a, bb, rho, depth=2)           # a, bb: DataArrays with a wl coordinate
+   Rrs = model.Rrs(a.values, bb.values, rho, depth=2, wl=wl)
+
+The viewing zenith angle of the coefficients below the surface
+(``level=0``) is the angle in water: :py:class:`~shallowat.model.DeepWater`
+refracts the viewing angle given in air.
+
 The tutorial :doc:`tutorials/deep_water_models` compares this relationship
 with those of Gordon et al. (1988), Lee et al. (1999) and the QAA
 (Lee et al., 2002).
