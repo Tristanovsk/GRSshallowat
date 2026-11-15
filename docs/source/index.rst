@@ -26,6 +26,7 @@ Tristanovsk/shallowat documentation
    :caption: Research (prototypes)
 
    tutorials/research/vertical_profiles
+   tutorials/research/level_comparison
 
 .. toctree::
    :maxdepth: 1

@@ -83,9 +83,18 @@ of the surface transfer (Lee et al., 2002):
    r_{rs}^{dp} = \frac{R_{rs}^{dp}}{\eta + \gamma R_{rs}^{dp}}, \qquad \eta = 0.52,\ \gamma = 1.7
 
 The relationship fitted **just below the surface** (level 0-, ``level=0``)
-gives :math:`r_{rs}^{dp}` directly. Use it only if the subsurface reflectance
-is needed: its fit error is about twice larger (median 4 × 10\ :sup:`-3`
-sr\ :sup:`-1`).
+gives :math:`r_{rs}^{dp}` directly. Its absolute fit error is larger (median
+4 × 10\ :sup:`-3` sr\ :sup:`-1` for ``grow_pow``), but only because the
+subsurface reflectance is about 1.9 times larger: the relative errors of both
+levels are similar (6-7 %). Against OSOAA, each level is unbiased where it
+was fitted and inherits the bias of the surface transfer above (about -2 %
+for :math:`\theta_s \le 50°`, +7 % at 70°) at the other level: as the
+observable is :math:`R_{rs}(0^+)`, keep ``level=1`` unless the subsurface
+reflectance is wanted. Choosing the other level changes the retrieved depth
+by a few percent and :math:`b_{bp}` by 3-9 %; the two levels of ``grow_pow``
+are not consistent with each other through the surface (use the Ed-normalized
+models for ``level=0``). See the research notebook
+:doc:`tutorials/research/level_comparison`.
 
 .. code-block:: python
 

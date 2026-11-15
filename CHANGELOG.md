@@ -82,6 +82,18 @@ and the project follows [Semantic Versioning](https://semver.org/).
   `Rrs_deep` overrides of its literature model lacked the new `wl`
   argument. Research notebook `vertical_profiles`: removed a NumPy
   deprecation warning (array-to-scalar conversion).
+- Research notebook `level_comparison`: invRrs relationship beneath (`level=0`)
+  or above (`level=1`) the surface in the shallow water model, against the
+  OSOAA reflectances of both levels (`data/osoaa_levels.nc`, extracted from
+  the invRrs LUTs by `data/make_osoaa_levels.py`): surface transfer of
+  Lee et al. (2002) (bias -1.3 to -1.9 % for sza <= 50°, +6.7 % at 70°),
+  fit errors, deep water accuracy of both routes, shallow water forward
+  model, sensitivity of the retrievals (synthetic and Thau TriOS spectra) and
+  computational cost. Conclusion: keep `level=1` (unbiased at 0+); the two
+  levels of `grow_pow` are not consistent through the surface.
+- Model page and `ShallowWater` docstring: the larger absolute fit error of
+  `level=0` comes from the larger subsurface reflectance (relative errors are
+  similar), not from a worse fit.
 - Tutorial `forward_model`: bottom fractions summing to one, and retrieval of
   the IOPs, depth and bottom (`fit_iops_depth_bottom`) on simulated spectra.
 - Tutorial `thau_lagoon`: retrieval of the IOPs, depth and bottom from the

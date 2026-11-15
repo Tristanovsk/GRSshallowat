@@ -459,7 +459,10 @@ class ShallowWater:
     invRrs is converted into :math:`r_{rs}^{dp}` with :func:`Rrs2rrs`, so that
     :meth:`Rrs` tends exactly to the invRrs reflectance for large depths. With
     ``level=0``, the subsurface relationship of invRrs gives
-    :math:`r_{rs}^{dp}` directly (its fit error is about twice larger).
+    :math:`r_{rs}^{dp}` directly (similar relative fit error, but the
+    above-water reflectance then inherits the bias of the surface transfer,
+    about -2 % for sza <= 50 deg against radiative transfer; keep
+    ``level=1`` unless the subsurface reflectance is wanted).
 
     :param sza: sun zenith angle (deg), 0 to 80
     :param vza: viewing zenith angle (deg), 0 to 62.4
