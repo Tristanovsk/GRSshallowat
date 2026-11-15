@@ -48,33 +48,123 @@ DU_COLUMN = (1.03, 2.4)
 DU_BOTTOM = (1.04, 5.4)
 
 
-def Rrs2rrs(Rrs, eta=0.52, gamma=1.7):
+#: Coefficients :math:`(\eta, \gamma)` of the transfer across the surface of
+#: Lee et al. (2002), constant
+TRANSFER_LEE2002 = (0.52, 1.7)
+
+#: Coefficients :math:`(\eta, \gamma)` of the transfer across the surface
+#: fitted per sun zenith angle (deg) on OSOAA vector radiative transfer
+#: computations: :math:`L_w(0^+)/E_d(0^+)` against :math:`L_u(0^-)/E_d(0^-)`
+#: for the 1944 simulations of the Ed-normalized invRrs relationships
+#: (wavelengths 350-1020 nm, sediments, particle size distributions, refractive
+#: indices), viewing angles 0-40° in air and relative azimuths 0-180°; least
+#: squares on :math:`\ln R_{rs}`. Relative error of :math:`R_{rs}(0^+)` for
+#: viewing angles 0-40°: median -0.3 to +0.2 % and RMS 1.3-1.6 % up to 70°
+#: (+0.7 % and 7.7 % at 80°), against -2.2 to +6.4 % and 1.7-6.4 % with
+#: :data:`TRANSFER_LEE2002` (+17 % at 80°); +1.5 to +2 % at 50° and +4.5 % at
+#: 60° of viewing angle. Built by
+#: ``docs/source/tutorials/research/data/fit_transfer_osoaa.py``.
+TRANSFER_OSOAA = {
+    0.0: (0.5318, 1.580),
+    10.0: (0.5320, 1.586),
+    20.0: (0.5320, 1.609),
+    30.0: (0.5316, 1.645),
+    40.0: (0.5301, 1.694),
+    50.0: (0.5255, 1.756),
+    60.0: (0.5133, 1.839),
+    70.0: (0.4847, 1.984),
+    80.0: (0.4364, 2.357),
+}
+_TRANSFER_SZA = np.array(list(TRANSFER_OSOAA))
+_TRANSFER_COEF = np.array(list(TRANSFER_OSOAA.values()))
+
+
+def transfer_coefficients(sza):
+    r'''
+    Coefficients :math:`(\eta, \gamma)` of the transfer across the surface
+    (:func:`rrs2Rrs`) at the sun zenith angle `sza` (deg, 0 to 80), linearly
+    interpolated in the table :data:`TRANSFER_OSOAA` fitted on OSOAA radiative
+    transfer computations.
+
+    :math:`\eta` decreases and :math:`\gamma` increases with the sun zenith
+    angle; the constant values of Lee et al. (2002), 0.52 and 1.7, bias the
+    above-water reflectance by about -2 % for :math:`\theta_s \le 50°` and
+    by +6 % at 70° (viewing angles 0-40°), against less than 0.3 % with these
+    coefficients. They are fitted for viewing angles up to 40°: beyond, the
+    above-water reflectance is overestimated by about 2 % at 50° and 4.5 % at
+    60° (the transfer decreases with the viewing angle). The dependence on the
+    azimuth (< 0.5 %) is not included.
+
+    :param sza: sun zenith angle (deg), scalar or array
+    :return: eta, gamma (same shape as `sza`)
+    '''
+    sza_ = np.asarray(sza, dtype=float)
+    if np.any((sza_ < 0) | (sza_ > _TRANSFER_SZA[-1])):
+        raise ValueError('sza must be within 0-{:g} deg, got {}'.format(_TRANSFER_SZA[-1], sza))
+    eta = np.interp(sza_, _TRANSFER_SZA, _TRANSFER_COEF[:, 0])
+    gamma = np.interp(sza_, _TRANSFER_SZA, _TRANSFER_COEF[:, 1])
+    if eta.ndim == 0:
+        return float(eta), float(gamma)
+    return eta, gamma
+
+
+def _transfer(eta, gamma, sza):
+    # coefficients of the transfer: constant (Lee et al., 2002, by default) or from the sun angle
+    if sza is None:
+        return (TRANSFER_LEE2002[0] if eta is None else eta,
+                TRANSFER_LEE2002[1] if gamma is None else gamma)
+    if eta is not None or gamma is not None:
+        raise ValueError('give either sza (coefficients fitted on OSOAA) or eta and gamma, not both')
+    eta, gamma = transfer_coefficients(sza)
+    if hasattr(sza, 'dims'):
+        # keep the coordinates of the sun angle (broadcast against the reflectance)
+        eta, gamma = sza.copy(data=eta), sza.copy(data=gamma)
+    return eta, gamma
+
+
+def Rrs2rrs(Rrs, eta=None, gamma=None, sza=None):
     r'''
     Convert the above-water remote sensing reflectance into the subsurface one
     (Lee et al., 2002):
 
     .. math:: r_{rs} = \frac{R_{rs}}{\eta + \gamma R_{rs}}
 
+    By default :math:`\eta = 0.52` and :math:`\gamma = 1.7`
+    (:data:`TRANSFER_LEE2002`); with `sza`, the coefficients depend on the sun
+    zenith angle (:func:`transfer_coefficients`, fitted on OSOAA).
+
     :param Rrs: above-water remote sensing reflectance (sr-1)
-    :param eta: water-to-air transmittance factor
-    :param gamma: internal reflection factor
+    :param eta: water-to-air transmittance factor (default 0.52)
+    :param gamma: internal reflection factor (default 1.7)
+    :param sza: sun zenith angle (deg, 0 to 80) of the coefficients fitted on
+        OSOAA, instead of `eta` and `gamma`
     :return: subsurface remote sensing reflectance (sr-1)
     '''
+    eta, gamma = _transfer(eta, gamma, sza)
     return Rrs / (eta + gamma * Rrs)
 
 
-def rrs2Rrs(rrs, eta=0.52, gamma=1.7):
+def rrs2Rrs(rrs, eta=None, gamma=None, sza=None):
     r'''
     Convert the subsurface remote sensing reflectance into the above-water one,
     inverse of :func:`Rrs2rrs`:
 
     .. math:: R_{rs} = \frac{\eta\, r_{rs}}{1 - \gamma r_{rs}}
 
+    By default :math:`\eta = 0.52` and :math:`\gamma = 1.7` (Lee et al.,
+    2002, :data:`TRANSFER_LEE2002`); with `sza`, the coefficients depend on the
+    sun zenith angle (:func:`transfer_coefficients`, fitted on OSOAA, which
+    removes the bias of the constant coefficients: -2 % for sza <= 50°, +6 %
+    at 70°).
+
     :param rrs: subsurface remote sensing reflectance (sr-1)
-    :param eta: water-to-air transmittance factor
-    :param gamma: internal reflection factor
+    :param eta: water-to-air transmittance factor (default 0.52)
+    :param gamma: internal reflection factor (default 1.7)
+    :param sza: sun zenith angle (deg, 0 to 80) of the coefficients fitted on
+        OSOAA, instead of `eta` and `gamma`
     :return: above-water remote sensing reflectance (sr-1)
     '''
+    eta, gamma = _transfer(eta, gamma, sza)
     return eta * rrs / (1 - gamma * rrs)
 
 
@@ -479,8 +569,14 @@ class ShallowWater:
         :py:meth:`invRrs.data.water_refractive_index.auxdata.WaterRefractiveIndex.n_harmel`
     :param Twater: water temperature (deg C)
     :param salinity: salinity (PSU)
-    :param eta: water-to-air transmittance factor (see :func:`rrs2Rrs`)
-    :param gamma: internal reflection factor (see :func:`rrs2Rrs`)
+    :param eta: water-to-air transmittance factor (see :func:`rrs2Rrs`);
+        default 0.52 with ``transfer='lee2002'``
+    :param gamma: internal reflection factor (see :func:`rrs2Rrs`); default
+        1.7 with ``transfer='lee2002'``
+    :param transfer: coefficients of the transfer across the surface:
+        'lee2002' (default), constant `eta` and `gamma`; 'osoaa', fitted on
+        OSOAA as a function of the sun zenith angle
+        (:func:`transfer_coefficients`), updated by :meth:`set_geometry`
 
     Example::
 
@@ -494,15 +590,20 @@ class ShallowWater:
     '''
 
     def __init__(self, sza=30., vza=0., azi=135., level=1, nw=None, Twater=20, salinity=35,
-                 eta=0.52, gamma=1.7, model='grow_pow', fd=None):
+                 eta=None, gamma=None, model='grow_pow', fd=None, transfer='lee2002'):
         if nw is None:
             nw = float(WaterRefractiveIndex().n_harmel(np.array([550.]), temp_C=Twater,
                                                        salinity=salinity)[0])
         self.nw = nw
         self.Twater = Twater
         self.salinity = salinity
-        self.eta = eta
-        self.gamma = gamma
+        if transfer not in ('lee2002', 'osoaa'):
+            raise ValueError("transfer must be 'lee2002' or 'osoaa', got {!r}".format(transfer))
+        if transfer == 'osoaa' and (eta is not None or gamma is not None):
+            raise ValueError("eta and gamma are set by the sun angle with transfer='osoaa'")
+        self.transfer = transfer
+        self.eta = TRANSFER_LEE2002[0] if eta is None else eta
+        self.gamma = TRANSFER_LEE2002[1] if gamma is None else gamma
         self.deep = DeepWater(sza=sza, vza=vza, azi=azi, level=level, model=model, fd=fd, nw=nw)
         self.level = level
         self._set_angles(sza, vza, azi)
@@ -517,6 +618,8 @@ class ShallowWater:
 
     def _set_angles(self, sza, vza, azi):
         self.sza, self.vza, self.azi = sza, vza, azi
+        if self.transfer == 'osoaa':
+            self.eta, self.gamma = transfer_coefficients(sza)
         self.sza_w = theta_air2water(sza, self.nw)
         self.vza_w = theta_air2water(vza, self.nw)
         self.mu_s = np.cos(np.radians(self.sza_w))

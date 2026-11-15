@@ -191,6 +191,54 @@ al., 2002):
 and :py:func:`shallowat.model.Rrs2rrs` gives the inverse relationship
 (used for the invRrs deep water reflectance, see above).
 
+**Transfer depending on the sun angle.** Against OSOAA radiative transfer
+computations (reflectances of the same simulations beneath and above the
+surface, normalized by :math:`E_d` at each level), the constant coefficients
+underestimate :math:`R_{rs}` by about 2 % for :math:`\theta_s \le 50°` and
+overestimate it by 6 % at 70° and 17 % at 80°: :math:`\eta` decreases and
+:math:`\gamma` increases with the sun zenith angle. The coefficients fitted
+on OSOAA per sun zenith angle (:py:data:`shallowat.model.TRANSFER_OSOAA`,
+:py:func:`shallowat.model.transfer_coefficients`) reduce the bias to less
+than 0.3 % up to 70° (viewing angles up to 40°; about +2 % at 50° and +4.5 %
+at 60° of viewing angle):
+
+.. list-table::
+   :header-rows: 1
+
+   * - :math:`\theta_s` (deg)
+     - 0
+     - 20
+     - 40
+     - 50
+     - 60
+     - 70
+     - 80
+   * - :math:`\eta`
+     - 0.532
+     - 0.532
+     - 0.530
+     - 0.526
+     - 0.513
+     - 0.485
+     - 0.436
+   * - :math:`\gamma`
+     - 1.58
+     - 1.61
+     - 1.69
+     - 1.76
+     - 1.84
+     - 1.98
+     - 2.36
+
+.. code-block:: python
+
+   Rrs = sw.rrs2Rrs(rrs, sza=60)                                # instead of eta=0.52, gamma=1.7
+   model = sw.ShallowWater(sza=60, vza=10, transfer='osoaa')    # eta, gamma follow set_geometry
+
+The default stays the constant transfer of Lee et al. (2002)
+(``transfer='lee2002'``). See the research notebook
+:doc:`tutorials/research/level_comparison` (section 8).
+
 Usage
 -----
 
