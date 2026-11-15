@@ -80,16 +80,21 @@ of the surface transfer (Lee et al., 2002):
 
 .. math::
 
-   r_{rs}^{dp} = \frac{R_{rs}^{dp}}{\eta + \gamma R_{rs}^{dp}}, \qquad \eta = 0.52,\ \gamma = 1.7
+   r_{rs}^{dp} = \frac{R_{rs}^{dp}}{\eta + \gamma R_{rs}^{dp}}
+
+with :math:`\eta` and :math:`\gamma` depending on the sun and viewing
+zenith angles (see `Above-water reflectance`_).
 
 The relationship fitted **just below the surface** (level 0-, ``level=0``)
 gives :math:`r_{rs}^{dp}` directly. Its absolute fit error is larger (median
 4 × 10\ :sup:`-3` sr\ :sup:`-1` for ``grow_pow``), but only because the
 subsurface reflectance is about 1.9 times larger: the relative errors of both
 levels are similar (6-7 %). Against OSOAA, each level is unbiased where it
-was fitted and inherits the bias of the surface transfer above (about -2 %
-for :math:`\theta_s \le 50°`, +7 % at 70°) at the other level: as the
-observable is :math:`R_{rs}(0^+)`, keep ``level=1`` unless the subsurface
+was fitted. With the constant transfer of Lee et al. (2002), the other level
+inherits its bias (about -2 % for :math:`\theta_s \le 50°`, +7 % at 70°);
+with the default transfer fitted on OSOAA, both levels are unbiased within
+0.6 %, but the two fits still differ (about 1 % in moderate waters, 4 % in
+turbid waters). As the observable is :math:`R_{rs}(0^+)`, keep ``level=1`` unless the subsurface
 reflectance is wanted. Choosing the other level changes the retrieved depth
 by a few percent and :math:`b_{bp}` by 3-9 %; the two levels of ``grow_pow``
 are not consistent with each other through the surface (use the Ed-normalized
@@ -186,12 +191,13 @@ al., 2002):
 
 .. math::
 
-   R_{rs} = \frac{\eta\, r_{rs}}{1 - \gamma\, r_{rs}}, \qquad \eta = 0.52,\ \gamma = 1.7
+   R_{rs} = \frac{\eta\, r_{rs}}{1 - \gamma\, r_{rs}}
 
 and :py:func:`shallowat.model.Rrs2rrs` gives the inverse relationship
-(used for the invRrs deep water reflectance, see above).
+(used for the invRrs deep water reflectance, see above). Lee et al. (2002)
+use the constants :math:`\eta = 0.52` and :math:`\gamma = 1.7`.
 
-**Transfer depending on the geometry.** Against OSOAA radiative transfer
+**Transfer depending on the geometry (default).** Against OSOAA radiative transfer
 computations (reflectances of the same simulations beneath and above the
 surface, normalized by :math:`E_d` at each level), the constant coefficients
 underestimate :math:`R_{rs}` by about 2 % for :math:`\theta_s \le 50°` and
@@ -251,11 +257,22 @@ of 1.2-1.7 %. Values at nadir and at a viewing angle of 50°:
 
 .. code-block:: python
 
-   Rrs = sw.rrs2Rrs(rrs, sza=60, vza=10)                        # instead of eta=0.52, gamma=1.7
-   model = sw.ShallowWater(sza=60, vza=10, transfer='osoaa')    # eta, gamma follow set_geometry
+   model = sw.ShallowWater(sza=60, vza=10)        # default: eta, gamma of OSOAA, follow set_geometry
+   Rrs = sw.rrs2Rrs(rrs, sza=60, vza=10)          # same coefficients for the standalone function
 
-The default stays the constant transfer of Lee et al. (2002)
-(``transfer='lee2002'``). See the research notebook
+   # constant transfer of Lee et al. (2002)
+   model = sw.ShallowWater(sza=60, vza=10, transfer='lee2002')     # or eta=0.52, gamma=1.7
+   Rrs = sw.rrs2Rrs(rrs)                                           # no angles: eta=0.52, gamma=1.7
+
+:py:class:`shallowat.model.ShallowWater` uses the coefficients fitted on
+OSOAA by default (``transfer='osoaa'``; for viewing angles of 60-62.4°, those
+at 60°); giving ``eta`` or ``gamma``, or ``transfer='lee2002'``, selects the
+constant transfer. :py:func:`shallowat.model.rrs2Rrs` and
+:py:func:`shallowat.model.Rrs2rrs` keep the constants unless ``sza`` and
+``vza`` are given. Compared with the constant transfer, the default changes
+:math:`R_{rs}` where the bottom dominates by about +2 % at sza 30° and vza
+10°, little at vza 50°, and -5 to -8 % at sza 70° (``level=1``; with
+``level=0``, at all depths). See the research notebook
 :doc:`tutorials/research/level_comparison` (section 8).
 
 Usage

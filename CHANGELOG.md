@@ -36,12 +36,21 @@ and the project follows [Semantic Versioning](https://semver.org/).
   OSOAA, $R_{rs}(0^+)$ from $r_{rs}(0^-)$ is unbiased within 0.4 % up to
   sza 70° and vza 60° (RMS 1.2-1.7 %; +1 % at sza 80°), against -2.3 to
   +8.4 % (RMS up to 8.6 %) with the constant coefficients, and +17 to +19 %
-  at sza 80°. The default is unchanged (`transfer='lee2002'`, `eta=0.52`,
-  `gamma=1.7`); `ShallowWater(eta=, gamma=)` now default to None (same
-  values). Fitting script:
+  at sza 80°. Default of `ShallowWater` (see Changed); `rrs2Rrs` and
+  `Rrs2rrs` keep the constants of Lee et al. (2002) unless `sza` and `vza`
+  are given. Fitting script:
   `docs/source/tutorials/research/data/fit_transfer_osoaa.py`.
 
 ### Changed
+- **`ShallowWater` uses the transfer across the surface fitted on OSOAA by
+  default** (`transfer=None`: 'osoaa', or 'lee2002' when `eta` or `gamma` is
+  given; for vza 60-62.4° the coefficients at vza 60°). The constant transfer
+  of Lee et al. (2002) stays available with `transfer='lee2002'` or
+  `eta=0.52, gamma=1.7`. With `level=1`, $R_{rs}$ changes where the bottom
+  contributes (about +2 % at sza 30°, vza 10°, little at vza 50°, -5 to -8 %
+  at sza 70°), not in optically deep water; with `level=0`, at all depths.
+  Tutorials re-executed (retrieved depths in the deep water models tutorial
+  change by up to 5 % at 8-12 m).
 - **invRrs >= 1.4 is required.** invRrs 1.4 split its `solver` module into
   `invRrs.forward` (forward model) and `invRrs.inverse` (retrieval);
   shallowat now imports the forward model directly (`ForwardModel`,
@@ -103,8 +112,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
   Lee et al. (2002) (bias -1.3 to -1.9 % for sza <= 50°, +6.7 % at 70°),
   fit errors, deep water accuracy of both routes, shallow water forward
   model, sensitivity of the retrievals (synthetic and Thau TriOS spectra) and
-  computational cost, and the transfer depending on the sun angle
-  (section 8). Conclusion: keep `level=1` (unbiased at 0+); the two levels of
+  computational cost, and the transfer depending on the sun and viewing
+  angles (section 8). Conclusion: keep `level=1` (unbiased at 0+); the two levels of
   `grow_pow` are not consistent through the surface; with
   `transfer='osoaa'` (sun and viewing angles), both levels are unbiased at
   both levels within 1 %.

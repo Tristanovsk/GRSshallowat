@@ -387,7 +387,7 @@ def test_transfer_geometry():
 def test_shallow_water_transfer_osoaa(iops):
     a, bb = iops
     rho = np.full(wl.shape, 0.3)
-    m = sw.ShallowWater(sza=60, vza=45, transfer='osoaa')
+    m = sw.ShallowWater(sza=60, vza=45, transfer='osoaa')  # default, explicit
     assert (m.eta, m.gamma) == pytest.approx(sw.transfer_coefficients(60., 45.))
     rrs = m.rrs(a, bb, rho, 2.)
     np.testing.assert_allclose(m.Rrs(a, bb, rho, 2.), sw.rrs2Rrs(rrs, sza=60., vza=45.), rtol=1e-12)
@@ -401,11 +401,20 @@ def test_shallow_water_transfer_osoaa(iops):
     Rrs = m.Rrs(a.values, bb.values, 0.6 * em[0] + 0.4 * em[1], 4.)
     res = m.fit_depth_bottom(Rrs, a.values, bb.values, em, sum_to_one=True)
     assert res['depth'] == pytest.approx(4., rel=1e-4)
-    # default unchanged; inconsistent arguments; geometry outside the table
-    assert (sw.ShallowWater().eta, sw.ShallowWater().gamma) == (0.52, 1.7)
+    # default: OSOAA; constants with transfer='lee2002' or eta/gamma given
+    d = sw.ShallowWater(sza=60, vza=45)
+    assert d.transfer == 'osoaa' and (d.eta, d.gamma) == sw.transfer_coefficients(60., 45.)
+    assert isinstance(d.eta, float) and isinstance(d.gamma, float)
+    assert (sw.ShallowWater(transfer='lee2002').eta, sw.ShallowWater(transfer='lee2002').gamma) == (0.52, 1.7)
+    c = sw.ShallowWater(eta=0.5)
+    assert (c.transfer, c.eta, c.gamma) == ('lee2002', 0.5, 1.7)
+    c.set_geometry(sza=60, vza=45)
+    assert (c.eta, c.gamma) == (0.5, 1.7)
+    # vza 60-62.4 deg (invRrs table): coefficients at 60 deg
+    assert (sw.ShallowWater(sza=30, vza=62).eta, sw.ShallowWater(sza=30, vza=62).gamma) == \
+        pytest.approx(sw.transfer_coefficients(30., 60.))
+    # inconsistent arguments
     with pytest.raises(ValueError):
         sw.ShallowWater(transfer='osoaa', eta=0.5)
     with pytest.raises(ValueError):
         sw.ShallowWater(transfer='hydrolight')
-    with pytest.raises(ValueError):
-        sw.ShallowWater(sza=30, vza=62, transfer='osoaa')

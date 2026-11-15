@@ -125,7 +125,7 @@ def transfer_coefficients(sza, vza):
         if np.any((x < grid[0]) | (x > grid[-1])):
             raise ValueError('{} must be within {:g}-{:g} deg for the transfer fitted on OSOAA, got {}'.format(
                 name, grid[0], grid[-1], sza if name == 'sza' else vza))
-    out = _TRANSFER_INTERP(np.stack([sza_, vza_], -1))
+    out = _TRANSFER_INTERP(np.stack([sza_, vza_], -1).reshape(-1, 2)).reshape(sza_.shape + (2,))
     eta, gamma = out[..., 0], out[..., 1]
     if eta.ndim == 0:
         return float(eta), float(gamma)
@@ -186,7 +186,7 @@ def rrs2Rrs(rrs, eta=None, gamma=None, sza=None, vza=None):
     2002, :data:`TRANSFER_LEE2002`); with `sza` and `vza`, the coefficients
     depend on the geometry (:func:`transfer_coefficients`, fitted on OSOAA,
     which removes the bias of the constant coefficients: -2 % for
-    sza <= 50°, +6 to +8 % at 70°).
+    sza <= 50°, +6 to +8 % at 70°), as by default in :class:`ShallowWater`.
 
     :param rrs: subsurface remote sensing reflectance (sr-1)
     :param eta: water-to-air transmittance factor (default 0.52)
@@ -582,10 +582,10 @@ class ShallowWater:
     invRrs is converted into :math:`r_{rs}^{dp}` with :func:`Rrs2rrs`, so that
     :meth:`Rrs` tends exactly to the invRrs reflectance for large depths. With
     ``level=0``, the subsurface relationship of invRrs gives
-    :math:`r_{rs}^{dp}` directly (similar relative fit error, but the
-    above-water reflectance then inherits the bias of the surface transfer,
-    about -2 % for sza <= 50 deg against radiative transfer; keep
-    ``level=1`` unless the subsurface reflectance is wanted).
+    :math:`r_{rs}^{dp}` directly (similar relative fit error; keep
+    ``level=1`` unless the subsurface reflectance is wanted). The transfer
+    across the surface depends on the sun and viewing angles by default
+    (`transfer`).
 
     :param sza: sun zenith angle (deg), 0 to 80
     :param vza: viewing zenith angle (deg), 0 to 62.4
@@ -603,14 +603,16 @@ class ShallowWater:
     :param Twater: water temperature (deg C)
     :param salinity: salinity (PSU)
     :param eta: water-to-air transmittance factor (see :func:`rrs2Rrs`);
-        default 0.52 with ``transfer='lee2002'``
-    :param gamma: internal reflection factor (see :func:`rrs2Rrs`); default
-        1.7 with ``transfer='lee2002'``
+        constant transfer if given (default 0.52 with ``transfer='lee2002'``)
+    :param gamma: internal reflection factor (see :func:`rrs2Rrs`); constant
+        transfer if given (default 1.7 with ``transfer='lee2002'``)
     :param transfer: coefficients of the transfer across the surface:
-        'lee2002' (default), constant `eta` and `gamma`; 'osoaa', fitted on
-        OSOAA as a function of the sun and viewing zenith angles
-        (:func:`transfer_coefficients`, sza 0-80°, vza 0-60°), updated by
-        :meth:`set_geometry`
+        'osoaa', fitted on OSOAA as a function of the sun and viewing zenith
+        angles (:func:`transfer_coefficients`, sza 0-80°, vza 0-60°; for vza
+        60-62.4° the coefficients at 60° are used), updated by
+        :meth:`set_geometry`; 'lee2002', constant `eta` and `gamma` (Lee et
+        al., 2002); None (default): 'osoaa', or 'lee2002' if `eta` or `gamma`
+        is given
 
     Example::
 
@@ -624,17 +626,19 @@ class ShallowWater:
     '''
 
     def __init__(self, sza=30., vza=0., azi=135., level=1, nw=None, Twater=20, salinity=35,
-                 eta=None, gamma=None, model='grow_pow', fd=None, transfer='lee2002'):
+                 eta=None, gamma=None, model='grow_pow', fd=None, transfer=None):
         if nw is None:
             nw = float(WaterRefractiveIndex().n_harmel(np.array([550.]), temp_C=Twater,
                                                        salinity=salinity)[0])
         self.nw = nw
         self.Twater = Twater
         self.salinity = salinity
+        if transfer is None:
+            transfer = 'osoaa' if eta is None and gamma is None else 'lee2002'
         if transfer not in ('lee2002', 'osoaa'):
             raise ValueError("transfer must be 'lee2002' or 'osoaa', got {!r}".format(transfer))
         if transfer == 'osoaa' and (eta is not None or gamma is not None):
-            raise ValueError("eta and gamma are set by the sun angle with transfer='osoaa'")
+            raise ValueError("eta and gamma are set by the geometry with transfer='osoaa'")
         self.transfer = transfer
         self.eta = TRANSFER_LEE2002[0] if eta is None else eta
         self.gamma = TRANSFER_LEE2002[1] if gamma is None else gamma
@@ -653,7 +657,8 @@ class ShallowWater:
     def _set_angles(self, sza, vza, azi):
         self.sza, self.vza, self.azi = sza, vza, azi
         if self.transfer == 'osoaa':
-            self.eta, self.gamma = transfer_coefficients(sza, vza)
+            # table up to vza 60 deg, the invRrs look-up table up to 62.4 deg
+            self.eta, self.gamma = transfer_coefficients(sza, np.minimum(vza, TRANSFER_OSOAA_VZA[-1]))
         self.sza_w = theta_air2water(sza, self.nw)
         self.vza_w = theta_air2water(vza, self.nw)
         self.mu_s = np.cos(np.radians(self.sza_w))
