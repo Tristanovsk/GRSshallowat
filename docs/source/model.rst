@@ -61,6 +61,16 @@ azimuth (0-180°). They are interpolated at the geometry of the
 error of the fit (``model.deep.rmse``, about 2 × 10\ :sup:`-3` sr\ :sup:`-1`
 above the surface).
 
+:py:class:`~shallowat.model.DeepWater` derives from the forward model of
+invRrs (:py:class:`invRrs.forward.ForwardModel`, invRrs >= 1.4) and gives
+the same reflectance for every relationship and level (checked in the unit
+tests), but it loads only the coefficient look-up table: the reflectance
+is monochromatic, at the wavelengths of the IOPs. To compare it with
+multispectral data, compute it on a fine grid and integrate it over the
+spectral responses of the bands (as ``invRrs.forward.ForwardModel.band_integrate``
+does since invRrs 1.4), rather than computing it from IOPs averaged over the
+bands: the reflectance is nonlinear in the IOPs.
+
 The relationship is used **above the surface** (level 0+, ``level=1``,
 default): it includes the transmission through the rough surface computed by
 the radiative transfer, and the shallow water model of Lee et al. reaches

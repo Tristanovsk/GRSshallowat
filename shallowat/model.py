@@ -31,13 +31,14 @@ from scipy.interpolate import RegularGridInterpolator
 
 from invRrs.data.auxdata import iopw
 from invRrs.data.water_refractive_index.auxdata import WaterRefractiveIndex
-from invRrs.solver import Rrs_inversion, load_lut, LUT_BB_A_FILE
-
 try:
-    # relationships normalized by Ed with an illumination term (invRrs after 1.3.2)
-    from invRrs.solver import LUT_ED_FD_FILE
-except ImportError:  # pragma: no cover
-    LUT_ED_FD_FILE = None
+    # invRrs >= 1.4: forward model in invRrs.forward (invRrs.solver only re-exports it)
+    from invRrs.forward import ForwardModel, load_lut, LUT_BB_A_FILE, LUT_ED_FD_FILE
+except ModuleNotFoundError as err:  # pragma: no cover
+    if err.name != 'invRrs.forward':
+        raise
+    raise ImportError('shallowat needs invRrs >= 1.4 (module invRrs.forward): '
+                      'update it from https://github.com/Tristanovsk/invRrs') from err
 
 #: Coefficients :math:`(D_0, D_1)` of the path elongation factor
 #: :math:`D_u^C = D_0 (1 + D_1 u)^{0.5}` of the water column (Lee et al., 1999)
@@ -271,9 +272,6 @@ def _deep_lut(level, model):
     instances.
     '''
     spec = DEEP_MODELS[model]
-    if spec['file'] is None:
-        raise ImportError("model='{}' needs the Ed-normalized coefficient LUT of invRrs "
-                          "(fitting_res_Ed_PSDs_article_v2023.nc, invRrs after 1.3.2)".format(model))
     lut = load_lut(spec['file'])
     if 'var' in lut.dims:
         lut = lut.sel(var='bb_a')
@@ -286,7 +284,7 @@ def _deep_lut(level, model):
     return interp, lut
 
 
-class DeepWater(Rrs_inversion):
+class DeepWater(ForwardModel):
     r'''
     Remote sensing reflectance of optically deep water from the IOP-reflectance
     relationships of invRrs, fitted on OSOAA vector radiative transfer
@@ -324,9 +322,11 @@ class DeepWater(Rrs_inversion):
     the sun zenith angle, interpolated in wavelength
     (:meth:`diffuse_fraction`), or the values given with `fd` (e.g. measured).
 
-    Only the look-up table of the coefficients is loaded: the other
-    attributes of :py:class:`invRrs.solver.Rrs_inversion` (constituent IOPs,
-    sensor bands) are not needed.
+    It derives from the forward model of invRrs,
+    :py:class:`invRrs.forward.ForwardModel` (whose relationships it shares,
+    e.g. ``grow_pow``), but only the look-up table of the coefficients is
+    loaded: the other attributes (constituent IOPs, sensor bands) are not
+    needed.
 
     :param sza: sun zenith angle (deg), 0 to 80
     :param vza: viewing zenith angle in air (deg), 0 to 62.4; refracted with
@@ -387,7 +387,7 @@ class DeepWater(Rrs_inversion):
         :math:`f_d` on `wl` (nm): `self.fd` if given, else the table of
         invRrs at the sun zenith angle, interpolated and extrapolated linearly
         in log-log space in wavelength (as
-        :py:meth:`invRrs.solver.Rrs_inversion.diffuse_fraction`).
+        :py:meth:`invRrs.forward.ForwardModel.diffuse_fraction`).
         '''
         wl = np.atleast_1d(np.asarray(wl, dtype=float))
         if self.fd is not None:

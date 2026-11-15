@@ -1,18 +1,24 @@
+# Read the Docs configuration file
+# https://docs.readthedocs.io/en/stable/config-file/v2.html
 version: 2
 
 build:
-  os: ubuntu-22.04
+  os: ubuntu-24.04
   tools:
-    python: "mambaforge-22.9"
+    python: "3.12"
 
 sphinx:
   configuration: docs/source/conf.py
   fail_on_warning: false
 
-formats: all
+formats:
+  - pdf
+  - epub
 
-# Dependencies (including Sphinx) come from docs/requirements.txt, installed
-# through the conda environment. The package is imported from the repository
-# (see conf.py) and invRrs, which is not on PyPI, is mocked for autodoc.
-conda:
-  environment: docs/environment.yml
+# Dependencies (including Sphinx) come from docs/requirements.txt. The package
+# is imported from the repository (see conf.py) and invRrs (>= 1.4), which is
+# not on PyPI, is mocked for autodoc: the notebooks are rendered with their
+# stored outputs (re-run them locally with invRrs installed).
+python:
+  install:
+    - requirements: docs/requirements.txt

@@ -1,7 +1,7 @@
 name: shallowat
 channels:
   - conda-forge
-  - default
+  - nodefaults
 dependencies:
   - python=3.12
   - numpy

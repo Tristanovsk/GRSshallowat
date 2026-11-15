@@ -6,18 +6,31 @@ Requirements
 
 shallowat requires Python >= 3.9. The core dependencies are listed in
 ``requirements.txt`` (numpy, scipy, pandas, xarray, netCDF4, matplotlib and
-`invRrs <https://github.com/Tristanovsk/invRrs>`_).
+`invRrs <https://github.com/Tristanovsk/invRrs>`_ >= 1.4).
 
 Install invRrs
 --------------
 
-invRrs provides the optical properties of pure seawater and the refractive
-index of water. It is not on PyPI: install it from its repository first.
+invRrs provides the optical properties of pure seawater, the refractive
+index of water and the optically deep water reflectance (forward model,
+:py:class:`invRrs.forward.ForwardModel`). It is not on PyPI: install it from
+its repository first (version 1.4 or later).
 
 .. code-block:: bash
 
-   git clone https://github.com/Tristanovsk/invRrs.git
+   git clone --branch v1.4.0 https://github.com/Tristanovsk/invRrs.git
    pip install -e invRrs
+
+To update an existing clone: ``git -C invRrs pull && git -C invRrs checkout v1.4.0``.
+
+.. note::
+
+   invRrs 1.4 split its former ``invRrs.solver`` module into
+   ``invRrs.forward`` (forward model) and ``invRrs.inverse`` (retrieval).
+   shallowat only uses the forward model: :py:class:`~shallowat.model.DeepWater`
+   derives from :py:class:`invRrs.forward.ForwardModel` and gives the same
+   deep water reflectance. With an older invRrs, importing shallowat raises an
+   ``ImportError`` asking for the update.
 
 Install shallowat
 -----------------

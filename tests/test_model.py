@@ -23,7 +23,7 @@ def test_conversions_roundtrip():
 
 
 def test_deep_water_invRrs(iops):
-    from invRrs.solver import load_lut, LUT_BB_A_FILE
+    from invRrs.forward import load_lut, LUT_BB_A_FILE
     a, bb = iops
     deep = sw.DeepWater(sza=30, vza=0, azi=0, level=1)
     # coefficients of the invRrs grow_pow relationship (bb/a) at a LUT node
@@ -216,7 +216,7 @@ def test_fit_depth_bottom_jacobian(model, iops, sum_to_one):
 
 def test_deep_water_rmse_interpolation():
     # fast interpolator of the fit error == xarray interpolation of the LUT
-    from invRrs.solver import load_lut, LUT_BB_A_FILE
+    from invRrs.forward import load_lut, LUT_BB_A_FILE
     for level in (0, 1):
         rmse = load_lut(LUT_BB_A_FILE).sel(level=level).squeeze().rmse.sel(model='grow_pow')
         deep = sw.DeepWater(level=level)
@@ -228,7 +228,7 @@ def test_deep_water_rmse_interpolation():
 
 
 def test_deep_water_level0_refracted_vza():
-    from invRrs.solver import load_lut, LUT_BB_A_FILE
+    from invRrs.forward import load_lut, LUT_BB_A_FILE
     lut = load_lut(LUT_BB_A_FILE).sel(level=0, model='grow_pow').squeeze()
     deep = sw.DeepWater(sza=30, vza=40, azi=90, level=0, nw=1.34)
     g = lut[['g1', 'g2', 'g3']].interp(sza=30, vza=sw.theta_air2water(40, 1.34), azi=90)
@@ -241,7 +241,7 @@ def test_deep_water_level0_refracted_vza():
 
 @pytest.mark.parametrize('level', [0, 1])
 def test_deep_water_ed_models(iops, level):
-    from invRrs.solver import load_lut, LUT_ED_FD_FILE
+    from invRrs.forward import load_lut, LUT_ED_FD_FILE
     a, bb = iops
     lut = load_lut(LUT_ED_FD_FILE)
     vza_lut = 0.
@@ -272,6 +272,23 @@ def test_deep_water_ed_models(iops, level):
     g = lut.sel(level=level, model='poly2_fd', sza=30, vza=0, azi=0)
     u = bb / (a + bb)
     np.testing.assert_allclose(deep(a, bb), float(g.g1) * u + float(g.g2) * u ** 2, rtol=1e-12)
+
+
+@pytest.mark.parametrize('level', [0, 1])
+@pytest.mark.parametrize('name, iop_var', [('grow_pow', 'bb_a'), ('poly2_fd', 'bssa'), ('grow_pow_k_fd', 'bb_a')])
+def test_deep_water_matches_invRrs_forward(iops, name, iop_var, level):
+    # same reflectance as the forward model of invRrs >= 1.4 (relationship x illumination term),
+    # with the viewing angle in air refracted for level 0
+    from invRrs.forward import ForwardModel
+    a, bb = iops
+    star = xr.DataArray(np.full(wl.shape, 0.02), coords={'wl': wl}, dims='wl')
+    fm = ForwardModel(star, star, sza=30, level=level, model=name, iop_var=iop_var, wl_=wl)
+    fm.set_coef(sza=30, vza=25, azi=90, vza_air=True)
+    a_sed = 0.3 * a.values
+    ref = fm._relation_np(a.values, bb.values, a_sed=a_sed) * fm._fd_factor
+    deep = sw.DeepWater(sza=30, vza=25, azi=90, level=level, model=name)
+    out = deep(a.values, bb.values, wl=wl, a_sed=a_sed if name == 'grow_pow_k_fd' else 0.)
+    np.testing.assert_allclose(out, ref, rtol=1e-12)
 
 
 def test_deep_water_grow_pow_k_sediment(iops):

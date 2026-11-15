@@ -28,8 +28,19 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - `DeepWater.c` (illumination coefficient) and `DeepWater.illumination(wl)`.
 
 ### Changed
-- invRrs >= 1.3.2 is required; the models `poly2_fd` and `grow_pow_k_fd` need
-  the Ed-normalized coefficient LUT of invRrs (after 1.3.2, commit 84f60e8).
+- **invRrs >= 1.4 is required.** invRrs 1.4 split its `solver` module into
+  `invRrs.forward` (forward model) and `invRrs.inverse` (retrieval);
+  shallowat now imports the forward model directly (`ForwardModel`,
+  `load_lut`, `LUT_BB_A_FILE`, `LUT_ED_FD_FILE` from `invRrs.forward`) instead
+  of the backward-compatible `invRrs.solver`, and `DeepWater` derives from
+  `invRrs.forward.ForwardModel` instead of `invRrs.solver.Rrs_inversion`
+  (it never used the inversion). Results are unchanged: the deep water
+  reflectance is identical to that of the invRrs 1.4 forward model for
+  `grow_pow`, `poly2_fd` and `grow_pow_k_fd` at both levels (new test
+  `test_deep_water_matches_invRrs_forward`). With an older invRrs, importing
+  shallowat raises an `ImportError` asking for the update. The models
+  `poly2_fd` and `grow_pow_k_fd` use the Ed-normalized coefficient LUT of
+  invRrs.
 - `DeepWater` interpolates the coefficients and the fit error with its own
   trilinear interpolator (same values as `xarray.interp`) instead of
   `invRrs.solver.Rrs_inversion.set_coef`, so that it no longer depends on the
@@ -57,6 +68,20 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - `iop_model` and `water_iops` are ~2x faster, `fit_iops_depth_bottom` ~2x.
 
 ### Documentation
+- Read the Docs: build on Ubuntu 24.04 with Python 3.12 and pip
+  (`docs/requirements.txt`) instead of the deprecated `mambaforge-22.9`
+  conda image; PDF and EPUB formats (HTMLZip is no longer offered);
+  minimum versions of Sphinx, sphinx-book-theme, myst-nb and myst-parser.
+- Installation page and README: invRrs >= 1.4 (`git clone --branch v1.4.0`),
+  with a note on the split of `invRrs.solver`. Model page: `DeepWater` and
+  the invRrs forward model, and band integration of the monochromatic
+  reflectance for multispectral comparisons.
+- Tutorials re-executed with invRrs 1.4.0 (outputs unchanged), with the
+  versions of shallowat and invRrs printed in the first cell. Fixed the
+  tutorial `deep_water_models`, which no longer ran: the `rrs_deep` and
+  `Rrs_deep` overrides of its literature model lacked the new `wl`
+  argument. Research notebook `vertical_profiles`: removed a NumPy
+  deprecation warning (array-to-scalar conversion).
 - Tutorial `forward_model`: bottom fractions summing to one, and retrieval of
   the IOPs, depth and bottom (`fit_iops_depth_bottom`) on simulated spectra.
 - Tutorial `thau_lagoon`: retrieval of the IOPs, depth and bottom from the

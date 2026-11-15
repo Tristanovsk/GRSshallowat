@@ -41,10 +41,10 @@ pure seawater and the refractive index of water.
 ## Installation
 
 shallowat requires Python >= 3.9 and
-[invRrs](https://github.com/Tristanovsk/invRrs), which is not on PyPI:
+[invRrs](https://github.com/Tristanovsk/invRrs) >= 1.4, which is not on PyPI:
 
 ```bash
-git clone https://github.com/Tristanovsk/invRrs.git
+git clone --branch v1.4.0 https://github.com/Tristanovsk/invRrs.git
 pip install -e invRrs
 
 git clone https://github.com/Tristanovsk/shallowat.git
