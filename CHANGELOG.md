@@ -26,16 +26,17 @@ and the project follows [Semantic Versioning](https://semver.org/).
   (sza 30°, vza 10°), `poly2_fd` differs from it by +0.5 % at 400 nm, -3 % at
   550 nm and -7 % at 650 nm, `grow_pow_k_fd` by +15 %, +8 % and +4 %.
 - `DeepWater.c` (illumination coefficient) and `DeepWater.illumination(wl)`.
-- Transfer across the surface depending on the sun zenith angle:
-  coefficients $\eta$, $\gamma$ of Lee et al. (2002) fitted on OSOAA per sun
-  zenith angle (0-80°, viewing angles 0-40°, `TRANSFER_OSOAA`,
-  `transfer_coefficients(sza)`), with `rrs2Rrs(rrs, sza=...)`,
-  `Rrs2rrs(Rrs, sza=...)` and `ShallowWater(transfer='osoaa')` (updated by
-  `set_geometry`). Against OSOAA, $R_{rs}(0^+)$ from $r_{rs}(0^-)$ is
-  unbiased within 0.3 % up to sza 70° (RMS 1.3-1.6 %), against -2.2 to
-  +6.4 % (RMS up to 6.4 %) with the constant coefficients, and +17 % at 80°.
-  It is fitted for viewing angles up to 40° (about +2 % at 50° and +4.5 % at
-  60°). The default is unchanged (`transfer='lee2002'`, `eta=0.52`,
+- Transfer across the surface depending on the geometry: coefficients
+  $\eta$, $\gamma$ of Lee et al. (2002) fitted on OSOAA per sun zenith angle
+  (0-80°) and viewing zenith angle in air (0-60°) (`TRANSFER_OSOAA_SZA`,
+  `TRANSFER_OSOAA_VZA`, `TRANSFER_OSOAA_ETA`, `TRANSFER_OSOAA_GAMMA`,
+  bilinear interpolation by `transfer_coefficients(sza, vza)`), with
+  `rrs2Rrs(rrs, sza=..., vza=...)`, `Rrs2rrs(Rrs, sza=..., vza=...)` and
+  `ShallowWater(transfer='osoaa')` (updated by `set_geometry`). Against
+  OSOAA, $R_{rs}(0^+)$ from $r_{rs}(0^-)$ is unbiased within 0.4 % up to
+  sza 70° and vza 60° (RMS 1.2-1.7 %; +1 % at sza 80°), against -2.3 to
+  +8.4 % (RMS up to 8.6 %) with the constant coefficients, and +17 to +19 %
+  at sza 80°. The default is unchanged (`transfer='lee2002'`, `eta=0.52`,
   `gamma=1.7`); `ShallowWater(eta=, gamma=)` now default to None (same
   values). Fitting script:
   `docs/source/tutorials/research/data/fit_transfer_osoaa.py`.
@@ -105,7 +106,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
   computational cost, and the transfer depending on the sun angle
   (section 8). Conclusion: keep `level=1` (unbiased at 0+); the two levels of
   `grow_pow` are not consistent through the surface; with
-  `transfer='osoaa'`, both levels are unbiased at both levels within 1 %.
+  `transfer='osoaa'` (sun and viewing angles), both levels are unbiased at
+  both levels within 1 %.
 - Model page and `ShallowWater` docstring: the larger absolute fit error of
   `level=0` comes from the larger subsurface reflectance (relative errors are
   similar), not from a worse fit.

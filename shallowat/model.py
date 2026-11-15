@@ -53,76 +53,105 @@ DU_BOTTOM = (1.04, 5.4)
 TRANSFER_LEE2002 = (0.52, 1.7)
 
 #: Coefficients :math:`(\eta, \gamma)` of the transfer across the surface
-#: fitted per sun zenith angle (deg) on OSOAA vector radiative transfer
-#: computations: :math:`L_w(0^+)/E_d(0^+)` against :math:`L_u(0^-)/E_d(0^-)`
-#: for the 1944 simulations of the Ed-normalized invRrs relationships
-#: (wavelengths 350-1020 nm, sediments, particle size distributions, refractive
-#: indices), viewing angles 0-40° in air and relative azimuths 0-180°; least
-#: squares on :math:`\ln R_{rs}`. Relative error of :math:`R_{rs}(0^+)` for
-#: viewing angles 0-40°: median -0.3 to +0.2 % and RMS 1.3-1.6 % up to 70°
-#: (+0.7 % and 7.7 % at 80°), against -2.2 to +6.4 % and 1.7-6.4 % with
-#: :data:`TRANSFER_LEE2002` (+17 % at 80°); +1.5 to +2 % at 50° and +4.5 % at
-#: 60° of viewing angle. Built by
+#: fitted per sun zenith angle (rows, `TRANSFER_OSOAA_SZA`, deg) and viewing
+#: zenith angle in air (columns, `TRANSFER_OSOAA_VZA`, deg) on OSOAA vector
+#: radiative transfer computations: :math:`L_w(0^+)/E_d(0^+)` against
+#: :math:`L_u(0^-)/E_d(0^-)` for the same viewing direction, for the 1944
+#: simulations of the Ed-normalized invRrs relationships (wavelengths
+#: 350-1020 nm, sediments, particle size distributions, refractive indices)
+#: and relative azimuths 0-180° (dependence < 0.5 %); least squares on
+#: :math:`\ln R_{rs}`. With the bilinear interpolation of the table, the
+#: relative error of :math:`R_{rs}(0^+)` has a median of -0.3 to +0.2 % and an
+#: RMS of 1.2-1.7 % up to sza 70° and vza 60° (+1 % and 7.7 % at sza 80°),
+#: against -2.3 to +8.4 % and 1.7-8.6 % with :data:`TRANSFER_LEE2002` (+17 to
+#: +19 % at sza 80°). Built by
 #: ``docs/source/tutorials/research/data/fit_transfer_osoaa.py``.
-TRANSFER_OSOAA = {
-    0.0: (0.5318, 1.580),
-    10.0: (0.5320, 1.586),
-    20.0: (0.5320, 1.609),
-    30.0: (0.5316, 1.645),
-    40.0: (0.5301, 1.694),
-    50.0: (0.5255, 1.756),
-    60.0: (0.5133, 1.839),
-    70.0: (0.4847, 1.984),
-    80.0: (0.4364, 2.357),
-}
-_TRANSFER_SZA = np.array(list(TRANSFER_OSOAA))
-_TRANSFER_COEF = np.array(list(TRANSFER_OSOAA.values()))
+TRANSFER_OSOAA_SZA = np.array([0., 10., 20., 30., 40., 50., 60., 70., 80.])
+#: Viewing zenith angles in air (deg) of the columns of :data:`TRANSFER_OSOAA_ETA` and
+#: :data:`TRANSFER_OSOAA_GAMMA`
+TRANSFER_OSOAA_VZA = np.array([0., 10., 20., 30., 40., 45., 50., 55., 60.])
+#: :math:`\eta` fitted on OSOAA, (sun zenith angle, viewing zenith angle) on
+#: (:data:`TRANSFER_OSOAA_SZA`, :data:`TRANSFER_OSOAA_VZA`)
+TRANSFER_OSOAA_ETA = np.array([
+    [0.5328, 0.5324, 0.5325, 0.5318, 0.5293, 0.5268, 0.5227, 0.5165, 0.5070],  # sza 0
+    [0.5330, 0.5328, 0.5326, 0.5319, 0.5294, 0.5269, 0.5229, 0.5168, 0.5074],  # sza 10
+    [0.5334, 0.5328, 0.5326, 0.5318, 0.5294, 0.5269, 0.5230, 0.5170, 0.5077],  # sza 20
+    [0.5330, 0.5325, 0.5322, 0.5314, 0.5289, 0.5265, 0.5228, 0.5169, 0.5079],  # sza 30
+    [0.5315, 0.5309, 0.5307, 0.5298, 0.5274, 0.5251, 0.5214, 0.5158, 0.5072],  # sza 40
+    [0.5268, 0.5262, 0.5260, 0.5252, 0.5228, 0.5207, 0.5172, 0.5119, 0.5038],  # sza 50
+    [0.5145, 0.5140, 0.5138, 0.5130, 0.5108, 0.5088, 0.5056, 0.5007, 0.4932],  # sza 60
+    [0.4859, 0.4853, 0.4851, 0.4843, 0.4824, 0.4806, 0.4777, 0.4733, 0.4665],  # sza 70
+    [0.4375, 0.4370, 0.4368, 0.4361, 0.4343, 0.4327, 0.4302, 0.4264, 0.4205],  # sza 80
+])
+#: :math:`\gamma` fitted on OSOAA, (sun zenith angle, viewing zenith angle) on
+#: (:data:`TRANSFER_OSOAA_SZA`, :data:`TRANSFER_OSOAA_VZA`)
+TRANSFER_OSOAA_GAMMA = np.array([
+    [1.574, 1.592, 1.588, 1.578, 1.570, 1.569, 1.574, 1.586, 1.611],  # sza 0
+    [1.592, 1.597, 1.592, 1.582, 1.572, 1.571, 1.575, 1.586, 1.608],  # sza 10
+    [1.622, 1.625, 1.614, 1.601, 1.589, 1.586, 1.587, 1.595, 1.614],  # sza 20
+    [1.665, 1.668, 1.653, 1.633, 1.616, 1.610, 1.607, 1.611, 1.625],  # sza 30
+    [1.722, 1.724, 1.706, 1.680, 1.653, 1.642, 1.636, 1.634, 1.640],  # sza 40
+    [1.793, 1.793, 1.771, 1.740, 1.705, 1.688, 1.673, 1.664, 1.662],  # sza 50
+    [1.883, 1.882, 1.857, 1.819, 1.776, 1.753, 1.732, 1.714, 1.702],  # sza 60
+    [2.038, 2.035, 2.006, 1.963, 1.910, 1.882, 1.854, 1.829, 1.808],  # sza 70
+    [2.422, 2.417, 2.383, 2.331, 2.266, 2.230, 2.195, 2.162, 2.132],  # sza 80
+])
+_TRANSFER_INTERP = RegularGridInterpolator((TRANSFER_OSOAA_SZA, TRANSFER_OSOAA_VZA),
+                                           np.stack([TRANSFER_OSOAA_ETA, TRANSFER_OSOAA_GAMMA], -1))
 
 
-def transfer_coefficients(sza):
+def transfer_coefficients(sza, vza):
     r'''
     Coefficients :math:`(\eta, \gamma)` of the transfer across the surface
-    (:func:`rrs2Rrs`) at the sun zenith angle `sza` (deg, 0 to 80), linearly
-    interpolated in the table :data:`TRANSFER_OSOAA` fitted on OSOAA radiative
-    transfer computations.
+    (:func:`rrs2Rrs`) at the sun zenith angle `sza` (deg, 0 to 80) and the
+    viewing zenith angle in air `vza` (deg, 0 to 60), bilinear interpolation
+    of the table fitted on OSOAA radiative transfer computations
+    (:data:`TRANSFER_OSOAA_ETA`, :data:`TRANSFER_OSOAA_GAMMA`).
 
-    :math:`\eta` decreases and :math:`\gamma` increases with the sun zenith
-    angle; the constant values of Lee et al. (2002), 0.52 and 1.7, bias the
-    above-water reflectance by about -2 % for :math:`\theta_s \le 50°` and
-    by +6 % at 70° (viewing angles 0-40°), against less than 0.3 % with these
-    coefficients. They are fitted for viewing angles up to 40°: beyond, the
-    above-water reflectance is overestimated by about 2 % at 50° and 4.5 % at
-    60° (the transfer decreases with the viewing angle). The dependence on the
-    azimuth (< 0.5 %) is not included.
+    :math:`\eta` decreases with both angles (from 0.533 at nadir to 0.42 at
+    sza 80° and vza 60°) and :math:`\gamma` increases with the sun zenith
+    angle (1.57 to 2.42); the constant values of Lee et al. (2002), 0.52 and
+    1.7, bias the above-water reflectance by about -2 % for
+    :math:`\theta_s \le 50°` and +6 to +8 % at 70° (+17 % at 80°), against
+    less than 0.3 % (1 % at 80°) with these coefficients.
 
     :param sza: sun zenith angle (deg), scalar or array
-    :return: eta, gamma (same shape as `sza`)
+    :param vza: viewing zenith angle in air (deg), scalar or array
+        broadcast against `sza`
+    :return: eta, gamma (shape of `sza` and `vza` broadcast)
     '''
-    sza_ = np.asarray(sza, dtype=float)
-    if np.any((sza_ < 0) | (sza_ > _TRANSFER_SZA[-1])):
-        raise ValueError('sza must be within 0-{:g} deg, got {}'.format(_TRANSFER_SZA[-1], sza))
-    eta = np.interp(sza_, _TRANSFER_SZA, _TRANSFER_COEF[:, 0])
-    gamma = np.interp(sza_, _TRANSFER_SZA, _TRANSFER_COEF[:, 1])
+    sza_, vza_ = np.broadcast_arrays(np.asarray(sza, dtype=float), np.asarray(vza, dtype=float))
+    for name, x, grid in (('sza', sza_, TRANSFER_OSOAA_SZA), ('vza', vza_, TRANSFER_OSOAA_VZA)):
+        if np.any((x < grid[0]) | (x > grid[-1])):
+            raise ValueError('{} must be within {:g}-{:g} deg for the transfer fitted on OSOAA, got {}'.format(
+                name, grid[0], grid[-1], sza if name == 'sza' else vza))
+    out = _TRANSFER_INTERP(np.stack([sza_, vza_], -1))
+    eta, gamma = out[..., 0], out[..., 1]
     if eta.ndim == 0:
         return float(eta), float(gamma)
     return eta, gamma
 
 
-def _transfer(eta, gamma, sza):
-    # coefficients of the transfer: constant (Lee et al., 2002, by default) or from the sun angle
-    if sza is None:
+def _transfer(eta, gamma, sza, vza):
+    # coefficients of the transfer: constant (Lee et al., 2002, by default) or from the geometry
+    if sza is None and vza is None:
         return (TRANSFER_LEE2002[0] if eta is None else eta,
                 TRANSFER_LEE2002[1] if gamma is None else gamma)
+    if sza is None or vza is None:
+        raise ValueError('the transfer fitted on OSOAA needs both sza and vza')
     if eta is not None or gamma is not None:
-        raise ValueError('give either sza (coefficients fitted on OSOAA) or eta and gamma, not both')
-    eta, gamma = transfer_coefficients(sza)
-    if hasattr(sza, 'dims'):
-        # keep the coordinates of the sun angle (broadcast against the reflectance)
-        eta, gamma = sza.copy(data=eta), sza.copy(data=gamma)
-    return eta, gamma
+        raise ValueError('give either sza and vza (coefficients fitted on OSOAA) or eta and gamma, not both')
+    if hasattr(sza, 'dims') or hasattr(vza, 'dims'):
+        # keep the coordinates of the angles (broadcast against the reflectance)
+        import xarray as xr
+        s, v = xr.broadcast(xr.DataArray(sza) if not hasattr(sza, 'dims') else sza,
+                            xr.DataArray(vza) if not hasattr(vza, 'dims') else vza)
+        eta, gamma = transfer_coefficients(s.values, v.values)
+        return s.copy(data=np.asarray(eta)), s.copy(data=np.asarray(gamma))
+    return transfer_coefficients(sza, vza)
 
 
-def Rrs2rrs(Rrs, eta=None, gamma=None, sza=None):
+def Rrs2rrs(Rrs, eta=None, gamma=None, sza=None, vza=None):
     r'''
     Convert the above-water remote sensing reflectance into the subsurface one
     (Lee et al., 2002):
@@ -130,21 +159,23 @@ def Rrs2rrs(Rrs, eta=None, gamma=None, sza=None):
     .. math:: r_{rs} = \frac{R_{rs}}{\eta + \gamma R_{rs}}
 
     By default :math:`\eta = 0.52` and :math:`\gamma = 1.7`
-    (:data:`TRANSFER_LEE2002`); with `sza`, the coefficients depend on the sun
-    zenith angle (:func:`transfer_coefficients`, fitted on OSOAA).
+    (:data:`TRANSFER_LEE2002`); with `sza` and `vza`, the coefficients depend
+    on the geometry (:func:`transfer_coefficients`, fitted on OSOAA).
 
     :param Rrs: above-water remote sensing reflectance (sr-1)
     :param eta: water-to-air transmittance factor (default 0.52)
     :param gamma: internal reflection factor (default 1.7)
     :param sza: sun zenith angle (deg, 0 to 80) of the coefficients fitted on
         OSOAA, instead of `eta` and `gamma`
+    :param vza: viewing zenith angle in air (deg, 0 to 60) of the coefficients
+        fitted on OSOAA, with `sza`
     :return: subsurface remote sensing reflectance (sr-1)
     '''
-    eta, gamma = _transfer(eta, gamma, sza)
+    eta, gamma = _transfer(eta, gamma, sza, vza)
     return Rrs / (eta + gamma * Rrs)
 
 
-def rrs2Rrs(rrs, eta=None, gamma=None, sza=None):
+def rrs2Rrs(rrs, eta=None, gamma=None, sza=None, vza=None):
     r'''
     Convert the subsurface remote sensing reflectance into the above-water one,
     inverse of :func:`Rrs2rrs`:
@@ -152,19 +183,21 @@ def rrs2Rrs(rrs, eta=None, gamma=None, sza=None):
     .. math:: R_{rs} = \frac{\eta\, r_{rs}}{1 - \gamma r_{rs}}
 
     By default :math:`\eta = 0.52` and :math:`\gamma = 1.7` (Lee et al.,
-    2002, :data:`TRANSFER_LEE2002`); with `sza`, the coefficients depend on the
-    sun zenith angle (:func:`transfer_coefficients`, fitted on OSOAA, which
-    removes the bias of the constant coefficients: -2 % for sza <= 50°, +6 %
-    at 70°).
+    2002, :data:`TRANSFER_LEE2002`); with `sza` and `vza`, the coefficients
+    depend on the geometry (:func:`transfer_coefficients`, fitted on OSOAA,
+    which removes the bias of the constant coefficients: -2 % for
+    sza <= 50°, +6 to +8 % at 70°).
 
     :param rrs: subsurface remote sensing reflectance (sr-1)
     :param eta: water-to-air transmittance factor (default 0.52)
     :param gamma: internal reflection factor (default 1.7)
     :param sza: sun zenith angle (deg, 0 to 80) of the coefficients fitted on
         OSOAA, instead of `eta` and `gamma`
+    :param vza: viewing zenith angle in air (deg, 0 to 60) of the coefficients
+        fitted on OSOAA, with `sza`
     :return: above-water remote sensing reflectance (sr-1)
     '''
-    eta, gamma = _transfer(eta, gamma, sza)
+    eta, gamma = _transfer(eta, gamma, sza, vza)
     return eta * rrs / (1 - gamma * rrs)
 
 
@@ -575,8 +608,9 @@ class ShallowWater:
         1.7 with ``transfer='lee2002'``
     :param transfer: coefficients of the transfer across the surface:
         'lee2002' (default), constant `eta` and `gamma`; 'osoaa', fitted on
-        OSOAA as a function of the sun zenith angle
-        (:func:`transfer_coefficients`), updated by :meth:`set_geometry`
+        OSOAA as a function of the sun and viewing zenith angles
+        (:func:`transfer_coefficients`, sza 0-80°, vza 0-60°), updated by
+        :meth:`set_geometry`
 
     Example::
 
@@ -619,7 +653,7 @@ class ShallowWater:
     def _set_angles(self, sza, vza, azi):
         self.sza, self.vza, self.azi = sza, vza, azi
         if self.transfer == 'osoaa':
-            self.eta, self.gamma = transfer_coefficients(sza)
+            self.eta, self.gamma = transfer_coefficients(sza, vza)
         self.sza_w = theta_air2water(sza, self.nw)
         self.vza_w = theta_air2water(vza, self.nw)
         self.mu_s = np.cos(np.radians(self.sza_w))

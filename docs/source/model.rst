@@ -191,16 +191,19 @@ al., 2002):
 and :py:func:`shallowat.model.Rrs2rrs` gives the inverse relationship
 (used for the invRrs deep water reflectance, see above).
 
-**Transfer depending on the sun angle.** Against OSOAA radiative transfer
+**Transfer depending on the geometry.** Against OSOAA radiative transfer
 computations (reflectances of the same simulations beneath and above the
 surface, normalized by :math:`E_d` at each level), the constant coefficients
 underestimate :math:`R_{rs}` by about 2 % for :math:`\theta_s \le 50°` and
-overestimate it by 6 % at 70° and 17 % at 80°: :math:`\eta` decreases and
-:math:`\gamma` increases with the sun zenith angle. The coefficients fitted
-on OSOAA per sun zenith angle (:py:data:`shallowat.model.TRANSFER_OSOAA`,
-:py:func:`shallowat.model.transfer_coefficients`) reduce the bias to less
-than 0.3 % up to 70° (viewing angles up to 40°; about +2 % at 50° and +4.5 %
-at 60° of viewing angle):
+overestimate it by 6-8 % at 70° and 17-19 % at 80°, the more so at large
+viewing angles: :math:`\eta` decreases with the sun and viewing zenith
+angles, and :math:`\gamma` increases with the sun zenith angle. The
+coefficients fitted on OSOAA per sun and viewing zenith angle
+(:py:data:`shallowat.model.TRANSFER_OSOAA_ETA`,
+:py:data:`shallowat.model.TRANSFER_OSOAA_GAMMA`, bilinear interpolation by
+:py:func:`shallowat.model.transfer_coefficients`, sza 0-80°, vza 0-60°)
+reduce the bias to less than 0.4 % up to sza 70° (1 % at 80°), with an RMS
+of 1.2-1.7 %. Values at nadir and at a viewing angle of 50°:
 
 .. list-table::
    :header-rows: 1
@@ -213,26 +216,42 @@ at 60° of viewing angle):
      - 60
      - 70
      - 80
-   * - :math:`\eta`
+   * - :math:`\eta`, :math:`\theta_v = 0°`
+     - 0.533
+     - 0.533
      - 0.532
-     - 0.532
-     - 0.530
-     - 0.526
-     - 0.513
-     - 0.485
-     - 0.436
-   * - :math:`\gamma`
-     - 1.58
-     - 1.61
-     - 1.69
-     - 1.76
-     - 1.84
-     - 1.98
-     - 2.36
+     - 0.527
+     - 0.515
+     - 0.486
+     - 0.438
+   * - :math:`\eta`, :math:`\theta_v = 50°`
+     - 0.523
+     - 0.523
+     - 0.521
+     - 0.517
+     - 0.506
+     - 0.478
+     - 0.43
+   * - :math:`\gamma`, :math:`\theta_v = 0°`
+     - 1.57
+     - 1.62
+     - 1.72
+     - 1.79
+     - 1.88
+     - 2.04
+     - 2.42
+   * - :math:`\gamma`, :math:`\theta_v = 50°`
+     - 1.57
+     - 1.59
+     - 1.64
+     - 1.67
+     - 1.73
+     - 1.85
+     - 2.2
 
 .. code-block:: python
 
-   Rrs = sw.rrs2Rrs(rrs, sza=60)                                # instead of eta=0.52, gamma=1.7
+   Rrs = sw.rrs2Rrs(rrs, sza=60, vza=10)                        # instead of eta=0.52, gamma=1.7
    model = sw.ShallowWater(sza=60, vza=10, transfer='osoaa')    # eta, gamma follow set_geometry
 
 The default stays the constant transfer of Lee et al. (2002)

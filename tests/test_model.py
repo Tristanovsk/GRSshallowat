@@ -343,53 +343,69 @@ def test_pure_water_cached():
 
 
 def test_transfer_coefficients():
-    from shallowat.model import TRANSFER_OSOAA
-    for sza, (eta, gamma) in TRANSFER_OSOAA.items():
-        assert sw.transfer_coefficients(sza) == pytest.approx((eta, gamma), rel=1e-12)
-    # linear interpolation between the nodes, arrays
-    eta, gamma = sw.transfer_coefficients(np.array([25., 65.]))
-    np.testing.assert_allclose(eta, [(0.5320 + 0.5316) / 2, (0.5133 + 0.4847) / 2], rtol=1e-12)
-    np.testing.assert_allclose(gamma, [(1.609 + 1.645) / 2, (1.839 + 1.984) / 2], rtol=1e-12)
+    from shallowat.model import TRANSFER_OSOAA_SZA, TRANSFER_OSOAA_VZA, TRANSFER_OSOAA_ETA, TRANSFER_OSOAA_GAMMA
+    # values of the table at its nodes
+    for i, sza in enumerate(TRANSFER_OSOAA_SZA):
+        for j, vza in enumerate(TRANSFER_OSOAA_VZA):
+            assert sw.transfer_coefficients(sza, vza) == pytest.approx(
+                (TRANSFER_OSOAA_ETA[i, j], TRANSFER_OSOAA_GAMMA[i, j]), rel=1e-12)
+    # bilinear interpolation between the nodes, broadcast arrays
+    eta, gamma = sw.transfer_coefficients(np.array([25., 65.]), 35.)
+    E, G = TRANSFER_OSOAA_ETA, TRANSFER_OSOAA_GAMMA
+    np.testing.assert_allclose(eta, [E[2:4, 3:5].mean(), E[6:8, 3:5].mean()], rtol=1e-12)
+    np.testing.assert_allclose(gamma, [G[2:4, 3:5].mean(), G[6:8, 3:5].mean()], rtol=1e-12)
+    # eta decreases with both angles
+    assert sw.transfer_coefficients(30., 60.)[0] < sw.transfer_coefficients(30., 0.)[0]
+    assert sw.transfer_coefficients(70., 0.)[0] < sw.transfer_coefficients(30., 0.)[0]
     with pytest.raises(ValueError):
-        sw.transfer_coefficients(85.)
+        sw.transfer_coefficients(85., 10.)
+    with pytest.raises(ValueError):
+        sw.transfer_coefficients(30., 62.)
 
 
-def test_transfer_sza():
+def test_transfer_geometry():
     rrs = np.linspace(0.001, 0.08, 20)
     # default: Lee et al. (2002), unchanged
     np.testing.assert_allclose(sw.rrs2Rrs(rrs), 0.52 * rrs / (1 - 1.7 * rrs), rtol=1e-12)
-    eta, gamma = sw.transfer_coefficients(70.)
-    np.testing.assert_allclose(sw.rrs2Rrs(rrs, sza=70.), eta * rrs / (1 - gamma * rrs), rtol=1e-12)
-    np.testing.assert_allclose(sw.Rrs2rrs(sw.rrs2Rrs(rrs, sza=70.), sza=70.), rrs, rtol=1e-12)
-    # sun angle as a DataArray: broadcast with its coordinates
+    eta, gamma = sw.transfer_coefficients(70., 40.)
+    np.testing.assert_allclose(sw.rrs2Rrs(rrs, sza=70., vza=40.), eta * rrs / (1 - gamma * rrs), rtol=1e-12)
+    np.testing.assert_allclose(sw.Rrs2rrs(sw.rrs2Rrs(rrs, sza=70., vza=40.), sza=70., vza=40.), rrs, rtol=1e-12)
+    # angles as DataArrays: broadcast with their coordinates
     sza = xr.DataArray([10., 70.], dims='sza', coords={'sza': [10., 70.]})
-    out = sw.rrs2Rrs(xr.DataArray(rrs, dims='i'), sza=sza)
-    assert set(out.dims) == {'i', 'sza'}
-    np.testing.assert_allclose(out.sel(sza=70.).transpose('i'), sw.rrs2Rrs(rrs, sza=70.), rtol=1e-12)
+    vza = xr.DataArray([0., 40.], dims='vza', coords={'vza': [0., 40.]})
+    out = sw.rrs2Rrs(xr.DataArray(rrs, dims='i'), sza=sza, vza=vza)
+    assert set(out.dims) == {'i', 'sza', 'vza'}
+    np.testing.assert_allclose(out.sel(sza=70., vza=40.).transpose('i'), sw.rrs2Rrs(rrs, sza=70., vza=40.), rtol=1e-12)
+    out = sw.rrs2Rrs(xr.DataArray(rrs, dims='i'), sza=sza, vza=40.)
+    np.testing.assert_allclose(out.sel(sza=70.).transpose('i'), sw.rrs2Rrs(rrs, sza=70., vza=40.), rtol=1e-12)
     with pytest.raises(ValueError):
-        sw.rrs2Rrs(rrs, eta=0.5, sza=30.)
+        sw.rrs2Rrs(rrs, eta=0.5, sza=30., vza=10.)
+    with pytest.raises(ValueError):
+        sw.rrs2Rrs(rrs, sza=30.)
 
 
 def test_shallow_water_transfer_osoaa(iops):
     a, bb = iops
     rho = np.full(wl.shape, 0.3)
-    m = sw.ShallowWater(sza=60, vza=10, transfer='osoaa')
-    assert (m.eta, m.gamma) == pytest.approx(sw.transfer_coefficients(60.))
+    m = sw.ShallowWater(sza=60, vza=45, transfer='osoaa')
+    assert (m.eta, m.gamma) == pytest.approx(sw.transfer_coefficients(60., 45.))
     rrs = m.rrs(a, bb, rho, 2.)
-    np.testing.assert_allclose(m.Rrs(a, bb, rho, 2.), sw.rrs2Rrs(rrs, sza=60.), rtol=1e-12)
+    np.testing.assert_allclose(m.Rrs(a, bb, rho, 2.), sw.rrs2Rrs(rrs, sza=60., vza=45.), rtol=1e-12)
     # level 1: still tends to the invRrs reflectance for large depths
     np.testing.assert_allclose(m.Rrs(a, bb, rho, 1e4), m.deep(a, bb), rtol=1e-10)
     # coefficients follow the geometry
     m.set_geometry(sza=30, vza=10)
-    assert (m.eta, m.gamma) == pytest.approx(sw.transfer_coefficients(30.))
+    assert (m.eta, m.gamma) == pytest.approx(sw.transfer_coefficients(30., 10.))
     # fit with the analytic Jacobian of the transfer
     em = sw.load_bottom(wl=wl).reflectance.isel(name=[0, 5]).values
     Rrs = m.Rrs(a.values, bb.values, 0.6 * em[0] + 0.4 * em[1], 4.)
     res = m.fit_depth_bottom(Rrs, a.values, bb.values, em, sum_to_one=True)
     assert res['depth'] == pytest.approx(4., rel=1e-4)
-    # default unchanged; inconsistent arguments
+    # default unchanged; inconsistent arguments; geometry outside the table
     assert (sw.ShallowWater().eta, sw.ShallowWater().gamma) == (0.52, 1.7)
     with pytest.raises(ValueError):
         sw.ShallowWater(transfer='osoaa', eta=0.5)
     with pytest.raises(ValueError):
         sw.ShallowWater(transfer='hydrolight')
+    with pytest.raises(ValueError):
+        sw.ShallowWater(sza=30, vza=62, transfer='osoaa')
