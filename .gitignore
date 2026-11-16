@@ -160,3 +160,6 @@ shallowat/insitu/correspondance_mes_vt.py
 shallowat/insitu/fig/Rrs_thau2022_ID_mes_depth.png
 shallowat/insitu/fig/Rrs_thau2022_simple.png
 surfwater_trios.nc
+
+# cached inputs and retrievals of the notebooks
+notebook/data/

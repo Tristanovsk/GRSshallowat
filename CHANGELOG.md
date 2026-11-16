@@ -40,6 +40,21 @@ and the project follows [Semantic Versioning](https://semver.org/).
   `Rrs2rrs` keep the constants of Lee et al. (2002) unless `sza` and `vza`
   are given. Fitting script:
   `docs/source/tutorials/research/data/fit_transfer_osoaa.py`.
+- `shallowat.image` (prototype): retrieval on L2A images.
+  `read_enmap_metadata` / `open_hgrs_enmap` complete the hGRS L2A of EnMAP
+  with the band FWHM and the angles of the L1C METADATA.XML; `Bands`
+  integrates the model over Gaussian band responses; `PixelInversion` fits
+  the IOPs, the depth and the bottom fractions (several initial depths,
+  uncertainties from the Jacobian, optically deep test against a fit without
+  bottom, $\chi^2$ scaled by $\max(\chi^2_\nu, 1)$), optionally with the
+  absorption of non-algal particles (`nap=True`) and per-band bias or extra
+  uncertainty (`band_bias`, `sigma_band`); `invert_image` runs it in
+  parallel over the water pixels with one model per geometry bin.
+- `ROADMAP.md`: draft roadmap for the processing of GRS / hGRS L2A images.
+- Notebook `notebook/actium_enmap_20260610.ipynb`: first retrieval on an
+  EnMAP crop of the ACTIUM campaign (Arachtos delta), residual spectra, L2A
+  band offset, deep/shallow test, non-algal particles; cached inputs and
+  retrievals in `notebook/data/` (not versioned).
 
 ### Changed
 - **`ShallowWater` uses the transfer across the surface fitted on OSOAA by
