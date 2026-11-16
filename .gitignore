@@ -162,4 +162,6 @@ shallowat/insitu/fig/Rrs_thau2022_simple.png
 surfwater_trios.nc
 
 # cached inputs and retrievals of the notebooks
-notebook/data/
+notebook/actium/data/
+# Overleaf report (separate git repository, synchronized with Overleaf)
+notebook/actium/report/
