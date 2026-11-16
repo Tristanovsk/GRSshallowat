@@ -397,4 +397,6 @@ def station_validation(st, best):
                      'u (m)': round(u, 2) if np.isfinite(u) else np.nan,
                      'confidence': CONFIDENCE_LABELS[int(k)] if np.isfinite(k) else 'no data',
                      'within 2u': bool(abs(h - s.z_field) <= 2 * u) if np.isfinite(h) else None})
+    if not rows:
+        return pd.DataFrame(columns=['field (m)', 'H best (m)', 'u (m)', 'confidence', 'within 2u'])
     return pd.DataFrame(rows).set_index('station')
