@@ -1,0 +1,400 @@
+'''
+Shared helpers of the ACTIUM notebooks (Amvrakikos Gulf): readers of the hGRS
+L2A of EnMAP and PRISMA on a common UTM grid, corrections of the L2A (PRISMA
+residual glint, additive band offset), cached retrievals, field stations,
+EMODnet and plots.
+
+The notebooks of a region read the gulf-wide retrievals of actium_gulf.ipynb
+(data/actium/gulf/) and zoom in.
+'''
+import time
+from pathlib import Path
+
+import h5py
+import numpy as np
+import pandas as pd
+import xarray as xr
+import geopandas as gpd
+import rioxarray  # noqa: F401 (rio accessor)
+import matplotlib.pyplot as plt
+from matplotlib.colors import ListedColormap
+from matplotlib.patches import Rectangle
+import cmocean
+from cycler import cycler
+from pyproj import Transformer
+from scipy.ndimage import generic_filter, uniform_filter1d
+from scipy.spatial import cKDTree
+from scipy.stats import spearmanr
+
+import shallowat as sw
+from shallowat.image import Bands, PixelInversion, open_hgrs_enmap, invert_image
+
+HERE = Path(__file__).resolve().parent
+DATA = HERE / 'data' / 'actium'
+GULF = DATA / 'gulf'
+CRS = 32634   # UTM 34N
+
+ENMAP_L2A = Path('/data/satellite/enmap/legacy/L2A/actium/'
+                 'ENMAP01-____L2A_hgrs-DT0000197952_20260610T094747Z_004_V010506_20260617T061844Z_V1.1.2.nc')
+ENMAP_L1C = 'ENMAP01-____L1C-DT0000197952_20260610T094747Z_004_V010506_20260617T061844Z'
+ENMAP_META = Path('/data/satellite/enmap/legacy/EnMAP_L1C/actium') / ENMAP_L1C / (ENMAP_L1C + '-METADATA.XML')
+PRS = 'PRS_{}_20260602093219_20260602093223_0001'
+PRISMA_L2A = Path('/data/satellite/prisma/legacy/L2A/actium/PRS_L2A_hgrs_20260602093219_20260602093223_0001V1.1.1.nc')
+PRISMA_L1 = Path('/data/satellite/prisma/legacy/L1/actium') / (PRS.format('L1_STD_OFFL') + '.he5')
+PRISMA_L2C = Path('/data/satellite/prisma/legacy/L1/actium') / (PRS.format('L2C_STD') + '.he5')
+STATIONS = '/data/insitu/actium/field_trip/Stations/ACTIUM_stations_WGS84.shp'
+EMODNET = '/data/insitu/actium/EMODNET/EMODNET_Gulf.tif'
+ENDMEMBERS = ['Average White Sand', 'Average Zostera muelleri']
+N_JOBS = 38
+
+#: regions of the gulf (UTM 34N, xmin, ymin, xmax, ymax, m)
+REGIONS = {
+    'Arachtos delta': (499000, 4313500, 507000, 4321500),
+    'Koronisia-Sakkouletsi': (490000, 4313500, 499000, 4322500),
+    'Tsoukaliou lagoon': (482000, 4317000, 491000, 4326000),
+}
+
+STYLE = {
+    'font.size': 12, 'font.family': 'serif',
+    'font.serif': ['Times New Roman', 'Times', 'STIXGeneral', 'DejaVu Serif'],
+    'mathtext.fontset': 'stix',
+    'axes.grid': True, 'grid.alpha': 0.3,
+    'axes.prop_cycle': cycler(color=[cmocean.cm.dense(0.75), cmocean.cm.haline(0.55), cmocean.cm.matter(0.6),
+                                     cmocean.cm.algae(0.7), cmocean.cm.thermal(0.3)]),
+}
+plt.rcParams.update(STYLE)
+
+
+# ---------------------------------------------------------------------------
+# data
+
+def grid_of(ds):
+    '''2-D template (y, x) with the CRS, for reproject_match.'''
+    return ds.Rrs.isel(wl=0, drop=True).rio.write_crs(CRS).rio.set_spatial_dims('x', 'y')
+
+
+def open_enmap(bbox=None, wl_range=(400., 720.)):
+    return open_hgrs_enmap(ENMAP_L2A, metadata=ENMAP_META, wl_range=wl_range, bbox=bbox).load()
+
+
+def open_prisma(grid, wl_range=(400., 720.), wl_swir=(990., 1100.)):
+    '''
+    PRISMA hGRS L2A reprojected (nearest) on `grid`, with the FWHM of the L1
+    product, the angles of the L2C product (nearest swath pixel) and
+    `Rrs_swir`, the median Rrs over `wl_swir` (residual glint, water black).
+    The L2C relative azimuth is taken as |saa - vaa| (invRrs azi = 180 - raa).
+    '''
+    ds = xr.open_dataset(PRISMA_L2A)
+
+    def regrid(a):
+        a = a.rio.write_crs(4326).rio.set_spatial_dims('x', 'y').rio.reproject_match(grid)
+        a = a.assign_coords(x=grid.x.values, y=grid.y.values).drop_vars('spatial_ref', errors='ignore')
+        return a.where(a < 1e30)
+
+    rrs = regrid(ds.Rrs.sel(wl=slice(*wl_range)))
+    swir = regrid(ds.Rrs.sel(wl=slice(*wl_swir)).median('wl'))
+    with h5py.File(PRISMA_L1, 'r') as h:
+        cw, fw = h.attrs['List_Cw_Vnir'], h.attrs['List_Fwhm_Vnir']
+    ok = cw > 0
+    o = np.argsort(cw[ok])
+    fwhm = np.interp(rrs.wl.values, cw[ok][o], fw[ok][o])
+    with h5py.File(PRISMA_L2C, 'r') as h:
+        g = h['HDFEOS/SWATHS/PRS_L2C_HCO']
+        lat, lon = g['Geolocation Fields/Latitude'][()], g['Geolocation Fields/Longitude'][()]
+        geo = {k: g['Geometric Fields/' + n][()] for k, n in
+               [('sza', 'Solar_Zenith_Angle'), ('vza', 'Observing_Angle'), ('raa', 'Rel_Azimuth_Angle')]}
+    X, Y = np.meshgrid(grid.x.values, grid.y.values)
+    glon, glat = Transformer.from_crs(CRS, 4326, always_xy=True).transform(X, Y)
+    _, idx = cKDTree(np.c_[lon.ravel(), lat.ravel()]).query(np.c_[glon.ravel(), glat.ravel()])
+    ang = {k: v.ravel()[idx].reshape(X.shape) for k, v in geo.items()}
+    return xr.Dataset({'Rrs': rrs, 'Rrs_swir': swir,
+                       'sza': (('y', 'x'), ang['sza'], {'units': 'deg'}),
+                       'vza': (('y', 'x'), ang['vza'], {'units': 'deg'}),
+                       'azi': (('y', 'x'), 180. - ang['raa'], {'units': 'deg', 'description': 'invRrs convention'})},
+                      coords={'fwhm': ('wl', fwhm, {'units': 'nm'})}, attrs=dict(ds.attrs))
+
+
+def remove_glint(ds, size=3):
+    '''Rrs minus the SWIR median smoothed over size x size pixels (spectrally flat glint residual).'''
+    water = np.isfinite(ds.Rrs).any('wl').values
+    base = generic_filter(ds.Rrs_swir.values, np.nanmedian, size=size, mode='nearest')
+    base = xr.DataArray(np.where(water, base, np.nan), dims=('y', 'x'), coords={'y': ds.y, 'x': ds.x})
+    return ds.assign(Rrs=ds.Rrs - base, glint_base=base)
+
+
+def subset(ds, bbox):
+    xmin, ymin, xmax, ymax = bbox
+    ysl = slice(ymax, ymin) if ds.y[0] > ds.y[-1] else slice(ymin, ymax)
+    return ds.sel(x=slice(xmin, xmax), y=ysl)
+
+
+def extent(ds):
+    dx = float(abs(ds.x[1] - ds.x[0])) / 2
+    return [float(ds.x.min()) - dx, float(ds.x.max()) + dx, float(ds.y.min()) - dx, float(ds.y.max()) + dx]
+
+
+def stations(bbox=None):
+    st = gpd.read_file(STATIONS).to_crs(CRS)
+    st['X'], st['Y'] = st.geometry.x, st.geometry.y
+    st['z_field'] = pd.to_numeric(st['DEPTH (m)'].str.replace(',', '.'), errors='coerce')
+    st['region'] = st['REF_LOCATI'].str.replace(r'\s*\(.*\)', '', regex=True).str.title()
+    if bbox is not None:
+        xmin, ymin, xmax, ymax = bbox
+        st = st[(st.X > xmin) & (st.X < xmax) & (st.Y > ymin) & (st.Y < ymax)]
+    return st
+
+
+def emodnet(grid):
+    '''EMODnet depth (m, positive down) on `grid` (nearest).'''
+    z = -rioxarray.open_rasterio(EMODNET).squeeze().rio.reproject_match(grid)
+    return xr.DataArray(z.values, dims=('y', 'x'), coords={'y': grid.y.values, 'x': grid.x.values})
+
+
+# ---------------------------------------------------------------------------
+# retrieval
+
+def sample(ds, mask, n=150, seed=0):
+    iy, ix = np.nonzero(np.asarray(mask) & np.isfinite(ds.Rrs).all('wl').values)
+    k = np.random.default_rng(seed).choice(len(iy), min(n, len(iy)), replace=False)
+    return ds.Rrs.transpose('y', 'x', 'wl').values[iy[k], ix[k]]
+
+
+def mean_geometry(ds):
+    return dict(sza=float(ds.sza.mean()), vza=float(ds.vza.mean()), azi=float(ds.azi.mean()))
+
+
+def estimate_offset(ds, mask, n=300, seed=7, endmembers=None, wl_max=690., iterations=3):
+    '''
+    Additive band-to-band offset of the L2A (sr-1, on ds.wl): median residual
+    of forced-deep fits of `n` pixels of `mask`, minus its 7-band running
+    mean, iterated; zero above `wl_max`.
+    '''
+    em = endmembers if endmembers is not None else sw.load_bottom().reflectance.sel(name=ENDMEMBERS)
+    wl = ds.wl.values
+    train = sample(ds, mask, n, seed)
+    p = PixelInversion(Bands(wl, ds.fwhm.values), em, deep_margin=1e9, **mean_geometry(ds))
+    corr = np.zeros(len(wl))
+    for _ in range(iterations):
+        R = train - corr
+        mod = np.array([p.fit(r)['Rrs'] for r in R])
+        d = np.nanmedian(R - mod, axis=0)
+        hf = d - uniform_filter1d(d, 7, mode='nearest')
+        hf[wl > wl_max] = 0.
+        corr = corr + hf
+    return corr
+
+
+def apply_offset(ds, offset):
+    return ds.assign(Rrs=ds.Rrs - xr.DataArray(offset, dims='wl', coords={'wl': ds.wl}))
+
+
+def run(file, ds, endmembers=None, **kw):
+    '''invert_image cached in `file`.'''
+    file = Path(file)
+    if not file.exists():
+        em = endmembers if endmembers is not None else sw.load_bottom().reflectance.sel(name=ENDMEMBERS)
+        t = time.time()
+        invert_image(ds, em, n_jobs=N_JOBS, chunk_size=200, **kw).to_netcdf(file)
+        print('{}: {:.0f} s'.format(file.name, time.time() - t))
+    return xr.load_dataset(file)
+
+
+def depth(o):
+    '''Depth of the optically shallow pixels, NaN elsewhere.'''
+    return o.depth.where((o.optically_deep == 0) & np.isfinite(o.depth))
+
+
+# ---------------------------------------------------------------------------
+# tables and plots
+
+def show_stations(ax, st, labels=True, fontsize=8):
+    ax.plot(st.X, st.Y, '+', color='r', ms=7)
+    if labels:
+        for _, s in st.iterrows():
+            ax.annotate(s.STATION_ID, (s.X, s.Y), fontsize=fontsize, color='r', xytext=(3, 3),
+                        textcoords='offset points')
+    ax.set_xticks([]); ax.set_yticks([])
+
+
+def rgb(R, p=99, gamma=0.8):
+    im = R.sel(wl=[650, 560, 480], method='nearest').transpose('y', 'x', 'wl').values
+    im = np.clip(im / np.nanpercentile(im, p), 0, 1) ** gamma
+    return np.nan_to_num(im, nan=0.88)
+
+
+def maps(o, title, st=None, hmax=6):
+    fig, axs = plt.subplots(1, 4, figsize=(20, 4.8), constrained_layout=True)
+    ext = extent(o)
+    for ax, (v, cm, lo, hi, t) in zip(axs, [
+            (o.depth, cmocean.cm.deep, 0, hmax, '$H$ (m), blank: optically deep'),
+            (o.fraction.sel(endmember=ENDMEMBERS[1]), cmocean.cm.algae, 0, 1, '$Zostera$ fraction'),
+            (o.fraction.sel(endmember=ENDMEMBERS[0]), cmocean.cm.turbid, 0, 1, 'sand fraction'),
+            (np.log10(o.chi2), cmocean.cm.thermal, -1, 1, r'$\log_{10}\,\chi^2_\nu$')]):
+        im = ax.imshow(v, extent=ext, cmap=cm, vmin=lo, vmax=hi, interpolation='nearest')
+        plt.colorbar(im, ax=ax, shrink=0.85)
+        ax.set_title(t)
+        if st is not None:
+            show_stations(ax, st, labels=False)
+        else:
+            ax.set_xticks([]); ax.set_yticks([])
+    fig.suptitle(title)
+    return fig
+
+
+def station_table(st, runs, zE=None):
+    rows = []
+    for _, s in st.iterrows():
+        r = {'station': s.STATION_ID, 'field (m)': s.z_field, 'bottom': str(s['BOTTOM TYP'])[:30]}
+        if zE is not None:
+            r['EMODnet (m)'] = round(float(zE.sel(x=s.X, y=s.Y, method='nearest')), 2)
+        for k, o in runs.items():
+            c = o.sel(x=s.X, y=s.Y, method='nearest')
+            if not np.isfinite(c.status):
+                r[k] = 'no data'
+            elif c.optically_deep == 1:
+                r[k] = 'deep'
+            else:
+                r[k] = '{:.2f} ± {:.2f}'.format(float(c.depth), float(c.depth_sd))
+        rows.append(r)
+    return pd.DataFrame(rows).set_index('station')
+
+
+def class_table(runs, zE):
+    '''Share of the water pixels retrieved shallow per EMODnet depth class (%).'''
+    z = np.asarray(zE)
+    rows = {}
+    for k, o in runs.items():
+        v = np.isfinite(o.status.values)
+        sh = v & (o.optically_deep.values == 0)
+        r = {'water pixels': int(v.sum())}
+        for n, m in [('EMODnet ≤ 0 or none', ~(z > 0)), ('< 2 m', (z > 0) & (z < 2)), ('2-5 m', (z >= 2) & (z < 5)),
+                     ('5-10 m', (z >= 5) & (z < 10)), ('10-20 m', (z >= 10) & (z < 20)), ('> 20 m', z >= 20)]:
+            r[n] = 100 * (m & sh).sum() / max((m & v).sum(), 1)
+        r['median χ²ν'] = float(o.chi2.median())
+        rows[k] = r
+    return pd.DataFrame(rows).T.round(1)
+
+
+def compare_emodnet(o, zE, zmax=10):
+    h, z = depth(o).values.ravel(), np.asarray(zE).ravel()
+    m = np.isfinite(h) & np.isfinite(z) & (z > 0) & (z < zmax)
+    if m.sum() < 10:
+        return {'N': int(m.sum())}
+    d = h[m] - z[m]
+    return {'N': int(m.sum()), 'median H − z (m)': np.median(d), 'MdAD (m)': np.median(np.abs(d)),
+            'Spearman r': spearmanr(h[m], z[m])[0]}
+
+
+def compare_sensors(a, b, mask=None):
+    '''Agreement of two retrievals on the same grid (flags and depths).'''
+    both = np.isfinite(a.status.values) & np.isfinite(b.status.values)
+    if mask is not None:
+        both &= np.asarray(mask)
+    da, db = a.optically_deep.values[both], b.optically_deep.values[both]
+    ha, hb = depth(a).values[both], depth(b).values[both]
+    m = np.isfinite(ha) & np.isfinite(hb)
+    out = {'pixels': int(both.sum()), 'same flag (%)': 100 * np.mean(da == db),
+           'shallow both (%)': 100 * np.mean((da == 0) & (db == 0)),
+           'shallow 1st only (%)': 100 * np.mean((da == 0) & (db == 1)),
+           'shallow 2nd only (%)': 100 * np.mean((da == 1) & (db == 0))}
+    if m.sum() > 10:
+        out.update({'median H2 − H1 (m)': np.median(hb[m] - ha[m]), 'MdAD (m)': np.median(np.abs(hb[m] - ha[m])),
+                    'Spearman r': spearmanr(ha[m], hb[m])[0]})
+    return out
+
+
+FLAG_CMAP = ListedColormap([cmocean.cm.deep(0.85), cmocean.cm.matter(0.5), cmocean.cm.haline(0.6),
+                            cmocean.cm.algae(0.6)])
+FLAG_LABELS = ['deep both', 'shallow EnMAP only', 'shallow PRISMA only', 'shallow both']
+
+
+def flag_map(a, b):
+    '''0 deep both, 1 shallow a only, 2 shallow b only, 3 shallow both, NaN otherwise.'''
+    da, db = a.optically_deep.values, b.optically_deep.values
+    f = np.full(da.shape, np.nan)
+    f[(da == 1) & (db == 1)] = 0
+    f[(da == 0) & (db == 1)] = 1
+    f[(da == 1) & (db == 0)] = 2
+    f[(da == 0) & (db == 0)] = 3
+    return f
+
+
+def draw_regions(ax, regions=REGIONS, color='crimson', fontsize=11):
+    for name, (x0, y0, x1, y1) in regions.items():
+        ax.add_patch(Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, color=color, lw=1.8))
+        ax.text(x0, y1 + 300, name, color=color, fontsize=fontsize,
+                bbox=dict(fc='w', ec='none', alpha=0.7, pad=1))
+
+
+# ---------------------------------------------------------------------------
+# best estimate, uncertainty and confidence
+
+CONFIDENCE_LABELS = ['optically deep', 'low', 'medium', 'high']
+CONFIDENCE_CMAP = ListedColormap([cmocean.cm.deep(0.85), cmocean.cm.matter(0.45), cmocean.cm.haline(0.75),
+                                  cmocean.cm.algae(0.65)])
+
+
+def combine(a, b, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25), medium=(1.0, 0.5)):
+    '''
+    Best-estimate depth of two independent retrievals on the same grid (two
+    sensors, two dates), with its uncertainty and a confidence class.
+
+    - both shallow: inverse-variance mean of the two depths (Jacobian sd,
+      floored at `sd_floor`); uncertainty u = sqrt(1 / sum(w) + (dH / 2)^2),
+      i.e. the fit uncertainty plus the spread between the retrievals (which
+      also holds the tide and the changes of the water between the dates)
+    - shallow in one retrieval only: its depth, u = sqrt(sd^2 + H^2 / 4),
+      class `low`
+    - deep in both: class `optically deep`, no depth
+
+    A systematic term common to both retrievals, u_sys = sqrt(a^2 + (b H)^2)
+    with (a, b) = `u_sys`, is added in quadrature: the spread between the
+    sensors misses the errors they share (bottom endmembers, IOP model, tide,
+    point station vs 30 m pixel). Default (0.3 m, 20 %), provisional, from
+    the differences to the field depths on the Arachtos flat.
+
+    Classes of the pixels shallow in both (chi2 the larger reduced
+    chi-square): `high` if u <= max(high[0], high[1] H) and chi2 <=
+    `chi2_max`, `medium` if u <= max(medium[0], medium[1] H), `low`
+    otherwise.
+
+    :return: xr.Dataset with `depth`, `depth_u` (m), `confidence` (0-3,
+        CONFIDENCE_LABELS), `n_shallow` (0-2), `dH` (b - a, m)
+    '''
+    ha, hb = depth(a), depth(b)
+    sa = np.maximum(a.depth_sd.where(np.isfinite(ha)), sd_floor)
+    sb = np.maximum(b.depth_sd.where(np.isfinite(hb)), sd_floor)
+    valid = np.isfinite(a.status) | np.isfinite(b.status)
+    both = np.isfinite(ha) & np.isfinite(hb)
+    wa, wb = 1 / sa ** 2, 1 / sb ** 2
+    h2 = (wa * ha + wb * hb) / (wa + wb)
+    u2 = np.sqrt(1 / (wa + wb) + ((hb - ha) / 2) ** 2)
+    one_a = np.isfinite(ha) & ~np.isfinite(hb)
+    one_b = np.isfinite(hb) & ~np.isfinite(ha)
+    h = xr.where(both, h2, xr.where(one_a, ha, xr.where(one_b, hb, np.nan)))
+    u = xr.where(both, u2, xr.where(one_a, np.sqrt(sa ** 2 + ha ** 2 / 4),
+                                    xr.where(one_b, np.sqrt(sb ** 2 + hb ** 2 / 4), np.nan)))
+    u = np.sqrt(u ** 2 + u_sys[0] ** 2 + (u_sys[1] * h) ** 2)
+    chi2 = np.fmax(a.chi2, b.chi2)
+    lim_h = np.maximum(high[0], high[1] * h)
+    lim_m = np.maximum(medium[0], medium[1] * h)
+    conf = xr.full_like(h, np.nan)
+    conf = xr.where(valid & ~np.isfinite(h), 0, conf)
+    conf = xr.where(one_a | one_b, 1, conf)
+    conf = xr.where(both, xr.where((u <= lim_h) & (chi2 <= chi2_max), 3, xr.where(u <= lim_m, 2, 1)), conf)
+    n = (np.isfinite(ha).astype(int) + np.isfinite(hb).astype(int)).where(valid)
+    return xr.Dataset({'depth': h, 'depth_u': u, 'confidence': conf, 'n_shallow': n, 'dH': hb - ha})
+
+
+def station_validation(st, best):
+    '''Best estimate ± u at the stations with a field depth, and whether the field depth is within 2u.'''
+    rows = []
+    for _, s in st[st.z_field.notna()].iterrows():
+        c = best.sel(x=s.X, y=s.Y, method='nearest')
+        h, u, k = float(c.depth), float(c.depth_u), c.confidence.values
+        rows.append({'station': s.STATION_ID, 'field (m)': s.z_field,
+                     'H best (m)': round(h, 2) if np.isfinite(h) else np.nan,
+                     'u (m)': round(u, 2) if np.isfinite(u) else np.nan,
+                     'confidence': CONFIDENCE_LABELS[int(k)] if np.isfinite(k) else 'no data',
+                     'within 2u': bool(abs(h - s.z_field) <= 2 * u) if np.isfinite(h) else None})
+    return pd.DataFrame(rows).set_index('station')
