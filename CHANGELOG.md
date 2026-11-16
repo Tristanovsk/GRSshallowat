@@ -51,10 +51,10 @@ and the project follows [Semantic Versioning](https://semver.org/).
   uncertainty (`band_bias`, `sigma_band`); `invert_image` runs it in
   parallel over the water pixels with one model per geometry bin.
 - `ROADMAP.md`: draft roadmap for the processing of GRS / hGRS L2A images.
-- Notebook `notebook/actium_enmap_20260610.ipynb`: first retrieval on an
+- Notebook `notebook/actium/actium_enmap_20260610.ipynb`: first retrieval on an
   EnMAP crop of the ACTIUM campaign (Arachtos delta), residual spectra, L2A
   band offset, deep/shallow test, non-algal particles; cached inputs and
-  retrievals in `notebook/data/` (not versioned).
+  retrievals in `notebook/actium/data` (not versioned).
 
 ### Changed
 - **`ShallowWater` uses the transfer across the surface fitted on OSOAA by
