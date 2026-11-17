@@ -42,6 +42,11 @@ PRS = 'PRS_{}_20260602093219_20260602093223_0001'
 PRISMA_L2A = Path('/data/satellite/prisma/legacy/L2A/actium/PRS_L2A_hgrs_20260602093219_20260602093223_0001V1.1.1.nc')
 PRISMA_L1 = Path('/data/satellite/prisma/legacy/L1/actium') / (PRS.format('L1_STD_OFFL') + '.he5')
 PRISMA_L2C = Path('/data/satellite/prisma/legacy/L1/actium') / (PRS.format('L2C_STD') + '.he5')
+#: reprocessing with hGRS e186d8d (2.0.0 + unreleased fixes), 17 November 2026
+HGRS_V2 = Path('/data/satellite/hgrs_reprocessing/actium_v2.1dev_e186d8d')
+ENMAP_L2A_V2 = HGRS_V2 / 'enmap' / ENMAP_L2A.name.replace('V1.1.2', 'V2.0.0')
+ENMAP_L2A_V2_RAMP = HGRS_V2 / 'enmap_vnir_ramp' / ENMAP_L2A_V2.name
+PRISMA_L2A_V2 = HGRS_V2 / 'prisma' / 'PRS_L2A_hgrs_20260602093219_20260602093223_0001_V2.0.0.nc'
 STATIONS = '/data/insitu/actium/field_trip/Stations/ACTIUM_stations_WGS84.shp'
 EMODNET = '/data/insitu/actium/EMODNET/EMODNET_Gulf.tif'
 ENDMEMBERS = ['Average White Sand', 'Average Zostera muelleri']
@@ -73,18 +78,18 @@ def grid_of(ds):
     return ds.Rrs.isel(wl=0, drop=True).rio.write_crs(CRS).rio.set_spatial_dims('x', 'y')
 
 
-def open_enmap(bbox=None, wl_range=(400., 720.)):
-    return open_hgrs_enmap(ENMAP_L2A, metadata=ENMAP_META, wl_range=wl_range, bbox=bbox).load()
+def open_enmap(bbox=None, wl_range=(400., 720.), file=ENMAP_L2A):
+    return open_hgrs_enmap(file, metadata=ENMAP_META, wl_range=wl_range, bbox=bbox).load()
 
 
-def open_prisma(grid, wl_range=(400., 720.), wl_swir=(990., 1100.)):
+def open_prisma(grid, wl_range=(400., 720.), wl_swir=(990., 1100.), file=PRISMA_L2A):
     '''
     PRISMA hGRS L2A reprojected (nearest) on `grid`, with the FWHM of the L1
     product, the angles of the L2C product (nearest swath pixel) and
     `Rrs_swir`, the median Rrs over `wl_swir` (residual glint, water black).
     The L2C relative azimuth is taken as |saa - vaa| (invRrs azi = 180 - raa).
     '''
-    ds = xr.open_dataset(PRISMA_L2A)
+    ds = xr.open_dataset(file)
 
     def regrid(a):
         a = a.rio.write_crs(4326).rio.set_spatial_dims('x', 'y').rio.reproject_match(grid)
