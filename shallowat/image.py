@@ -16,6 +16,7 @@ sensor metadata:
 - :func:`invert_image`: the same over the water pixels of an image, in
   parallel, with one model per bin of the geometry.
 '''
+import collections
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -25,7 +26,8 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
-from .model import ShallowWater, _BottomMixture, _pure_water, phyto_absorption
+from . import _kernels
+from .model import DU_BOTTOM, DU_COLUMN, ShallowWater, _BottomMixture, _pure_water, phyto_absorption
 
 FWHM_TO_SIGMA = 1 / (2 * np.sqrt(2 * np.log(2)))
 
@@ -258,6 +260,12 @@ class PixelInversion:
     :param S_nap: spectral slope of :math:`a_{nap}` (nm-1)
     :param anap440_bounds: bounds of :math:`a_{nap}(440)` (m-1)
     :param anap_init: initial value of :math:`a_{nap}(440)` (m-1)
+    :param jac: Jacobian of the fit: 'analytic' (default, exact, computed
+        with the model by :mod:`shallowat._kernels`) or '2-point' (finite
+        differences of scipy, as in shallowat <= 0.4)
+    :param use_numba: compute the model and its Jacobian with numba; None
+        (default): if numba is installed. Same results as the numpy
+        implementation.
     :param model_kw: arguments of :class:`shallowat.model.ShallowWater`
         (level, model, Twater, salinity, ...)
     '''
@@ -267,7 +275,7 @@ class PixelInversion:
                  depth_bounds=(0.1, 30.), chl_bounds=(0.01, 100.),
                  ag440_bounds=(1e-3, 5.), bbp550_bounds=(1e-4, 1.), iop_init=(1., 0.1, 0.01), S_g=0.015, Y=1.,
                  species='Bricaud1995', nap=False, S_nap=0.0123, anap440_bounds=(1e-4, 5.), anap_init=0.01,
-                 **model_kw):
+                 jac='analytic', use_numba=None, **model_kw):
         self.bands = bands
         self.model = ShallowWater(sza=sza, vza=vza, azi=azi, **model_kw)
         hr = bands.wl_hr
@@ -308,6 +316,18 @@ class PixelInversion:
         self.x0 = np.concatenate([log(init), [np.nan], self.mix.x0])
         self.n_param = len(self.x0)
         self.i560 = int(np.abs(bands.center - 560.).argmin())
+        if jac not in ('analytic', '2-point'):
+            raise ValueError("jac must be 'analytic' or '2-point', got {!r}".format(jac))
+        self.jac = jac
+        if use_numba and not _kernels.HAS_NUMBA:
+            raise ImportError('use_numba=True needs numba (pip install shallowat[fast])')
+        self.use_numba = _kernels.HAS_NUMBA if use_numba is None else bool(use_numba)
+        # IOPs linear in the concentrations (chl, ag440, bbp550[, anap440]): a = aw + C @ A, bb = bbw + C @ Bs
+        zero = np.zeros_like(hr)
+        self._A = np.array([self.aphy, self.ag, zero] + ([self.anap] if self.nap else []))
+        self._Bs = np.array([zero, zero, self.bbp] + ([zero] if self.nap else []))
+        self._no_bottom = np.zeros((0, len(hr)))
+        self._zero = zero
 
     def iops(self, x):
         chl, ag440, bbp550 = 10 ** np.asarray(x[:3])
@@ -324,9 +344,36 @@ class PixelInversion:
         m = self.model
         K_C, K_B = m.attenuation(a, bb)
         H = x[self.i_depth]
-        rrs_column = m.rrs_deep(a, bb) * (1 - np.exp(-K_C * H))
+        rrs_column = m.rrs_deep(a, bb, wl=self.bands.wl_hr) * (1 - np.exp(-K_C * H))
         rrs_bottom = (self.mix.fractions(x[self.i_depth + 1:]) @ self.rho_pi) * np.exp(-K_B * H)
         return rrs_column, rrs_bottom
+
+    def evaluate(self, x, jac=False):
+        '''
+        Above-water Rrs (sr-1) on the fine grid :attr:`Bands.wl_hr` and, with
+        `jac`, its Jacobian with respect to `x` (see :meth:`forward`), of
+        shape (n_wl, n_param), or (n_wl, n_iop) for optically deep water
+        (depth = inf).
+        '''
+        x = np.asarray(x, dtype=float)
+        m, d = self.model, self.model.deep
+        k = self.n_iop
+        depth = x[self.i_depth] if len(x) > k else np.inf
+        deep = bool(np.isinf(depth))
+        if deep:
+            rhob, drhob, depth = self._zero, self._no_bottom, 0.
+        else:
+            v = x[self.i_depth + 1:]
+            rhob = self.mix.fractions(v) @ self.rho_pi
+            drhob = self.mix.fractions_jac(v).T @ self.rho_pi if jac else self._no_bottom
+        relation = _kernels.POLY2 if d.model == 'poly2_fd' else _kernels.GROW_POW
+        illum = np.broadcast_to(np.asarray(d.illumination(self.bands.wl_hr), dtype=float),
+                                self.bands.wl_hr.shape)
+        kernel = _kernels.shallow_rrs_nb if self.use_numba else _kernels.shallow_rrs_np
+        return kernel(10. ** x[:k], float(depth), deep, np.ascontiguousarray(rhob), drhob, self.aw, self.bbw,
+                      self._A, self._Bs, relation, np.asarray(d.B, dtype=float), np.ascontiguousarray(illum),
+                      int(m.level), float(m.eta), float(m.gamma), float(m.mu_s), float(m.mu_v),
+                      np.asarray(DU_COLUMN, dtype=float), np.asarray(DU_BOTTOM, dtype=float), bool(jac))
 
     def forward(self, x):
         '''
@@ -334,12 +381,7 @@ class PixelInversion:
         `x` = (log10 chl, log10 ag440, log10 bbp550, [log10 anap440 if `nap`],
         depth, bottom parameters); depth = inf for optically deep water.
         '''
-        m = self.model
-        if np.isinf(x[self.i_depth]):
-            a, bb = self.iops(x)
-            return self.bands.integrate(m.Rrs_deep(a, bb))
-        rrs = sum(self.components(x))
-        return self.bands.integrate(m.eta * rrs / (1 - m.gamma * rrs))
+        return self.bands.integrate(self.evaluate(x)[0])
 
     def sigma(self, Rrs, valid=None):
         sb = self.sigma_band if valid is None else self.sigma_band[valid]
@@ -366,17 +408,34 @@ class PixelInversion:
             return self._empty(status=-1)
         R = Rrs[valid]
         sig = self.sigma(R, valid)
+        # band integration of the valid bands, divided by sigma
+        Ms = self.bands.matrix[valid] / sig[:, None]
+        Rs = R / sig
+        analytic = self.jac == 'analytic'
+        last = {}
+
+        def evaluate(x):
+            # model and Jacobian at x, computed once for the residual and the Jacobian of scipy
+            key = x.tobytes()
+            if last.get('key') != key:
+                Rhr, Jhr = self.evaluate(x, jac=analytic)
+                last.update(key=key, res=Ms @ Rhr - Rs, jac=Ms @ Jhr if analytic else None)
+            return last
 
         def residual(x):
-            return (self.forward(x)[valid] - R) / sig
+            return evaluate(x)['res']
 
+        def jacobian(x):
+            return evaluate(x)['jac']
+
+        jac = jacobian if analytic else '2-point'
         best, nfev = None, 0
         for d0 in self.depth_starts:
             x0 = self.x0.copy()
             x0[self.i_depth] = d0
             x0 = np.clip(x0, self.lower, self.upper)
             try:
-                res = least_squares(residual, x0, bounds=(self.lower, self.upper), x_scale='jac')
+                res = least_squares(residual, x0, jac=jac, bounds=(self.lower, self.upper), x_scale='jac')
             except (ValueError, np.linalg.LinAlgError):
                 continue
             nfev += res.nfev
@@ -387,11 +446,10 @@ class PixelInversion:
         chi2 = 2 * best.cost / max(n_valid - self.n_param, 1)
         deep, chi2_deep = None, np.nan
         if self.deep_test:
-            def residual_deep(x3):
-                return (self.forward(np.r_[x3, np.inf])[valid] - R) / sig
+            # x of the IOPs only: optically deep water (see evaluate)
             try:
                 k = self.n_iop
-                deep = least_squares(residual_deep, best.x[:k], bounds=(self.lower[:k], self.upper[:k]),
+                deep = least_squares(residual, best.x[:k], jac=jac, bounds=(self.lower[:k], self.upper[:k]),
                                      x_scale='jac')
                 nfev += deep.nfev
                 chi2_deep = 2 * deep.cost / max(n_valid - k, 1)
@@ -466,13 +524,16 @@ def _fit_chunk(task):
 
 
 def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_size=200, progress=False,
-                 **kw):
+                 dtype=np.float32, **kw):
     r'''
     Retrieve the IOPs, the depth and the bottom fractions over the water
     pixels of an image (:class:`PixelInversion` per pixel).
 
     The pixels are grouped by bins of the geometry (`angle_step`, deg; one
-    model per bin) and fitted in parallel processes.
+    model per bin) and fitted in parallel processes. The spectra of a chunk
+    of pixels are copied from `ds` only when the chunk is sent to a process,
+    and at most ``4 * n_jobs`` chunks are pending: the memory needed beyond
+    the reflectance of `ds` (loaded once if lazy) is that of the results.
 
     :param ds: ``xarray.Dataset`` with `Rrs` (wl, y, x) and `sza`, `vza`,
         `azi` (y, x) or scalars (e.g. :func:`open_hgrs_enmap`); the pixels with
@@ -484,18 +545,24 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     :param angle_step: bin of the angles (deg)
     :param chunk_size: number of pixels per task
     :param progress: print the progress
+    :param dtype: floating type of the results (float32 by default: 7
+        significant digits, half the memory and file size of float64)
     :param kw: arguments of :class:`PixelInversion`
     :return: ``xarray.Dataset`` (y, x) with `depth`, `depth_sd`, `chl`,
         `ag440`, `bbp550` (and `anap440` if `nap`), their `*_log10_sd`, `fraction` (endmember, y, x),
         `chi2`, `chi2_deep`, `optically_deep`, `bottom_share`, `nfev`,
         `status`
     '''
-    Rrs = ds['Rrs'].transpose('y', 'x', 'wl')
+    # (y, x, wl) view of the reflectance (no copy for data in memory); spectra gathered per chunk
+    cube = np.asarray(ds['Rrs'].transpose('y', 'x', 'wl').values)
     if bands is None:
         bands = Bands(ds['wl'].values, ds['fwhm'].values)
     ny, nx = ds.sizes['y'], ds.sizes['x']
-    R = Rrs.values.reshape(-1, Rrs.sizes['wl']).astype(float)
-    idx = np.flatnonzero(np.isfinite(R).any(axis=1))
+    water = np.zeros((ny, nx), dtype=bool)
+    for i in range(cube.shape[-1]):
+        water |= np.isfinite(cube[..., i])
+    idx = np.flatnonzero(water)
+    del water
 
     def angle(name):
         v = np.broadcast_to(np.asarray(ds[name].values if name in ds else kw.pop(name), dtype=float), (ny, nx))
@@ -504,47 +571,66 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     geom = np.column_stack([angle('sza'), angle('vza'), angle('azi')])
     keys, inverse = np.unique(geom, axis=0, return_inverse=True)
     inverse = np.ravel(inverse)
-    tasks, positions = [], []
+    del geom
+    # (geometry, flat pixel positions) of the chunks, sorted by geometry
+    order = np.argsort(inverse, kind='stable')
+    bounds = np.r_[0, np.cumsum(np.bincount(inverse, minlength=len(keys)))]
+    chunks = []
     for k, key in enumerate(keys):
-        sel = idx[inverse == k]
-        for start in range(0, len(sel), chunk_size):
-            pos = sel[start:start + chunk_size]
-            tasks.append((tuple(float(v) for v in key), R[pos]))
-            positions.append(pos)
+        sel = idx[order[bounds[k]:bounds[k + 1]]]
+        geometry = tuple(float(v) for v in key)
+        chunks.extend((geometry, sel[start:start + chunk_size]) for start in range(0, len(sel), chunk_size))
+    del order, inverse
+
+    def task(chunk):
+        geometry, pos = chunk
+        iy, ix = np.unravel_index(pos, (ny, nx))
+        return geometry, np.asarray(cube[iy, ix], dtype=float)
 
     config = {'bands': bands, 'endmembers': endmembers, 'kw': kw}
     names = [str(n) for n in endmembers['name'].values]
     n_em = len(names)
-    out = {k: np.full(ny * nx, np.nan) for k in ('depth', 'depth_sd', 'chl', 'ag440', 'bbp550', 'chi2',
-                                               'chi2_deep', 'optically_deep', 'bottom_share', 'nfev',
-                                               'status')}
+    npix = ny * nx
+    out = {k: np.full(npix, np.nan, dtype=dtype) for k in ('depth', 'depth_sd', 'chl', 'ag440', 'bbp550', 'chi2',
+                                                         'chi2_deep', 'optically_deep', 'bottom_share', 'nfev',
+                                                         'status')}
     iop_names = PARAMS_IOP + (('anap440',) if kw.get('nap', False) else ())
     if 'anap440' in iop_names:
-        out['anap440'] = np.full(ny * nx, np.nan)
-    out['log10_sd'] = np.full((ny * nx, len(iop_names)), np.nan)
-    out['fractions'] = np.full((ny * nx, n_em), np.nan)
+        out['anap440'] = np.full(npix, np.nan, dtype=dtype)
+    out['log10_sd'] = np.full((npix, len(iop_names)), np.nan, dtype=dtype)
+    out['fractions'] = np.full((npix, n_em), np.nan, dtype=dtype)
+
+    n_done = [0, 0]  # chunks, pixels
 
     def store(pos, res):
         for k, v in res.items():
             out[k][pos] = v
+        n_done[0] += 1
+        n_done[1] += len(pos)
+        if progress and n_done[0] % max(len(chunks) // 20, 1) == 0:
+            print('{:.0f} % ({} pixels)'.format(100 * n_done[0] / len(chunks), n_done[1]), flush=True)
 
     if n_jobs == 1:
         _worker_init(config)
-        results = map(_fit_chunk, tasks)
-        executor = None
+        for chunk in chunks:
+            store(chunk[1], _fit_chunk(task(chunk)))
     else:
-        executor = ProcessPoolExecutor(max_workers=n_jobs or os.cpu_count(), initializer=_worker_init,
-                                       initargs=(config,))
-        results = executor.map(_fit_chunk, tasks)
-    try:
-        for i, (pos, res) in enumerate(zip(positions, results)):
-            store(pos, res)
-            if progress and (i + 1) % max(len(tasks) // 20, 1) == 0:
-                print('{:.0f} % ({} pixels)'.format(100 * (i + 1) / len(tasks), sum(map(len, positions[:i + 1]))),
-                      flush=True)
-    finally:
-        if executor is not None:
-            executor.shutdown()
+        n_workers = n_jobs or os.cpu_count()
+        pending = collections.deque()
+        with ProcessPoolExecutor(max_workers=n_workers, initializer=_worker_init, initargs=(config,)) as executor:
+            try:
+                for chunk in chunks:
+                    pending.append((chunk[1], executor.submit(_fit_chunk, task(chunk))))
+                    if len(pending) >= 4 * n_workers:
+                        pos, future = pending.popleft()
+                        store(pos, future.result())
+                while pending:
+                    pos, future = pending.popleft()
+                    store(pos, future.result())
+            except BaseException:
+                for _, future in pending:
+                    future.cancel()
+                raise
 
     def img(v):
         return v.reshape((ny, nx) + v.shape[1:])

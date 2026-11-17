@@ -3,6 +3,7 @@ import pytest
 import xarray as xr
 
 import shallowat as sw
+from shallowat import _kernels
 from shallowat.image import Bands, PixelInversion, invert_image, relative_azimuth, _bilinear_corners
 
 CENTER = np.arange(420., 751., 8.)
@@ -100,3 +101,85 @@ def test_pixel_inversion_nap(endmembers):
     res = inv.fit(inv.forward(np.r_[x[:4], np.inf, 0., 0.]))
     assert res['optically_deep'] == 1 and np.isnan(res['depth'])
     assert res['anap440'] == pytest.approx(0.3, rel=2e-2)
+
+
+OPTIONS = [dict(), dict(level=0), dict(model='poly2_fd'), dict(model='grow_pow_k_fd', level=0),
+           dict(sum_to_one=True), dict(nap=True), dict(transfer='lee2002')]
+
+
+def _x(inv, deep=False):
+    x = np.r_[np.log10([2., 0.2, 0.03]), np.log10([0.3]) if inv.nap else [], 2.5, 0.6, 0.4][:inv.n_param]
+    return x[:inv.n_iop] if deep else x
+
+
+@pytest.mark.parametrize('deep', [False, True])
+@pytest.mark.parametrize('options', OPTIONS)
+def test_evaluate_jacobian(endmembers, options, deep):
+    # analytic Jacobian of the fine-grid model against central differences, numpy and numba
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, sza=40., vza=20., azi=100., **options)
+    x = _x(inv, deep)
+    R, J = inv.evaluate(x, jac=True)
+    h = 1e-6
+    J_fd = np.column_stack([(inv.evaluate(x + e)[0] - inv.evaluate(x - e)[0]) / (2 * h)
+                            for e in np.eye(len(x)) * h])
+    assert J.shape == (len(inv.bands.wl_hr), len(x))
+    np.testing.assert_allclose(J, J_fd, rtol=1e-5, atol=1e-7 * np.abs(J_fd).max())
+    if _kernels.HAS_NUMBA:
+        for use_numba in (False, True):
+            inv.use_numba = use_numba
+            R2, J2 = inv.evaluate(x, jac=True)
+            np.testing.assert_allclose(R2, R, rtol=1e-12)
+            np.testing.assert_allclose(J2, J, rtol=1e-10, atol=1e-14)
+
+
+@pytest.mark.parametrize('options', OPTIONS)
+def test_evaluate_matches_shallow_water(endmembers, options):
+    # the kernel is the model of ShallowWater (Rrs, Rrs_deep) on the fine grid
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, sza=40., vza=20., azi=100., **options)
+    m, hr = inv.model, inv.bands.wl_hr
+    x = _x(inv)
+    a, bb = inv.iops(x)
+    rho = inv.mix.reflectance(x[inv.i_depth + 1:])
+    np.testing.assert_allclose(inv.evaluate(x)[0], m.Rrs(a, bb, rho, x[inv.i_depth], wl=hr), rtol=1e-12)
+    np.testing.assert_allclose(inv.evaluate(np.r_[x[:inv.n_iop], np.inf])[0], m.Rrs_deep(a, bb, wl=hr),
+                               rtol=1e-12)
+
+
+@pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True), dict(nap=True), dict(model='poly2_fd')])
+def test_fit_analytic_jacobian(endmembers, options):
+    # same solution as with the finite differences of scipy, with fewer model evaluations
+    fits = {}
+    for jac in ('analytic', '2-point'):
+        inv = PixelInversion(Bands(CENTER, FWHM), endmembers, sza=20., vza=28., azi=134., jac=jac, **options)
+        R = inv.forward(_x(inv)) * (1 + 0.01 * np.sin(np.arange(len(CENTER))))
+        fits[jac] = inv.fit(R)
+    a, f = fits['analytic'], fits['2-point']
+    for k in ('depth', 'chl', 'ag440', 'bbp550', 'depth_sd', 'chi2', 'chi2_deep'):
+        assert a[k] == pytest.approx(f[k], rel=1e-4), k
+    np.testing.assert_allclose(a['fractions'], f['fractions'], atol=1e-4)
+    assert a['optically_deep'] == f['optically_deep']
+
+
+def test_jac_option_errors(endmembers):
+    with pytest.raises(ValueError, match='jac'):
+        PixelInversion(Bands(CENTER, FWHM), endmembers, jac='3-point')
+
+
+def test_invert_image_parallel(inversion, endmembers):
+    # chunks of one pixel, more than the pending limit of 2 processes; Rrs stored (wl, y, x) as the L2A
+    rng = np.random.default_rng(1)
+    depth = rng.uniform(0.5, 4., (3, 4))
+    depth[0, 1] = np.nan
+    R = np.full((3, 4, len(CENTER)), np.nan)
+    for (i, j), d in np.ndenumerate(depth):
+        if np.isfinite(d):
+            R[i, j] = inversion.forward(np.r_[np.log10([2., 0.2, 0.03]), d, 0.6, 0.4])
+    ds = xr.Dataset({'Rrs': (('wl', 'y', 'x'), np.moveaxis(R, -1, 0)), 'sza': 20., 'vza': 28., 'azi': 134.},
+                    coords={'wl': CENTER, 'fwhm': ('wl', FWHM), 'y': [2., 1., 0.], 'x': [0., 1., 2., 3.]})
+    serial = invert_image(ds, endmembers, n_jobs=1, chunk_size=1)
+    parallel = invert_image(ds, endmembers, n_jobs=2, chunk_size=1)
+    assert serial.depth.dtype == np.float32
+    np.testing.assert_allclose(serial.depth.values, depth, rtol=1e-3)
+    for v in serial.data_vars:
+        np.testing.assert_array_equal(parallel[v].values, serial[v].values, err_msg=v)
+    assert invert_image(ds, endmembers, n_jobs=1, dtype=np.float64).depth.dtype == np.float64
