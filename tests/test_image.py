@@ -183,3 +183,86 @@ def test_invert_image_parallel(inversion, endmembers):
     for v in serial.data_vars:
         np.testing.assert_array_equal(parallel[v].values, serial[v].values, err_msg=v)
     assert invert_image(ds, endmembers, n_jobs=1, dtype=np.float64).depth.dtype == np.float64
+
+
+needs_numba = pytest.mark.skipif(not _kernels.HAS_NUMBA, reason='numba not installed')
+
+
+@needs_numba
+@pytest.mark.parametrize('n_em', [2, 3, 4])
+def test_lm_fractions_jac(n_em):
+    from shallowat import _lm
+    from shallowat.model import _stick_breaking, _stick_breaking_jac
+    v = np.linspace(0.2, 0.7, n_em - 1)
+    np.testing.assert_allclose(_lm._fractions(v, True, n_em), _stick_breaking(v))
+    np.testing.assert_allclose(_lm._fractions_jac(v, True, n_em), _stick_breaking_jac(v))
+
+
+@needs_numba
+@pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True), dict(nap=True), dict(model='poly2_fd'),
+                                     dict(level=0)])
+def test_fit_lm_matches_scipy(endmembers, options):
+    # compiled Levenberg-Marquardt: same solution as scipy, shallow and optically deep water
+    inv = {s: PixelInversion(Bands(CENTER, FWHM), endmembers, sza=20., vza=28., azi=134., solver=s, **options)
+           for s in ('scipy', 'lm')}
+    x = _x(inv['lm'])
+    noise = 1 + 0.01 * np.sin(np.arange(len(CENTER)))
+    spectra = [inv['lm'].forward(x) * noise, inv['lm'].forward(np.r_[x[:inv['lm'].n_iop], np.inf]) * noise]
+    for R in spectra:
+        a, s = inv['lm'].fit(R), inv['scipy'].fit(R)
+        assert a['optically_deep'] == s['optically_deep'] and a['status'] > 0
+        for k in ('chl', 'ag440', 'bbp550', 'chi2', 'chi2_deep', 'bottom_share') + (('anap440',) if inv['lm'].nap else ()):
+            assert a[k] == pytest.approx(s[k], rel=1e-3, abs=1e-6), k
+        np.testing.assert_allclose(a['log10_sd'], s['log10_sd'], rtol=1e-2)
+        np.testing.assert_allclose(a['Rrs'], s['Rrs'], rtol=1e-4)
+        if not a['optically_deep']:
+            assert a['depth'] == pytest.approx(s['depth'], rel=1e-4)
+            assert a['depth_sd'] == pytest.approx(s['depth_sd'], rel=1e-2)
+            np.testing.assert_allclose(a['fractions'], s['fractions'], atol=1e-3)
+        else:
+            assert np.isnan(a['depth']) and np.all(np.isnan(a['fractions']))
+    # too few bands, batch of pixels (serial and threads) as one at a time
+    R = spectra[0].copy()
+    R[:-3] = np.nan
+    assert inv['lm'].fit(R)['status'] == -1
+    batch = np.array(spectra + [R])
+    for parallel in (False, True):
+        many = inv['lm'].fit_many(batch, parallel=parallel)
+        for i, r in enumerate(batch):
+            one = inv['lm'].fit(r)
+            np.testing.assert_array_equal(many['depth'][i], one['depth'])
+            np.testing.assert_array_equal(many['status'][i], one['status'])
+
+
+@needs_numba
+def test_invert_image_lm(inversion, endmembers):
+    depth = np.array([[1., 2.], [3., np.nan]])
+    R = np.full((2, 2, len(CENTER)), np.nan)
+    for (i, j), d in np.ndenumerate(depth):
+        if np.isfinite(d):
+            R[i, j] = inversion.forward(np.r_[np.log10([2., 0.2, 0.03]), d, 0.6, 0.4])
+    ds = xr.Dataset({'Rrs': (('y', 'x', 'wl'), R), 'sza': 20., 'vza': 28., 'azi': 134.},
+                    coords={'wl': CENTER, 'fwhm': ('wl', FWHM), 'y': [1., 0.], 'x': [0., 1.]})
+    out = invert_image(ds, endmembers, n_jobs=2, chunk_size=1, solver='lm')
+    np.testing.assert_allclose(out.depth.values, depth, rtol=1e-3)
+    assert np.isnan(out.status.values[1, 1])
+
+
+def test_solver_option_errors(endmembers):
+    with pytest.raises(ValueError, match='solver'):
+        PixelInversion(Bands(CENTER, FWHM), endmembers, solver='newton')
+
+
+def test_invert_image_flags(inversion, endmembers):
+    R = np.full((1, 3, len(CENTER)), np.nan)
+    R[0, 0] = inversion.forward(np.r_[np.log10([2., 0.2, 0.03]), 2., 0.6, 0.4])
+    R[0, 1] = inversion.forward(np.r_[np.log10([2., 0.2, 0.03]), np.inf, 0., 0.])
+    l2a = np.array([[0, 5, 1]], dtype=np.uint32)
+    ds = xr.Dataset({'Rrs': (('y', 'x', 'wl'), R), 'sza': 20., 'vza': 28., 'azi': 134., 'flags': (('y', 'x'), l2a)},
+                    coords={'wl': CENTER, 'fwhm': ('wl', FWHM), 'y': [0.], 'x': [0., 1., 2.]})
+    out = invert_image(ds, endmembers, n_jobs=1, depth_bounds=(0.2, 20.))
+    f = out.flags_shallowat.values[0]
+    assert f[0] == 0 and f[1] == 1 << 4 and f[2] == 1 << 0
+    np.testing.assert_array_equal(out.flags.values, l2a)
+    assert out.attrs['bounds_depth'] == [0.2, 20.] and out.attrs['flag_nodata'] == pytest.approx(1 / 3)
+    assert '20 m' in out.flags_shallowat.attrs['flag_descriptions'][6]

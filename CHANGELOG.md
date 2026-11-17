@@ -62,6 +62,27 @@ and the project follows [Semantic Versioning](https://semver.org/).
   fine-grid Rrs and its Jacobian. `invert_image(dtype=...)`, floating type of
   the results (float32 by default).
 - Optional dependency `fast` (numba).
+- `PixelInversion(solver='lm')`: the whole fit of a pixel compiled with numba
+  (new module `shallowat._lm`): bounded Levenberg-Marquardt from each initial
+  depth, fit without bottom, Akaike test, uncertainties and bottom share.
+  `invert_image(..., solver='lm')` on 6322 EnMAP pixels of the ACTIUM
+  campaign (8 processes): 9.5 s against 84 s with scipy (204 s in
+  shallowat 0.4); same deep/shallow decision everywhere, median depth
+  difference 3e-6 m, 0.5 % of the pixels > 10 cm apart (at the same
+  chi-square: depth poorly constrained), 3 pixels with a chi-square > 1 %
+  higher (another local minimum). The default stays `solver='scipy'`.
+  `fit_many(parallel=True)` fits in numba threads, which do not scale yet.
+- Bitmask flags of the retrieval, convention of GRS and GRSl2bgen (new module
+  `shallowat.flags`): `invert_image` adds the `uint32` bit field
+  `flags_shallowat` (`flag_names`, `flag_descriptions`; bits: nodata,
+  too_few_bands, fit_failed, not_converged, optically_deep, depth_at_min,
+  depth_at_max, chl/ag440/bbp550/anap440_at_bound, high_chi2,
+  high_depth_sd, low_bottom_share; thresholds with `flag_kw`), the fraction
+  of the pixels raising each flag (`flag_<name>` attributes), the bounds of
+  the fit (`bounds_<parameter>` attributes) and copies the L2A `flags` of the
+  input. `retrieval_flags` recomputes them on a saved retrieval with other
+  thresholds, `create_mask` (as GRSl2bgen, bits by number or name) gives a
+  binary mask.
 
 ### Changed
 - `invert_image` returns float32 results by default (was float64; 7

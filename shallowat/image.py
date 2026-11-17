@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import xarray as xr
 
-from . import _kernels
+from . import _kernels, _lm, flags
 from .model import DU_BOTTOM, DU_COLUMN, ShallowWater, _BottomMixture, _pure_water, phyto_absorption
 
 FWHM_TO_SIGMA = 1 / (2 * np.sqrt(2 * np.log(2)))
@@ -62,6 +62,10 @@ class Bands:
         d = (self.wl_hr[None] - self.center[:, None]) / s[:, None]
         w = np.where(np.abs(d) <= n_sigma, np.exp(-0.5 * d ** 2), 0.)
         self.matrix = w / w.sum(axis=1, keepdims=True)
+        # columns of the non-zero weights of each band (compiled band integration)
+        nz = self.matrix > 0
+        self.lo = nz.argmax(axis=1)
+        self.hi = nz.shape[1] - nz[:, ::-1].argmax(axis=1)
 
     def __len__(self):
         return len(self.center)
@@ -266,6 +270,12 @@ class PixelInversion:
     :param use_numba: compute the model and its Jacobian with numba; None
         (default): if numba is installed. Same results as the numpy
         implementation.
+    :param solver: 'scipy' (default, :py:func:`scipy.optimize.least_squares`,
+        trust region reflective) or 'lm' (needs numba: the whole fit of a
+        pixel compiled, bounded Levenberg-Marquardt of
+        :mod:`shallowat._lm`, ~20x faster; same solutions within the
+        tolerances where the fit is well posed, possibly another of close
+        minima elsewhere)
     :param model_kw: arguments of :class:`shallowat.model.ShallowWater`
         (level, model, Twater, salinity, ...)
     '''
@@ -275,7 +285,7 @@ class PixelInversion:
                  depth_bounds=(0.1, 30.), chl_bounds=(0.01, 100.),
                  ag440_bounds=(1e-3, 5.), bbp550_bounds=(1e-4, 1.), iop_init=(1., 0.1, 0.01), S_g=0.015, Y=1.,
                  species='Bricaud1995', nap=False, S_nap=0.0123, anap440_bounds=(1e-4, 5.), anap_init=0.01,
-                 jac='analytic', use_numba=None, **model_kw):
+                 jac='analytic', use_numba=None, solver='scipy', **model_kw):
         self.bands = bands
         self.model = ShallowWater(sza=sza, vza=vza, azi=azi, **model_kw)
         hr = bands.wl_hr
@@ -319,6 +329,11 @@ class PixelInversion:
         if jac not in ('analytic', '2-point'):
             raise ValueError("jac must be 'analytic' or '2-point', got {!r}".format(jac))
         self.jac = jac
+        if solver not in ('scipy', 'lm'):
+            raise ValueError("solver must be 'scipy' or 'lm', got {!r}".format(solver))
+        if solver == 'lm' and not _kernels.HAS_NUMBA:
+            raise ImportError("solver='lm' needs numba (pip install shallowat[fast])")
+        self.solver = solver
         if use_numba and not _kernels.HAS_NUMBA:
             raise ImportError('use_numba=True needs numba (pip install shallowat[fast])')
         self.use_numba = _kernels.HAS_NUMBA if use_numba is None else bool(use_numba)
@@ -401,6 +416,15 @@ class PixelInversion:
         '''
         from scipy.optimize import least_squares
 
+        if self.solver == 'lm':
+            out, x = self._fit_lm(np.atleast_2d(Rrs), parallel=False)
+            out = {k: v[0] for k, v in out.items()}
+            if out['status'] >= 0:
+                x = x[0]
+                out['Rrs'] = self.forward(np.r_[x[:self.n_iop], np.inf] if out['optically_deep'] else x)
+            else:
+                out['Rrs'] = np.full(len(self.bands), np.nan)
+            return out
         Rrs = np.asarray(Rrs, dtype=float) / (1 + self.band_bias)
         valid = np.isfinite(Rrs)
         n_valid = int(valid.sum())
@@ -489,15 +513,50 @@ class PixelInversion:
             out['anap440'] = np.nan
         return out
 
-    def fit_many(self, Rrs):
+    def fit_many(self, Rrs, parallel=False):
         '''
         Fit spectra of shape (n_pixel, n_band).
 
+        :param parallel: with ``solver='lm'``, fit the pixels in parallel
+            threads (numba); they do not scale yet (allocations in the
+            kernels): prefer the processes of :func:`invert_image`
         :return: dict of arrays (n_pixel, ...) with the keys of :meth:`fit`
             except `Rrs`
         '''
+        if self.solver == 'lm':
+            return self._fit_lm(np.atleast_2d(Rrs), parallel=parallel)[0]
         fits = [self.fit(r) for r in np.atleast_2d(Rrs)]
         return {k: np.array([f[k] for f in fits]) for k in fits[0] if k != 'Rrs'}
+
+    def _fit_lm(self, Rrs, parallel):
+        # compiled fit of the spectra (n_pixel, n_band): dict of the results and fitted parameters
+        R = np.asarray(Rrs, dtype=float) / (1 + self.band_bias)
+        valid = np.isfinite(R)
+        sb = np.broadcast_to(self.sigma_band, R.shape)
+        sig = np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel * np.abs(R)) ** 2 + sb ** 2)
+        w = np.where(valid, 1 / sig, 0.)
+        Rs = np.where(valid, R / sig, 0.)
+        m, d = self.model, self.model.deep
+        hr = self.bands.wl_hr
+        illum = np.ascontiguousarray(np.broadcast_to(np.asarray(d.illumination(hr), dtype=float), hr.shape))
+        model = (self.aw, self.bbw, self._A, self._Bs, np.ascontiguousarray(self.rho_pi), illum,
+                 np.asarray(d.B, dtype=float), np.asarray(DU_COLUMN, dtype=float), np.asarray(DU_BOTTOM, dtype=float))
+        scal = (_kernels.POLY2 if d.model == 'poly2_fd' else _kernels.GROW_POW, int(m.level), float(m.eta),
+                float(m.gamma), float(m.mu_s), float(m.mu_v))
+        x0 = np.clip(np.nan_to_num(self.x0, nan=self.depth_starts[0]), self.lower, self.upper)
+        fit = _lm.fit_batch_parallel if parallel else _lm.fit_batch
+        k, n_em = self.n_iop, self.mix.n_em
+        out = fit(np.ascontiguousarray(Rs), np.ascontiguousarray(w), valid.sum(axis=1).astype(np.int64), x0,
+                  np.asarray(self.depth_starts, dtype=float), self.lower, self.upper, self.bands.matrix,
+                  self.bands.lo, self.bands.hi, model, scal, bool(self.mix.sum_to_one), n_em, k,
+                  bool(self.deep_test), float(self.deep_margin), self.i560)
+        res = {name: out[:, i] for i, name in enumerate(_lm.FIXED_COLUMNS)}
+        nf = len(_lm.FIXED_COLUMNS)
+        for i, name in enumerate(self.iop_names):
+            res[name] = out[:, nf + i]
+        res['log10_sd'] = out[:, nf + k:nf + 2 * k]
+        res['fractions'] = out[:, nf + 2 * k:nf + 2 * k + n_em]
+        return res, out[:, nf + 2 * k + n_em:]
 
 
 # ---------------------------------------------------------------------------
@@ -520,11 +579,11 @@ def _fit_chunk(task):
         cfg = _WORKER['config']
         sza, vza, azi = geometry
         cache[geometry] = PixelInversion(cfg['bands'], cfg['endmembers'], sza=sza, vza=vza, azi=azi, **cfg['kw'])
-    return cache[geometry].fit_many(Rrs)
+    return cache[geometry].fit_many(Rrs, parallel=False)
 
 
 def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_size=200, progress=False,
-                 dtype=np.float32, **kw):
+                 dtype=np.float32, flag_kw=None, **kw):
     r'''
     Retrieve the IOPs, the depth and the bottom fractions over the water
     pixels of an image (:class:`PixelInversion` per pixel).
@@ -547,11 +606,16 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     :param progress: print the progress
     :param dtype: floating type of the results (float32 by default: 7
         significant digits, half the memory and file size of float64)
+    :param flag_kw: thresholds of the flags (arguments of
+        :func:`shallowat.flags.retrieval_flags`)
     :param kw: arguments of :class:`PixelInversion`
     :return: ``xarray.Dataset`` (y, x) with `depth`, `depth_sd`, `chl`,
         `ag440`, `bbp550` (and `anap440` if `nap`), their `*_log10_sd`, `fraction` (endmember, y, x),
         `chi2`, `chi2_deep`, `optically_deep`, `bottom_share`, `nfev`,
-        `status`
+        `status`, the bitmask flags `flags_shallowat`
+        (:mod:`shallowat.flags`, convention of GRS) and the L2A `flags` of
+        `ds` if any; attributes: the bounds of the fit (``bounds_<parameter>``)
+        and the fraction of the pixels raising each flag (``flag_<name>``)
     '''
     # (y, x, wl) view of the reflectance (no copy for data in memory); spectra gathered per chunk
     cube = np.asarray(ds['Rrs'].transpose('y', 'x', 'wl').values)
@@ -665,5 +729,11 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
         res = res.assign_coords(spatial_ref=ds.spatial_ref)
     res.attrs.update({'sigma_abs': kw.get('sigma_abs', 3e-4), 'sigma_rel': kw.get('sigma_rel', 0.05),
                       'angle_step': angle_step, 'wl_min': float(bands.center.min()),
-                      'wl_max': float(bands.center.max())})
+                      'wl_max': float(bands.center.max()), 'solver': kw.get('solver', 'scipy')})
+    bounds = flags.default_bounds(**kw)
+    res.attrs.update({'bounds_' + p: list(b) for p, b in bounds.items()})
+    if 'flags' in ds:
+        res['flags'] = ds['flags']
+    res[flags.FLAG_NAME] = flags.retrieval_flags(res, bounds, **(flag_kw or {}))
+    res.attrs.update(flags.flag_stats(res[flags.FLAG_NAME]))
     return res
