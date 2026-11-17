@@ -56,7 +56,17 @@ and the project follows [Semantic Versioning](https://semver.org/).
   band offset, deep/shallow test, non-algal particles; cached inputs and
   retrievals in `notebook/actium/data` (not versioned).
 
+- `PixelInversion(jac=...)`: 'analytic' (default) or '2-point' (finite
+  differences of scipy, previous behaviour), and `use_numba` (default: if
+  numba is installed); `PixelInversion.evaluate(x, jac=True)` returns the
+  fine-grid Rrs and its Jacobian. `invert_image(dtype=...)`, floating type of
+  the results (float32 by default).
+- Optional dependency `fast` (numba).
+
 ### Changed
+- `invert_image` returns float32 results by default (was float64; 7
+  significant digits, half the memory and file size); `dtype=np.float64`
+  gives the previous type.
 - **`ShallowWater` uses the transfer across the surface fitted on OSOAA by
   default** (`transfer=None`: 'osoaa', or 'lee2002' when `eta` or `gamma` is
   given; for vza 60-62.4° the coefficients at vza 60°). The constant transfer
@@ -85,6 +95,9 @@ and the project follows [Semantic Versioning](https://semver.org/).
   private attributes of the invRrs solver.
 
 ### Fixed
+- `PixelInversion` with the deep water models `poly2_fd` and `grow_pow_k_fd`
+  raised a `ValueError` (the fine-grid wavelengths were not passed to the
+  deep water model).
 - **Changes results for `level=0`:** the coefficients of the relationship
   below the surface are tabulated against the viewing angle in water
   (convention of invRrs, `set_coef(vza_air=True)`): `DeepWater` and
@@ -104,6 +117,20 @@ and the project follows [Semantic Versioning](https://semver.org/).
   once (the IOPs are fixed) and uses the analytic Jacobian (~1.5-2x faster;
   results identical within the solver tolerance).
 - `iop_model` and `water_iops` are ~2x faster, `fit_iops_depth_bottom` ~2x.
+- `PixelInversion.fit` uses the exact Jacobian of the band-integrated model
+  (new module `shallowat._kernels`, compiled with numba if installed, numpy
+  otherwise with the same results) instead of the finite differences of
+  scipy: ~2.4x faster (~1.8x with `sum_to_one`) on EnMAP spectra of the
+  ACTIUM campaign, and `invert_image` the same with its processes. Results
+  unchanged within the solver tolerance (median depth difference 4e-8 m on
+  6322 pixels, one pixel off by 0.2 m; same deep/shallow decision), and the
+  uncertainties now come from the exact Jacobian (median relative change
+  1e-6).
+- `invert_image` no longer copies the reflectance of the image: the spectra
+  of a chunk are gathered when it is sent to a process and at most
+  `4 * n_jobs` chunks are pending. For a full EnMAP scene (1198 x 1450 x 60)
+  in memory, the memory used beyond the image drops from 1.3 GB to 0.12 GB
+  (the results).
 
 ### Documentation
 - Read the Docs: build on Ubuntu 24.04 with Python 3.12 and pip

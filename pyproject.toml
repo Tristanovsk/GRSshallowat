@@ -30,7 +30,9 @@ Changelog = "https://github.com/Tristanovsk/shallowat/blob/main/CHANGELOG.md"
 excel = ["openpyxl>=3.0"]
 notebooks = ["jupyterlab", "ipywidgets", "openpyxl>=3.0"]
 test = ["pytest"]
-all = ["shallowat[excel,notebooks,test]"]
+# compiled model and Jacobian of image.PixelInversion (same results without it)
+fast = ["numba>=0.57"]
+all = ["shallowat[excel,notebooks,test,fast]"]
 
 [tool.setuptools.dynamic]
 version = { attr = "shallowat.__version__" }

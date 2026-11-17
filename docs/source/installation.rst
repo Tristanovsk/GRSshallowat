@@ -67,6 +67,11 @@ Optional dependencies
    * - ``test``
      - Run the unit tests
      - pytest
+   * - ``fast``
+     - Compiled model and Jacobian of the image retrieval
+       (:py:class:`shallowat.image.PixelInversion`, ~2.5x faster; same
+       results without it)
+     - numba
    * - ``all``
      - All of the above
      -
