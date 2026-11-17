@@ -85,6 +85,16 @@ and the project follows [Semantic Versioning](https://semver.org/).
   binary mask.
 
 ### Changed
+- **Renamed GRSshallowat** (import `GRSshallowat`, distribution
+  `GRSshallowat`, as GRSl2bgen), as a component of the GRS processing chain:
+  `import shallowat` becomes `import GRSshallowat` (package folder, docs,
+  notebooks, tests and examples updated). Documentation in the scheme of the
+  GRS projects: logo "GRS / SHALLOWAT" (light and dark, favicon following the
+  browser theme), title in the logo, tables of `custom.css`; the API
+  reference now includes `GRSshallowat.image` and `GRSshallowat.flags`.
+  Repository <https://github.com/Tristanovsk/GRSshallowat>, documentation
+  <https://grsshallowat.readthedocs.io>. Re-install an editable copy with
+  `pip uninstall shallowat; pip install -e .`.
 - `invert_image` returns float32 results by default (was float64; 7
   significant digits, half the memory and file size); `dtype=np.float64`
   gives the previous type.

@@ -37,7 +37,7 @@ try:
 except ModuleNotFoundError as err:  # pragma: no cover
     if err.name != 'invRrs.forward':
         raise
-    raise ImportError('shallowat needs invRrs >= 1.4 (module invRrs.forward): '
+    raise ImportError('GRSshallowat needs invRrs >= 1.4 (module invRrs.forward): '
                       'update it from https://github.com/Tristanovsk/invRrs') from err
 
 #: Coefficients :math:`(D_0, D_1)` of the path elongation factor
@@ -617,7 +617,7 @@ class ShallowWater:
     Example::
 
         import numpy as np
-        import shallowat as sw
+        import GRSshallowat as sw
 
         wl = np.arange(400, 801, 5.)
         a, bb = sw.water_iops(wl, a_nw=0.1 * np.exp(-0.015 * (wl - 440)), bb_p=0.01)

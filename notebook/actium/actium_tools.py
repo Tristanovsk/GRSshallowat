@@ -26,8 +26,8 @@ from scipy.ndimage import distance_transform_edt, generic_filter, uniform_filter
 from scipy.spatial import cKDTree
 from scipy.stats import spearmanr
 
-import shallowat as sw
-from shallowat.image import Bands, PixelInversion, open_hgrs_enmap, invert_image
+import GRSshallowat as sw
+from GRSshallowat.image import Bands, PixelInversion, open_hgrs_enmap, invert_image
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / 'data' / 'actium'

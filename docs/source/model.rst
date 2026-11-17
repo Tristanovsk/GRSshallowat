@@ -4,8 +4,8 @@ Shallow water model
 ===================
 
 In optically shallow waters, part of the light leaving the surface has been
-reflected by the bottom. shallowat implements the semi-analytical model of
-Lee et al. (1998, 1999), in :py:class:`shallowat.model.ShallowWater`.
+reflected by the bottom. GRSshallowat implements the semi-analytical model of
+Lee et al. (1998, 1999), in :py:class:`GRSshallowat.model.ShallowWater`.
 
 .. mermaid::
 
@@ -23,7 +23,7 @@ Optical properties of the water column
 --------------------------------------
 
 The total absorption and backscattering coefficients are the sum of the pure
-seawater and non-water contributions (:py:func:`shallowat.model.water_iops`):
+seawater and non-water contributions (:py:func:`GRSshallowat.model.water_iops`):
 
 .. math::
 
@@ -43,7 +43,7 @@ Optically deep water
 
 The remote sensing reflectance of optically deep water comes from
 `invRrs <https://github.com/Tristanovsk/invRrs>`__
-(:py:class:`shallowat.model.DeepWater`): a saturating power law of the
+(:py:class:`GRSshallowat.model.DeepWater`): a saturating power law of the
 ratio of backscattering to absorption :math:`x = b_b/a`
 (``iop_var='bb_a'``, ``model='grow_pow'``)
 
@@ -57,11 +57,11 @@ of the coupled atmosphere-surface-water system (polarization, rough sea
 surface) for a wide range of turbidity, and are tabulated as a function of
 the sun zenith angle (0-80°), viewing zenith angle (0-62.4°) and relative
 azimuth (0-180°). They are interpolated at the geometry of the
-:py:class:`~shallowat.model.ShallowWater` model, with the root mean square
+:py:class:`~GRSshallowat.model.ShallowWater` model, with the root mean square
 error of the fit (``model.deep.rmse``, about 2 × 10\ :sup:`-3` sr\ :sup:`-1`
 above the surface).
 
-:py:class:`~shallowat.model.DeepWater` derives from the forward model of
+:py:class:`~GRSshallowat.model.DeepWater` derives from the forward model of
 invRrs (:py:class:`invRrs.forward.ForwardModel`, invRrs >= 1.4) and gives
 the same reflectance for every relationship and level (checked in the unit
 tests), but it loads only the coefficient look-up table: the reflectance
@@ -140,7 +140,7 @@ the ``wl`` argument):
    Rrs = model.Rrs(a.values, bb.values, rho, depth=2, wl=wl)
 
 The viewing zenith angle of the coefficients below the surface
-(``level=0``) is the angle in water: :py:class:`~shallowat.model.DeepWater`
+(``level=0``) is the angle in water: :py:class:`~GRSshallowat.model.DeepWater`
 refracts the viewing angle given in air.
 
 The tutorial :doc:`tutorials/deep_water_models` compares this relationship
@@ -193,7 +193,7 @@ al., 2002):
 
    R_{rs} = \frac{\eta\, r_{rs}}{1 - \gamma\, r_{rs}}
 
-and :py:func:`shallowat.model.Rrs2rrs` gives the inverse relationship
+and :py:func:`GRSshallowat.model.Rrs2rrs` gives the inverse relationship
 (used for the invRrs deep water reflectance, see above). Lee et al. (2002)
 use the constants :math:`\eta = 0.52` and :math:`\gamma = 1.7`.
 
@@ -205,9 +205,9 @@ overestimate it by 6-8 % at 70° and 17-19 % at 80°, the more so at large
 viewing angles: :math:`\eta` decreases with the sun and viewing zenith
 angles, and :math:`\gamma` increases with the sun zenith angle. The
 coefficients fitted on OSOAA per sun and viewing zenith angle
-(:py:data:`shallowat.model.TRANSFER_OSOAA_ETA`,
-:py:data:`shallowat.model.TRANSFER_OSOAA_GAMMA`, bilinear interpolation by
-:py:func:`shallowat.model.transfer_coefficients`, sza 0-80°, vza 0-60°)
+(:py:data:`GRSshallowat.model.TRANSFER_OSOAA_ETA`,
+:py:data:`GRSshallowat.model.TRANSFER_OSOAA_GAMMA`, bilinear interpolation by
+:py:func:`GRSshallowat.model.transfer_coefficients`, sza 0-80°, vza 0-60°)
 reduce the bias to less than 0.4 % up to sza 70° (1 % at 80°), with an RMS
 of 1.2-1.7 %. Values at nadir and at a viewing angle of 50°:
 
@@ -264,11 +264,11 @@ of 1.2-1.7 %. Values at nadir and at a viewing angle of 50°:
    model = sw.ShallowWater(sza=60, vza=10, transfer='lee2002')     # or eta=0.52, gamma=1.7
    Rrs = sw.rrs2Rrs(rrs)                                           # no angles: eta=0.52, gamma=1.7
 
-:py:class:`shallowat.model.ShallowWater` uses the coefficients fitted on
+:py:class:`GRSshallowat.model.ShallowWater` uses the coefficients fitted on
 OSOAA by default (``transfer='osoaa'``; for viewing angles of 60-62.4°, those
 at 60°); giving ``eta`` or ``gamma``, or ``transfer='lee2002'``, selects the
-constant transfer. :py:func:`shallowat.model.rrs2Rrs` and
-:py:func:`shallowat.model.Rrs2rrs` keep the constants unless ``sza`` and
+constant transfer. :py:func:`GRSshallowat.model.rrs2Rrs` and
+:py:func:`GRSshallowat.model.Rrs2rrs` keep the constants unless ``sza`` and
 ``vza`` are given. Compared with the constant transfer, the default changes
 :math:`R_{rs}` where the bottom dominates by about +2 % at sza 30° and vza
 10°, little at vza 50°, and -5 to -8 % at sza 70° (``level=1``; with
@@ -286,7 +286,7 @@ spectrum per depth:
 
    import numpy as np
    import xarray as xr
-   import shallowat as sw
+   import GRSshallowat as sw
 
    wl = np.arange(400, 801, 5.)
    a, bb = sw.water_iops(wl, a_nw=0.3 * np.exp(-0.015 * (wl - 440)), bb_p=0.01)

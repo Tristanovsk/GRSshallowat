@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-import shallowat as sw
+import GRSshallowat as sw
 
 wl = np.arange(400, 801, 10.)
 
@@ -100,7 +100,7 @@ def test_fit_depth_bottom(model, iops):
 
 
 def test_smooth_spectra_preserves_band_and_removes_noise():
-    from shallowat.bottom import smooth_spectra
+    from GRSshallowat.bottom import smooth_spectra
     rng = np.random.default_rng(0)
     x = np.arange(400, 900, 0.69)
     # smooth continuum with a 20 nm wide absorption band (like Chl-a at 675 nm)
@@ -136,7 +136,7 @@ def test_bottom_library_files():
 
 
 def test_stick_breaking():
-    from shallowat.model import _stick_breaking
+    from GRSshallowat.model import _stick_breaking
     rng = np.random.default_rng(0)
     for n in (1, 2, 4):
         f = _stick_breaking(rng.uniform(size=n))
@@ -185,7 +185,7 @@ def test_fit_iops_depth_bottom(model, sum_to_one):
 
 def test_stick_breaking_jac():
     from scipy.optimize import approx_fprime
-    from shallowat.model import _stick_breaking, _stick_breaking_jac
+    from GRSshallowat.model import _stick_breaking, _stick_breaking_jac
     rng = np.random.default_rng(1)
     for v in (rng.uniform(size=1), rng.uniform(size=3), np.array([0.3, 1., 0.5]), np.array([0., 0.4])):
         J = _stick_breaking_jac(v)
@@ -196,7 +196,7 @@ def test_stick_breaking_jac():
 @pytest.mark.parametrize('sum_to_one', [False, True])
 def test_fit_depth_bottom_jacobian(model, iops, sum_to_one):
     # analytic Jacobian of the residuals == finite differences of the forward model
-    from shallowat.model import _BottomMixture
+    from GRSshallowat.model import _BottomMixture
     a, bb = iops
     em = sw.load_bottom(wl=wl).reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri',
                                                      'Brown mud']).values
@@ -332,7 +332,7 @@ def test_set_geometry_matches_new_model():
 def test_pure_water_cached():
     # pure water tables read once and shared; results identical to a fresh invRrs iopw
     from invRrs.data.auxdata import iopw
-    from shallowat.model import _iopw
+    from GRSshallowat.model import _iopw
     a1, _ = sw.water_iops(wl, Twater=12, salinity=30)
     a2, bb2 = sw.water_iops(wl + 1, Twater=25, salinity=0)
     assert _iopw.cache_info().currsize == 1
@@ -343,7 +343,7 @@ def test_pure_water_cached():
 
 
 def test_transfer_coefficients():
-    from shallowat.model import TRANSFER_OSOAA_SZA, TRANSFER_OSOAA_VZA, TRANSFER_OSOAA_ETA, TRANSFER_OSOAA_GAMMA
+    from GRSshallowat.model import TRANSFER_OSOAA_SZA, TRANSFER_OSOAA_VZA, TRANSFER_OSOAA_ETA, TRANSFER_OSOAA_GAMMA
     # values of the table at its nodes
     for i, sza in enumerate(TRANSFER_OSOAA_SZA):
         for j, vza in enumerate(TRANSFER_OSOAA_VZA):

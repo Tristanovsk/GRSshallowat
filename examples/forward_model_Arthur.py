@@ -1,11 +1,11 @@
 # Legacy script (Arthur, 2023): Thau 2022-2023 in situ data vs. Lee et al. (1999) model.
-# Paths point to the original author machine; see shallowat.ShallowWater for the packaged model.
+# Paths point to the original author machine; see GRSshallowat.ShallowWater for the packaged model.
 import os
 import matplotlib as mpl
 
 mpl.use('tkagg')
 import numpy as np
-import shallowat.auxdata as ad
+import GRSshallowat.auxdata as ad
 from invRrs.data.water_refractive_index.auxdata import WaterRefractiveIndex as water_refrac
 
 import os,glob

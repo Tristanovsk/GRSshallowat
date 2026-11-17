@@ -1,4 +1,4 @@
-# Core runtime dependencies of shallowat (single source of truth: pyproject.toml reads this file).
+# Core runtime dependencies of GRSshallowat (single source of truth: pyproject.toml reads this file).
 # invRrs is not on PyPI: install it first from https://github.com/Tristanovsk/invRrs
 numpy>=1.24
 scipy>=1.10

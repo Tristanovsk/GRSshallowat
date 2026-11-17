@@ -1,5 +1,5 @@
 r'''
-Band-free kernel of the shallow water model of :class:`shallowat.image.PixelInversion`
+Band-free kernel of the shallow water model of :class:`GRSshallowat.image.PixelInversion`
 on its fine wavelength grid, with the exact Jacobian with respect to the fitted
 parameters.
 
@@ -9,14 +9,14 @@ The IOPs are linear in the concentrations :math:`C_i` (fitted in log10):
 
     a = a_w + \sum_i C_i A_i(\lambda), \quad b_b = b_{bw} + \sum_i C_i B_i(\lambda)
 
-and the reflectance is that of :class:`shallowat.model.ShallowWater`
-(:meth:`~shallowat.model.ShallowWater.Rrs`, or
-:meth:`~shallowat.model.ShallowWater.Rrs_deep` for optically deep water), with
+and the reflectance is that of :class:`GRSshallowat.model.ShallowWater`
+(:meth:`~GRSshallowat.model.ShallowWater.Rrs`, or
+:meth:`~GRSshallowat.model.ShallowWater.Rrs_deep` for optically deep water), with
 the deep water relationship ``GROW_POW`` (models 'grow_pow' and
 'grow_pow_k_fd' without sediment absorption) or ``POLY2`` (model 'poly2_fd')
 multiplied by the illumination factor :math:`1 + c f_d` (1 for 'grow_pow').
 
-numba is optional (``pip install shallowat[fast]``): without it, ``HAS_NUMBA``
+numba is optional (``pip install GRSshallowat[fast]``): without it, ``HAS_NUMBA``
 is False and :func:`shallow_rrs_np` (vectorized numpy, same results) is used.
 '''
 import numpy as np

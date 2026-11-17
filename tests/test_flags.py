@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import xarray as xr
 
-from shallowat import flags
+from GRSshallowat import flags
 
 
 def _res(**v):

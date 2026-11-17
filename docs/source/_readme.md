@@ -1,7 +1,7 @@
 **Remote sensing reflectance (Rrs) of optically shallow waters: forward model,
 bottom reflectance library and retrieval of depth and bottom composition.**
 
-shallowat computes the above-water remote sensing reflectance of optically
+GRSshallowat computes the above-water remote sensing reflectance of optically
 shallow waters, where light reflected by the bottom reaches the surface, from
 the inherent optical properties (IOPs) of the water column, the bottom
 reflectance and the depth, with the semi-analytical model of Lee et al.
@@ -12,7 +12,7 @@ refractive index of water.
 
 ```python
 import numpy as np
-import shallowat as sw
+import GRSshallowat as sw
 
 wl = np.arange(400, 801, 5.)
 a, bb = sw.water_iops(wl, a_nw=0.3 * np.exp(-0.015 * (wl - 440)), bb_p=0.01)

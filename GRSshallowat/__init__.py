@@ -1,5 +1,5 @@
 '''
-shallowat: remote sensing reflectance of optically shallow waters.
+GRSshallowat: remote sensing reflectance of optically shallow waters.
 '''
 __version__ = '0.4.0'
 
