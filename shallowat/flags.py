@@ -1,0 +1,198 @@
+r'''
+Bitmask flags of the retrieval of :func:`shallowat.image.invert_image`, in
+the convention of GRS and GRSl2bgen: a ``uint32`` bit field
+``flags_shallowat`` (the L2A ``flags`` of the input, if any, are copied
+unchanged as ``flags``) with the attributes ``long_name``, ``flag_names``
+and ``flag_descriptions`` (tables of 32 entries indexed by the bit number,
+'None' for the unused bits) and, as attributes of the dataset, the fraction
+of the pixels raising each flag (``flag_<name>``).
+
+======  ====================  ==================================================
+bit     name                  set where
+======  ====================  ==================================================
+0       nodata                no valid Rrs (pixel not fitted)
+1       too_few_bands         not more valid bands than fitted parameters
+                              (not fitted)
+2       fit_failed            no valid fit from the initial values
+3       not_converged         the fit stopped at the maximum number of model
+                              evaluations
+4       optically_deep        the bottom does not improve the fit (Akaike
+                              test): optically deep water, no depth
+5       depth_at_min          depth at the lower bound of the fit
+6       depth_at_max          depth at the upper bound of the fit
+7       chl_at_bound          Chl-a at a bound of the fit (at its minimum: no
+                              phytoplankton absorption needed)
+8       ag440_at_bound        :math:`a_g(440)` at a bound of the fit
+9       bbp550_at_bound       :math:`b_{bp}(550)` at a bound of the fit
+10      anap440_at_bound      :math:`a_{nap}(440)` at a bound of the fit
+                              (``nap=True``)
+11      high_chi2             reduced chi-square of the retained fit above
+                              `chi2_max`
+12      high_depth_sd         depth standard deviation above
+                              max(`depth_sd_max`), absolute and relative
+13      low_bottom_share      share of the bottom in the subsurface reflectance
+                              at 560 nm below `bottom_share_min`
+======  ====================  ==================================================
+
+Good-quality depths, e.g.: ``create_mask(res.flags_shallowat,
+tomask=['nodata', 'too_few_bands', 'fit_failed', 'not_converged',
+'optically_deep', 'depth_at_min', 'depth_at_max', 'high_chi2',
+'high_depth_sd']) == 0``.
+'''
+import inspect
+
+import numpy as np
+import xarray as xr
+
+#: Name of the bit field of the retrieval
+FLAG_NAME = 'flags_shallowat'
+
+#: Flags of the retrieval, name: (bit, description); descriptions completed with the thresholds used
+FLAGS = {
+    'nodata': (0, 'no valid Rrs, pixel not fitted'),
+    'too_few_bands': (1, 'not more valid bands than fitted parameters, pixel not fitted'),
+    'fit_failed': (2, 'no valid fit from the initial values'),
+    'not_converged': (3, 'fit stopped at the maximum number of model evaluations'),
+    'optically_deep': (4, 'bottom does not improve the fit (Akaike test): optically deep water, no depth'),
+    'depth_at_min': (5, 'depth at the lower bound of the fit ({:g} m)'),
+    'depth_at_max': (6, 'depth at the upper bound of the fit ({:g} m)'),
+    'chl_at_bound': (7, 'Chl-a at a bound of the fit ({:g}-{:g} mg m-3)'),
+    'ag440_at_bound': (8, 'ag440 at a bound of the fit ({:g}-{:g} m-1)'),
+    'bbp550_at_bound': (9, 'bbp550 at a bound of the fit ({:g}-{:g} m-1)'),
+    'anap440_at_bound': (10, 'anap440 at a bound of the fit ({:g}-{:g} m-1)'),
+    'high_chi2': (11, 'reduced chi-square of the retained fit above {:g}'),
+    'high_depth_sd': (12, 'standard deviation of the depth above max({:g} m, {:g} x depth)'),
+    'low_bottom_share': (13, 'share of the bottom in the subsurface reflectance at 560 nm below {:g}'),
+}
+
+NUMBER_OF_FLAGS = 32
+
+#: Parameters of :class:`shallowat.image.PixelInversion` giving the bounds of the fit
+BOUND_PARAMETERS = {'depth': 'depth_bounds', 'chl': 'chl_bounds', 'ag440': 'ag440_bounds',
+                    'bbp550': 'bbp550_bounds', 'anap440': 'anap440_bounds'}
+
+
+def default_bounds(**kw):
+    '''
+    Bounds of the fit, {parameter: (min, max)}, from the arguments `kw` of
+    :class:`shallowat.image.PixelInversion` and its defaults.
+    '''
+    from .image import PixelInversion
+    sig = inspect.signature(PixelInversion.__init__).parameters
+    return {p: tuple(float(v) for v in kw.get(arg, sig[arg].default)) for p, arg in BOUND_PARAMETERS.items()}
+
+
+def _at_bound(v, bounds, log, tol):
+    # within `tol` of the range (in log10 for the IOPs) of a bound
+    lo, hi = (np.log10(b) for b in bounds) if log else bounds
+    x = np.log10(v) if log else v
+    eps = tol * (hi - lo)
+    return (x <= lo + eps) | (x >= hi - eps), x <= lo + eps, x >= hi - eps
+
+
+def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bottom_share_min=0.1, bound_tol=1e-3):
+    r'''
+    Bit field ``flags_shallowat`` of a retrieval of
+    :func:`shallowat.image.invert_image` (see :data:`FLAGS`).
+
+    :param res: ``xarray.Dataset`` of :func:`~shallowat.image.invert_image`
+    :param bounds: bounds of the fit {parameter: (min, max)} (depth in m,
+        IOPs); default: the attributes ``bounds_<parameter>`` of `res`, else
+        :func:`default_bounds`
+    :param chi2_max: threshold of `high_chi2`
+    :param depth_sd_max: (absolute, m; relative) thresholds of `high_depth_sd`:
+        flagged above max(absolute, relative x depth)
+    :param bottom_share_min: threshold of `low_bottom_share`
+    :param bound_tol: fraction of the range of a parameter (in log10 for the
+        IOPs) within which it is at a bound (the solvers stay strictly within
+        the bounds)
+    :return: ``xarray.DataArray`` (y, x) ``uint32`` with the attributes of the
+        convention of GRS
+    '''
+    if bounds is None:
+        bounds = default_bounds()
+        for p in bounds:
+            if 'bounds_' + p in res.attrs:
+                bounds[p] = tuple(float(v) for v in np.ravel(res.attrs['bounds_' + p]))
+    status = res['status']
+    fitted = status >= 0
+    shallow = fitted & (res['optically_deep'] == 0)
+    _, depth_min, depth_max = _at_bound(res['depth'], bounds['depth'], False, bound_tol)
+    sd_abs, sd_rel = depth_sd_max
+    conditions = {
+        'nodata': status.isnull(),
+        'too_few_bands': status == -1,
+        'fit_failed': status == -2,
+        'not_converged': status == 0,
+        'optically_deep': fitted & (res['optically_deep'] == 1),
+        'depth_at_min': shallow & depth_min,
+        'depth_at_max': shallow & depth_max,
+        **{p + '_at_bound': (fitted & _at_bound(res[p], bounds[p], True, bound_tol)[0]) if p in res
+           else xr.zeros_like(fitted) for p in ('chl', 'ag440', 'bbp550', 'anap440')},
+        'high_chi2': fitted & (xr.where(res['optically_deep'] == 1, res['chi2_deep'], res['chi2']) > chi2_max),
+        'high_depth_sd': shallow & ~(res['depth_sd'] <= np.maximum(sd_abs, sd_rel * res['depth'])),
+        'low_bottom_share': shallow & (res['bottom_share'] < bottom_share_min),
+    }
+    descriptions = {
+        'depth_at_min': FLAGS['depth_at_min'][1].format(bounds['depth'][0]),
+        'depth_at_max': FLAGS['depth_at_max'][1].format(bounds['depth'][1]),
+        **{p + '_at_bound': FLAGS[p + '_at_bound'][1].format(*bounds[p])
+           for p in ('chl', 'ag440', 'bbp550', 'anap440')},
+        'high_chi2': FLAGS['high_chi2'][1].format(chi2_max),
+        'high_depth_sd': FLAGS['high_depth_sd'][1].format(sd_abs, sd_rel),
+        'low_bottom_share': FLAGS['low_bottom_share'][1].format(bottom_share_min),
+    }
+    names = np.full(NUMBER_OF_FLAGS, 'None', dtype=object)
+    flag_descriptions = np.full(NUMBER_OF_FLAGS, 'None', dtype=object)
+    flags = xr.zeros_like(status, dtype=np.uint32)
+    for name, (bit, description) in FLAGS.items():
+        names[bit] = name
+        flag_descriptions[bit] = descriptions.get(name, description)
+        flags = flags | (conditions[name].astype(np.uint32) * np.uint32(1 << bit))
+    flags.attrs = {'long_name': 'flags of the retrieval of shallowat',
+                   'flag_names': names.astype(str).tolist(),
+                   'flag_descriptions': flag_descriptions.astype(str).tolist(),
+                   'chi2_max': chi2_max, 'depth_sd_max': list(depth_sd_max),
+                   'bottom_share_min': bottom_share_min, 'bound_tol': bound_tol}
+    flags.name = FLAG_NAME
+    return flags
+
+
+def flag_stats(flags):
+    '''
+    Fraction of the pixels raising each flag, {``flag_<name>``: fraction}
+    (attributes of the dataset in GRS).
+    '''
+    size = flags.size
+    return {'flag_' + name: float(((flags & np.uint32(1 << bit)) != 0).sum()) / size
+            for bit, name in enumerate(flags.attrs['flag_names']) if name != 'None'}
+
+
+def create_mask(flags, tomask=(), tokeep=(), mask_name='mask', dtype=np.uint8):
+    '''
+    Binary mask from the bitmask flags, as ``Masking.create_mask`` of
+    GRSl2bgen: 1 (bad) where a bit of `tomask` is set or none of `tokeep` is
+    set, 0 (good) elsewhere. Bits by number or by name.
+
+    :param flags: bit field (``xarray.DataArray``)
+    :param tomask: bits masking the pixels
+    :param tokeep: bits of which one must be set for a pixel to be kept
+    :param mask_name: name of the mask
+    :param dtype: type of the mask
+    :return: ``xarray.DataArray``
+    '''
+    names = list(flags.attrs.get('flag_names', []))
+
+    def value(bits):
+        return sum(1 << (names.index(b) if isinstance(b, str) else int(b)) for b in bits)
+
+    bad = xr.zeros_like(flags, dtype=bool)
+    if len(tomask):
+        bad = bad | ((flags & value(tomask)) != 0)
+    if len(tokeep):
+        bad = bad | ((flags & value(tokeep)) == 0)
+    mask = bad.astype(dtype)
+    mask.attrs = {'long_name': 'binary mask from flags',
+                  'description': 'good pixels for mask == 0, bad pixels when mask == 1'}
+    mask.name = mask_name
+    return mask
