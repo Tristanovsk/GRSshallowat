@@ -1,19 +1,19 @@
-# shallowat
+# GRSshallowat
 
-[![Documentation](https://readthedocs.org/projects/shallowat/badge/?version=latest)](https://shallowat.readthedocs.io/en/latest/)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Tristanovsk/shallowat/blob/main/LICENSE)
+[![Documentation](https://readthedocs.org/projects/grsshallowat/badge/?version=latest)](https://grsshallowat.readthedocs.io/en/latest/)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/Tristanovsk/GRSshallowat/blob/main/LICENSE)
 
 **Remote sensing reflectance (Rrs) of optically shallow waters: forward model,
 bottom reflectance library and retrieval of depth and bottom composition.**
 
-shallowat computes the above-water remote sensing reflectance of optically
+GRSshallowat computes the above-water remote sensing reflectance of optically
 shallow waters, where light reflected by the bottom reaches the surface, from
 the inherent optical properties (IOPs) of the water column, the bottom
 reflectance and the depth. It is built on
 [invRrs](https://github.com/Tristanovsk/invRrs) for the optical properties of
 pure seawater and the refractive index of water.
 
-📖 **Documentation:** <https://shallowat.readthedocs.io>
+📖 **Documentation:** <https://grsshallowat.readthedocs.io>
 
 ## Features
 
@@ -40,15 +40,15 @@ pure seawater and the refractive index of water.
 
 ## Installation
 
-shallowat requires Python >= 3.9 and
+GRSshallowat requires Python >= 3.9 and
 [invRrs](https://github.com/Tristanovsk/invRrs) >= 1.4, which is not on PyPI:
 
 ```bash
 git clone --branch v1.4.0 https://github.com/Tristanovsk/invRrs.git
 pip install -e invRrs
 
-git clone https://github.com/Tristanovsk/shallowat.git
-cd shallowat
+git clone https://github.com/Tristanovsk/GRSshallowat.git
+cd GRSshallowat
 pip install -e .
 ```
 
@@ -57,7 +57,7 @@ pip install -e .
 ```python
 import numpy as np
 import xarray as xr
-import shallowat as sw
+import GRSshallowat as sw
 
 wl = np.arange(400, 801, 5.)
 
@@ -85,8 +85,8 @@ fit['depth'], fit['fractions']
 
 | Path | Content |
 | --- | --- |
-| `shallowat/` | the package (`model`, `bottom`, data) |
-| `shallowat/insitu/` | processing scripts of the Thau field campaigns (2022-2023), not distributed |
+| `GRSshallowat/` | the package (`model`, `bottom`, data) |
+| `GRSshallowat/insitu/` | processing scripts of the Thau field campaigns (2022-2023), not distributed |
 | `examples/` | scripts reproducing the figures of `fig/` |
 | `docs/` | Sphinx documentation (Read the Docs) |
 | `tests/` | unit tests (`pytest`) |

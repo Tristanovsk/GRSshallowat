@@ -1,5 +1,5 @@
 r'''
-Bitmask flags of the retrieval of :func:`shallowat.image.invert_image`, in
+Bitmask flags of the retrieval of :func:`GRSshallowat.image.invert_image`, in
 the convention of GRS and GRSl2bgen: a ``uint32`` bit field
 ``flags_shallowat`` (the L2A ``flags`` of the input, if any, are copied
 unchanged as ``flags``) with the attributes ``long_name``, ``flag_names``
@@ -67,7 +67,7 @@ FLAGS = {
 
 NUMBER_OF_FLAGS = 32
 
-#: Parameters of :class:`shallowat.image.PixelInversion` giving the bounds of the fit
+#: Parameters of :class:`GRSshallowat.image.PixelInversion` giving the bounds of the fit
 BOUND_PARAMETERS = {'depth': 'depth_bounds', 'chl': 'chl_bounds', 'ag440': 'ag440_bounds',
                     'bbp550': 'bbp550_bounds', 'anap440': 'anap440_bounds'}
 
@@ -75,7 +75,7 @@ BOUND_PARAMETERS = {'depth': 'depth_bounds', 'chl': 'chl_bounds', 'ag440': 'ag44
 def default_bounds(**kw):
     '''
     Bounds of the fit, {parameter: (min, max)}, from the arguments `kw` of
-    :class:`shallowat.image.PixelInversion` and its defaults.
+    :class:`GRSshallowat.image.PixelInversion` and its defaults.
     '''
     from .image import PixelInversion
     sig = inspect.signature(PixelInversion.__init__).parameters
@@ -93,9 +93,9 @@ def _at_bound(v, bounds, log, tol):
 def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bottom_share_min=0.1, bound_tol=1e-3):
     r'''
     Bit field ``flags_shallowat`` of a retrieval of
-    :func:`shallowat.image.invert_image` (see :data:`FLAGS`).
+    :func:`GRSshallowat.image.invert_image` (see :data:`FLAGS`).
 
-    :param res: ``xarray.Dataset`` of :func:`~shallowat.image.invert_image`
+    :param res: ``xarray.Dataset`` of :func:`~GRSshallowat.image.invert_image`
     :param bounds: bounds of the fit {parameter: (min, max)} (depth in m,
         IOPs); default: the attributes ``bounds_<parameter>`` of `res`, else
         :func:`default_bounds`
@@ -149,7 +149,7 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
         names[bit] = name
         flag_descriptions[bit] = descriptions.get(name, description)
         flags = flags | (conditions[name].astype(np.uint32) * np.uint32(1 << bit))
-    flags.attrs = {'long_name': 'flags of the retrieval of shallowat',
+    flags.attrs = {'long_name': 'flags of the retrieval of GRSshallowat',
                    'flag_names': names.astype(str).tolist(),
                    'flag_descriptions': flag_descriptions.astype(str).tolist(),
                    'chi2_max': chi2_max, 'depth_sd_max': list(depth_sd_max),

@@ -1,5 +1,5 @@
-Tristanovsk/shallowat documentation
-===================================
+Tristanovsk/GRSshallowat documentation
+======================================
 
 .. include:: _readme.md
    :parser: myst_parser.sphinx_
@@ -36,7 +36,7 @@ Tristanovsk/shallowat documentation
 
 .. toctree::
    :maxdepth: 3
-   :caption: shallowat API
+   :caption: GRSshallowat API
    :hidden:
 
    api

@@ -211,10 +211,10 @@ PARAMS_IOP = ('chl', 'ag440', 'bbp550')
 class PixelInversion:
     r'''
     Retrieval of the IOPs (Chl-a, :math:`a_g(440)`, :math:`b_{bp}(550)`,
-    model :func:`shallowat.model.iop_model`, and optionally the absorption
+    model :func:`GRSshallowat.model.iop_model`, and optionally the absorption
     of non-algal particles :math:`a_{nap}(440)`), the depth and the bottom
     fractions from band-integrated above-water spectra, as
-    :meth:`shallowat.model.ShallowWater.fit_iops_depth_bottom` but with the
+    :meth:`GRSshallowat.model.ShallowWater.fit_iops_depth_bottom` but with the
     model computed on the fine grid of `bands` and integrated over the bands.
 
     **Non-algal particles** (`nap=True`): a fourth IOP parameter adds
@@ -265,18 +265,18 @@ class PixelInversion:
     :param anap440_bounds: bounds of :math:`a_{nap}(440)` (m-1)
     :param anap_init: initial value of :math:`a_{nap}(440)` (m-1)
     :param jac: Jacobian of the fit: 'analytic' (default, exact, computed
-        with the model by :mod:`shallowat._kernels`) or '2-point' (finite
-        differences of scipy, as in shallowat <= 0.4)
+        with the model by :mod:`GRSshallowat._kernels`) or '2-point' (finite
+        differences of scipy, as in GRSshallowat <= 0.4)
     :param use_numba: compute the model and its Jacobian with numba; None
         (default): if numba is installed. Same results as the numpy
         implementation.
     :param solver: 'scipy' (default, :py:func:`scipy.optimize.least_squares`,
         trust region reflective) or 'lm' (needs numba: the whole fit of a
         pixel compiled, bounded Levenberg-Marquardt of
-        :mod:`shallowat._lm`, ~20x faster; same solutions within the
+        :mod:`GRSshallowat._lm`, ~20x faster; same solutions within the
         tolerances where the fit is well posed, possibly another of close
         minima elsewhere)
-    :param model_kw: arguments of :class:`shallowat.model.ShallowWater`
+    :param model_kw: arguments of :class:`GRSshallowat.model.ShallowWater`
         (level, model, Twater, salinity, ...)
     '''
 
@@ -332,10 +332,10 @@ class PixelInversion:
         if solver not in ('scipy', 'lm'):
             raise ValueError("solver must be 'scipy' or 'lm', got {!r}".format(solver))
         if solver == 'lm' and not _kernels.HAS_NUMBA:
-            raise ImportError("solver='lm' needs numba (pip install shallowat[fast])")
+            raise ImportError("solver='lm' needs numba (pip install GRSshallowat[fast])")
         self.solver = solver
         if use_numba and not _kernels.HAS_NUMBA:
-            raise ImportError('use_numba=True needs numba (pip install shallowat[fast])')
+            raise ImportError('use_numba=True needs numba (pip install GRSshallowat[fast])')
         self.use_numba = _kernels.HAS_NUMBA if use_numba is None else bool(use_numba)
         # IOPs linear in the concentrations (chl, ag440, bbp550[, anap440]): a = aw + C @ A, bb = bbw + C @ Bs
         zero = np.zeros_like(hr)
@@ -607,13 +607,13 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     :param dtype: floating type of the results (float32 by default: 7
         significant digits, half the memory and file size of float64)
     :param flag_kw: thresholds of the flags (arguments of
-        :func:`shallowat.flags.retrieval_flags`)
+        :func:`GRSshallowat.flags.retrieval_flags`)
     :param kw: arguments of :class:`PixelInversion`
     :return: ``xarray.Dataset`` (y, x) with `depth`, `depth_sd`, `chl`,
         `ag440`, `bbp550` (and `anap440` if `nap`), their `*_log10_sd`, `fraction` (endmember, y, x),
         `chi2`, `chi2_deep`, `optically_deep`, `bottom_share`, `nfev`,
         `status`, the bitmask flags `flags_shallowat`
-        (:mod:`shallowat.flags`, convention of GRS) and the L2A `flags` of
+        (:mod:`GRSshallowat.flags`, convention of GRS) and the L2A `flags` of
         `ds` if any; attributes: the bounds of the fit (``bounds_<parameter>``)
         and the fraction of the pixels raising each flag (``flag_<name>``)
     '''

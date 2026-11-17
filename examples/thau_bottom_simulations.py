@@ -17,11 +17,11 @@ import numpy as np
 import xarray as xr
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 
-import shallowat as sw
+import GRSshallowat as sw
 
 opj = os.path.join
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-insitu_dir = opj(root, 'shallowat', 'insitu', 'data')
+insitu_dir = opj(root, 'GRSshallowat', 'insitu', 'data')
 odir = opj(root, 'fig')
 os.makedirs(odir, exist_ok=True)
 
@@ -97,7 +97,7 @@ plt.close(fig)
 # ----------------------------------
 # comparison with Sentinel-2 over sandy bottom
 # ----------------------------------
-s2 = xr.open_dataset(opj(root, 'shallowat', 'data', 's2_thau_Rrs_sand.nc'))
+s2 = xr.open_dataset(opj(root, 'GRSshallowat', 'data', 's2_thau_Rrs_sand.nc'))
 iop_avg = iops.mean('ID')
 # replace the measured CDOM absorption by a_cdom(440) = 0.19 m-1, S = 0.017 nm-1
 a_cdom_avg = iop_avg.a_cdom_440.values * np.exp(-iop_avg.S_cdom.values * (wl - 440))

@@ -21,18 +21,18 @@ if importlib.util.find_spec('invRrs') is None:
     from sphinx.ext.autodoc.mock import mock
 
     with mock(autodoc_mock_imports):
-        import shallowat  # noqa: E402
+        import GRSshallowat  # noqa: E402
 else:
-    import shallowat  # noqa: E402
+    import GRSshallowat  # noqa: E402
 
 on_rtd = os.environ.get('READTHEDOCS') == 'True'
 
 # -- Project information -----------------------------------------------------
 
-project = 'shallowat'
+project = 'GRSshallowat'
 copyright = '2026, Tristan Harmel'
 author = 'Tristan Harmel'
-release = shallowat.__version__
+release = GRSshallowat.__version__
 version = '.'.join(release.split('.')[:2])
 today_fmt = '%Y-%m-%d'
 
@@ -60,7 +60,7 @@ exclude_patterns = ['_build', '_readme.md', '**.ipynb_checkpoints', 'Thumbs.db',
 
 autosummary_generate = True
 # Rrs2rrs and rrs2Rrs would share the same stub file on case-insensitive file systems
-autosummary_filename_map = {'shallowat.model.rrs2Rrs': 'shallowat.model.rrs2Rrs_above'}
+autosummary_filename_map = {'GRSshallowat.model.rrs2Rrs': 'GRSshallowat.model.rrs2Rrs_above'}
 autoclass_content = 'both'
 autodoc_typehints = 'description'
 # 'members' is set in the autosummary templates (_templates/) to avoid
@@ -112,7 +112,7 @@ html_theme = 'sphinx_book_theme'
 pygments_style = 'sphinx'
 
 html_theme_options = {
-    'repository_url': 'https://github.com/Tristanovsk/shallowat',
+    'repository_url': 'https://github.com/Tristanovsk/GRSshallowat',
     'repository_branch': 'main',
     'path_to_docs': 'docs/source',
     'use_repository_button': True,
@@ -122,22 +122,25 @@ html_theme_options = {
     'navigation_with_keys': True,
     'show_toc_level': 2,
     'secondary_sidebar_items': ['page-toc', 'edit-this-page'],
+    # transparent logos switched with the light/dark theme
     'logo': {
-        'image_light': '_static/logo_light.svg',
-        'image_dark': '_static/logo_dark.svg',
-        'alt_text': 'shallowat - Home',
+        'image_light': '_static/GRSshallowat_light.svg',
+        'image_dark': '_static/GRSshallowat_dark.svg',
+        'alt_text': 'GRSshallowat - Home',
     },
 }
 
-html_title = 'shallowat'
-html_logo = '_static/logo_light.svg'
-html_favicon = '_static/favicon.svg'
+html_title = ''
+html_logo = '_static/GRSshallowat_light.svg'
+# the favicon follows the light / dark theme of the browser
+html_favicon = '_static/GRSshallowat_favicon.svg'
 
 html_static_path = ['_static']
+html_css_files = ['custom.css']
 html_show_sourcelink = False
 html_last_updated_fmt = today_fmt
 
-htmlhelp_basename = 'shallowat_doc'
+htmlhelp_basename = 'GRSshallowat_doc'
 
 # -- MyST / notebook rendering -----------------------------------------------
 

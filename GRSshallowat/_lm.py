@@ -1,11 +1,11 @@
 r'''
-Compiled (numba) fit of :class:`shallowat.image.PixelInversion`, ``solver='lm'``.
+Compiled (numba) fit of :class:`GRSshallowat.image.PixelInversion`, ``solver='lm'``.
 
 The whole retrieval of a pixel runs in numba: band-integrated model and
-exact Jacobian (:mod:`shallowat._kernels`), bounded Levenberg-Marquardt fit
+exact Jacobian (:mod:`GRSshallowat._kernels`), bounded Levenberg-Marquardt fit
 from each initial depth, fit without bottom (optically deep water), Akaike
 test, uncertainties from :math:`(J^T J)^{-1}` and share of the bottom at
-560 nm, as :meth:`~shallowat.image.PixelInversion.fit` with scipy.
+560 nm, as :meth:`~GRSshallowat.image.PixelInversion.fit` with scipy.
 
 **Solver.** Levenberg-Marquardt with the gain-ratio update of the damping of
 Nielsen (1999) and the scaling of Marquardt (:math:`D = \mathrm{diag}(J^T
@@ -48,7 +48,7 @@ def _fractions(v, sum_to_one, n_em):
 
 
 def _fractions_jac(v, sum_to_one, n_em):
-    # (n_em, n_param), as shallowat.model._stick_breaking_jac
+    # (n_em, n_param), as GRSshallowat.model._stick_breaking_jac
     if not sum_to_one:
         return np.eye(n_em)
     n = n_em - 1

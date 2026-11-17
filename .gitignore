@@ -156,9 +156,9 @@ Thumbs.db*
 
 # Local untracked analysis outputs
 fig/Rrs_S2_simu_examples.png
-shallowat/insitu/correspondance_mes_vt.py
-shallowat/insitu/fig/Rrs_thau2022_ID_mes_depth.png
-shallowat/insitu/fig/Rrs_thau2022_simple.png
+GRSshallowat/insitu/correspondance_mes_vt.py
+GRSshallowat/insitu/fig/Rrs_thau2022_ID_mes_depth.png
+GRSshallowat/insitu/fig/Rrs_thau2022_simple.png
 surfwater_trios.nc
 
 # cached inputs and retrievals of the notebooks

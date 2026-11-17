@@ -1,4 +1,4 @@
-# Roadmap (draft): shallowat on GRS / hGRS L2A images
+# Roadmap (draft): GRSshallowat on GRS / hGRS L2A images
 
 *Draft, 2026-11-15.*
 
@@ -16,7 +16,7 @@ Process satellite L2A images, from **GRS** (Sentinel-2, Landsat-8/9) and
 - **deep waters:** IOPs and water quality parameters from the invRrs inversion
   (Chl-a, SPM / $a_{sed}$, CDOM).
 
-The shallow-water core is **shallowat**: the model of Lee et al. (1998, 1999),
+The shallow-water core is **GRSshallowat**: the model of Lee et al. (1998, 1999),
 with the invRrs deep-water reflectance and the surface transfer fitted on
 OSOAA. It fits $H$, the bottom fractions and, optionally, the three IOP
 parameters on one $R_{rs}(0^+)$ spectrum. In ACTIUM it plays the role of the
@@ -37,7 +37,7 @@ the OBS2CO coastal zone, the DestinE demonstrator, and CHIME.
 
 | Component | Ready | Missing for this use (L2A taken as is: see WP0 for where it comes from) |
 | --- | --- | --- |
-| **shallowat** | Forward model; `fit_depth_bottom` (4 ms per spectrum); `fit_iops_depth_bottom` (40 ms); analytic Jacobian; bottom library (Moreton Bay); transfer depending on sun and viewing angles | **No image API**: one spectrum at a time, and `ShallowWater()` takes 6 ms to build (water refractive index). No band integration on the sensor SRFs at image scale. No uncertainty output. No local bottom library. No deep/shallow classification. |
+| **GRSshallowat** | Forward model; `fit_depth_bottom` (4 ms per spectrum); `fit_iops_depth_bottom` (40 ms); analytic Jacobian; bottom library (Moreton Bay); transfer depending on sun and viewing angles | **No image API**: one spectrum at a time, and `ShallowWater()` takes 6 ms to build (water refractive index). No band integration on the sensor SRFs at image scale. No uncertainty output. No local bottom library. No deep/shallow classification. |
 | **GRS L2A** | $R_{rs}(0^+)$ (sr-1), per-pixel `sza`, `vza`, `raa`, `flags`/`mask`, `BRDFg`, `aot550`, netCDF or zarr pyramid | No SRF in the product (SRFs are in GRSdriver). No per-pixel uncertainty. Viewing angles averaged over the bands. No adjacency correction (matters in the narrow Amvrakikos Gulf). int16 quantization of 1e-5 sr-1. |
 | **hGRS L2A** | $R_{rs}(0^+)$, 400-1150 nm, glint and diffuse path removed; AERONET-OC validation (MAPD of Rrs(560) 12-18 %) | **No angles**: none for EnMAP, a scalar sza for PRISMA. **No FWHM** in the product. Masks only from v1.2 (on disk: v1.1.x, masks only as NaNs). No uncertainty. The ACTIUM and Thau scenes were processed with v1.1.x (code at 2.0.0). |
 | **GRSl2bgen** | Lazy dask chain; module interface (`__init__(raster, ...)`, `process()` → `self.output`, `self.flags`); `CompactGrid` packing of the water pixels; OWT, Chl, SPM, CDOM, Kd, Zsd | No shallow-water module. No optically-shallow flag (the `bottom_limited` flag of `Zsd_Lee15` needs a bathymetry that is never passed): the existing L2B products are biased wherever the bottom is visible, without a flag. |
@@ -54,7 +54,7 @@ L2A (GRS nc/zarr, hGRS nc)
 3. Geometry: ShallowWater per angle bin (angles vary slowly: bins of 1°)
 4. Optically deep or shallow
    - deep candidate: invRrs inversion (a, bb, a_sed) → IOPs, Chl, SPM, CDOM
-   - bottom contribution test (shallowat.bottom_contribution at H_max) → flag
+   - bottom contribution test (GRSshallowat.bottom_contribution at H_max) → flag
 5. Shallow pixels
    - hyperspectral: fit_iops_depth_bottom (H, fractions, Chl, ag440, bbp550)
    - multispectral: IOPs constrained (deep-water neighbours, OWT, multi-date),
@@ -66,7 +66,7 @@ L2B (GRSl2bgen module, flags_l2b) → L3 (multi-date composites, tide-corrected 
 ```
 
 **Design choice (to confirm):**
-- The **image engine lives in shallowat**: it takes an `xarray.Dataset` of
+- The **image engine lives in GRSshallowat**: it takes an `xarray.Dataset` of
   Rrs, angles and mask, and depends on neither GRS nor hGRS. Small readers
   complete the hGRS L2A with the angles and FWHM of the sensor metadata
   (WP0).
@@ -78,8 +78,8 @@ L2B (GRSl2bgen module, flags_l2b) → L3 (multi-date composites, tide-corrected 
 
 ### WP0. Inputs from the L2A (no change to GRS or hGRS)
 
-shallowat starts from the L2A as it is. What the files lack comes from the
-sensor metadata or from the shallowat side. No code change is needed in
+GRSshallowat starts from the L2A as it is. What the files lack comes from the
+sensor metadata or from the GRSshallowat side. No code change is needed in
 the processors.
 
 1. **Geometry.**
@@ -95,7 +95,7 @@ the processors.
    - EnMAP: FWHM from METADATA.XML.
    - PRISMA: `List_Fwhm_Vnir` from the L1.
    - Gaussian SRFs for the hyperspectral sensors.
-3. **Uncertainty of Rrs, modelled in shallowat.** A first per-pixel model:
+3. **Uncertainty of Rrs, modelled in GRSshallowat.** A first per-pixel model:
    $\sigma(\lambda) = \sigma_{AC}(\lambda) + k\,R_{rs}$.
    - $\sigma_{AC}$ comes from the AERONET-OC statistics, per band and per
      processor (validation of hGRS, GRS).
@@ -113,7 +113,7 @@ the processors.
 L2A and the SRFs in the GRS L2A would make the L2A self-sufficient for the L2B
 step. It is a convenience, not a prerequisite.
 
-### WP1. shallowat image engine (`shallowat.image`)
+### WP1. GRSshallowat image engine (`GRSshallowat.image`)
 
 1. **Image API**: `retrieve(ds, endmembers, mode='hyper'|'multi', ...)` →
    `xr.Dataset`.
@@ -210,7 +210,7 @@ surface (B1 at 60 m, B2-B5): too few for H + 2 fractions + 3 IOPs.
 2. **Shallow pixels**: IOPs from the WP2 fit, flagged as less certain
    (correlated with $H$ and the fractions; report the correlation from the
    covariance).
-3. **`optically_shallow` flag in GRSl2bgen**, from the shallowat bottom
+3. **`optically_shallow` flag in GRSl2bgen**, from the GRSshallowat bottom
    contribution, or simply from $H$ and $K_d$ when a bathymetry is available
    (EMODnet / retrieved $H$).
    - This is an **immediate, low-cost benefit** for all the existing L2B
@@ -249,7 +249,7 @@ synthetic tests of WP1.
    - S2 time series 2016-2026 of meadow extent (ACTIUM, Thau);
    - open GeoTIFF / netCDF maps for the ACTIUM deliverables.
 3. Documentation:
-   - a shallowat tutorial "From L2A to bathymetry and habitats": an EnMAP
+   - a GRSshallowat tutorial "From L2A to bathymetry and habitats": an EnMAP
      ACTIUM scene, then S2;
    - a notebook validating on the ACTIUM stations.
 
@@ -289,11 +289,11 @@ in phases 1-3. The plan would need to be squeezed if the article deadline holds.
 
 ## 6. Decisions to take
 
-1. Image engine in shallowat with a thin GRSl2bgen module (proposed), or a
+1. Image engine in GRSshallowat with a thin GRSl2bgen module (proposed), or a
    module fully inside GRSl2bgen?
 2. Priority sensor for the first results: EnMAP (data ready, matches the
    campaign) or S2 (core of ACTIUM)?
 3. Role of SABER: an alternative inversion on the same inputs and
    validation, or a later step (fluorescence, inelastic signals)?
-4. Rrs uncertainty modelled on the shallowat side (WP0.3), or later from
+4. Rrs uncertainty modelled on the GRSshallowat side (WP0.3), or later from
    the processors if they add one?

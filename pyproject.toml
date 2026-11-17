@@ -3,7 +3,7 @@ requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "shallowat"
+name = "GRSshallowat"
 dynamic = ["version", "dependencies"]
 description = "Remote sensing reflectance of optically shallow waters: forward model and bottom reflectance library"
 readme = "README.md"
@@ -20,10 +20,10 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Tristanovsk/shallowat"
-Documentation = "https://shallowat.readthedocs.io"
-Source = "https://github.com/Tristanovsk/shallowat"
-Changelog = "https://github.com/Tristanovsk/shallowat/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/Tristanovsk/GRSshallowat"
+Documentation = "https://grsshallowat.readthedocs.io"
+Source = "https://github.com/Tristanovsk/GRSshallowat"
+Changelog = "https://github.com/Tristanovsk/GRSshallowat/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # convert the original .xlsx spectral library (bottom.build_moreton_bay_library)
@@ -32,18 +32,18 @@ notebooks = ["jupyterlab", "ipywidgets", "openpyxl>=3.0"]
 test = ["pytest"]
 # compiled model and Jacobian of image.PixelInversion (same results without it)
 fast = ["numba>=0.57"]
-all = ["shallowat[excel,notebooks,test,fast]"]
+all = ["GRSshallowat[excel,notebooks,test,fast]"]
 
 [tool.setuptools.dynamic]
-version = { attr = "shallowat.__version__" }
+version = { attr = "GRSshallowat.__version__" }
 dependencies = { file = ["requirements.txt"] }
 
 [tool.setuptools.packages.find]
-# shallowat.insitu holds the field-campaign processing scripts, not distributed
-include = ["shallowat", "shallowat.data*"]
+# GRSshallowat.insitu holds the field-campaign processing scripts, not distributed
+include = ["GRSshallowat", "GRSshallowat.data*"]
 
 [tool.setuptools.package-data]
-"shallowat.data" = ["*.nc", "bottom/*.nc"]
+"GRSshallowat.data" = ["*.nc", "bottom/*.nc"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

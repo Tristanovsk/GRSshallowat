@@ -1,4 +1,4 @@
-name: shallowat
+name: GRSshallowat
 channels:
   - conda-forge
   - nodefaults

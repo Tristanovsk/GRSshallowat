@@ -14,7 +14,7 @@ ln Rrs(0+)::
 
     python fit_transfer_osoaa.py /path/to/invRrs/data/lut
 
-prints the table of :mod:`shallowat.model` (``TRANSFER_OSOAA_*``) and the
+prints the table of :mod:`GRSshallowat.model` (``TRANSFER_OSOAA_*``) and the
 error of the bilinear interpolation of the table on the native viewing angles
 of the simulations (0-60 deg), between the nodes.
 '''

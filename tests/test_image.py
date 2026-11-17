@@ -2,9 +2,9 @@ import numpy as np
 import pytest
 import xarray as xr
 
-import shallowat as sw
-from shallowat import _kernels
-from shallowat.image import Bands, PixelInversion, invert_image, relative_azimuth, _bilinear_corners
+import GRSshallowat as sw
+from GRSshallowat import _kernels
+from GRSshallowat.image import Bands, PixelInversion, invert_image, relative_azimuth, _bilinear_corners
 
 CENTER = np.arange(420., 751., 8.)
 FWHM = np.full(CENTER.shape, 7.)
@@ -191,8 +191,8 @@ needs_numba = pytest.mark.skipif(not _kernels.HAS_NUMBA, reason='numba not insta
 @needs_numba
 @pytest.mark.parametrize('n_em', [2, 3, 4])
 def test_lm_fractions_jac(n_em):
-    from shallowat import _lm
-    from shallowat.model import _stick_breaking, _stick_breaking_jac
+    from GRSshallowat import _lm
+    from GRSshallowat.model import _stick_breaking, _stick_breaking_jac
     v = np.linspace(0.2, 0.7, n_em - 1)
     np.testing.assert_allclose(_lm._fractions(v, True, n_em), _stick_breaking(v))
     np.testing.assert_allclose(_lm._fractions_jac(v, True, n_em), _stick_breaking_jac(v))
