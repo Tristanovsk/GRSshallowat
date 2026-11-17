@@ -22,7 +22,7 @@ from matplotlib.patches import Rectangle
 import cmocean
 from cycler import cycler
 from pyproj import Transformer
-from scipy.ndimage import generic_filter, uniform_filter1d
+from scipy.ndimage import distance_transform_edt, generic_filter, uniform_filter1d
 from scipy.spatial import cKDTree
 from scipy.stats import spearmanr
 
@@ -155,6 +155,26 @@ def emodnet(grid):
     return xr.DataArray(z.values, dims=('y', 'x'), coords={'y': grid.y.values, 'x': grid.x.values})
 
 
+def clearly_deep(grid, z_min=20., contour=10., distance=1000.):
+    '''
+    Water that is optically deep whatever the errors of EMODnet: EMODnet
+    deeper than `z_min` (m) and farther than `distance` (m) from the
+    `contour` (m) isobath, land and missing data (computed on the native
+    EMODnet grid, then nearest on `grid`). EMODnet (about 115 m, interpolated
+    from sparse surveys) is too rough for finer depth classes; this mask only
+    selects the open gulf, away from the slopes of the shallow areas.
+    '''
+    z = -rioxarray.open_rasterio(EMODNET).squeeze()
+    lat = float(z.y.mean())
+    dy = abs(float(z.y[1] - z.y[0])) * 111320.
+    dx = abs(float(z.x[1] - z.x[0])) * 111320. * np.cos(np.radians(lat))
+    zv = z.values
+    far = distance_transform_edt(np.isfinite(zv) & (zv > contour), sampling=(dy, dx)) > distance
+    m = z.copy(data=((zv > z_min) & far).astype('float32'))
+    m = m.rio.reproject_match(grid)
+    return xr.DataArray(m.values == 1, dims=('y', 'x'), coords={'y': grid.y.values, 'x': grid.x.values})
+
+
 # ---------------------------------------------------------------------------
 # retrieval
 
@@ -264,30 +284,21 @@ def station_table(st, runs, zE=None):
     return pd.DataFrame(rows).set_index('station')
 
 
-def class_table(runs, zE):
-    '''Share of the water pixels retrieved shallow per EMODnet depth class (%).'''
-    z = np.asarray(zE)
+def class_table(runs, clear):
+    '''
+    Water retrieved with a bottom (%), and false bottoms: share of the clearly
+    deep water (`clear`, see `clearly_deep`) retrieved with a bottom (%).
+    '''
+    clear = np.asarray(clear)
     rows = {}
     for k, o in runs.items():
         v = np.isfinite(o.status.values)
         sh = v & (o.optically_deep.values == 0)
-        r = {'water pixels': int(v.sum())}
-        for n, m in [('EMODnet ≤ 0 or none', ~(z > 0)), ('< 2 m', (z > 0) & (z < 2)), ('2-5 m', (z >= 2) & (z < 5)),
-                     ('5-10 m', (z >= 5) & (z < 10)), ('10-20 m', (z >= 10) & (z < 20)), ('> 20 m', z >= 20)]:
-            r[n] = 100 * (m & sh).sum() / max((m & v).sum(), 1)
-        r['median χ²ν'] = float(o.chi2.median())
-        rows[k] = r
+        rows[k] = {'water pixels': int(v.sum()), 'with a bottom (%)': 100 * sh.sum() / v.sum(),
+                   'clearly deep pixels': int((clear & v).sum()),
+                   'false bottoms, clearly deep (%)': 100 * (clear & sh).sum() / max((clear & v).sum(), 1),
+                   'median χ²ν': float(o.chi2.median())}
     return pd.DataFrame(rows).T.round(1)
-
-
-def compare_emodnet(o, zE, zmax=10):
-    h, z = depth(o).values.ravel(), np.asarray(zE).ravel()
-    m = np.isfinite(h) & np.isfinite(z) & (z > 0) & (z < zmax)
-    if m.sum() < 10:
-        return {'N': int(m.sum())}
-    d = h[m] - z[m]
-    return {'N': int(m.sum()), 'median H − z (m)': np.median(d), 'MdAD (m)': np.median(np.abs(d)),
-            'Spearman r': spearmanr(h[m], z[m])[0]}
 
 
 def compare_sensors(a, b, mask=None):
