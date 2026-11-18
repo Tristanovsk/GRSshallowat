@@ -162,6 +162,9 @@ surface (B1 at 60 m, B2-B5): too few for H + 2 fractions + 3 IOPs.
     0.1-0.3 m, but not negligible at 1-2 m).
   - This is the main lever for conditioning on S2. It needs a time-series
     reader (grstbx datacube).
+  - Prototype done on EnMAP and PRISMA (`invert_image_multi`, Nov 2026):
+    `deep_margin=24` and the flag `weak_date` as a confidence downgrade.
+    Next: S2 time series, tide model, IOPs constrained between dates.
 - **Empirical baseline**: the band-ratio method (Stumpf) calibrated on the
   field depths, to compare against the physics-based retrieval and to
   initialize it.

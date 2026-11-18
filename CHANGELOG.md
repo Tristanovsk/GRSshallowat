@@ -83,6 +83,31 @@ and the project follows [Semantic Versioning](https://semver.org/).
   input. `retrieval_flags` recomputes them on a saved retrieval with other
   thresholds, `create_mask` (as GRSl2bgen, bits by number or name) gives a
   binary mask.
+- Joint retrieval over several dates or sensors on the same grid (new module
+  `GRSshallowat._lm_multi`, compiled with numba): `MultiDateInversion`
+  (one `PixelInversion` per date: bands, geometry, uncertainties of its own)
+  fits one depth and one bottom per pixel, the IOPs per date, the depth
+  corrected by the tide of each date (`tide`). A date with too few valid
+  bands for a pixel is left out of its fit. `invert_image_multi(datasets,
+  endmembers, ...)` runs it over images on the same (y, x) grid (e.g. PRISMA
+  regridded on EnMAP) in processes, as `invert_image`; IOPs, `chi2_date`,
+  `bottom_share` and `chi2_gain_date` (gain of the bottom on each date) on
+  (date, y, x), depth and fractions on (y, x).
+  - `deep_margin` is 24 by default in `invert_image_multi`: the errors of
+    the model common to the dates are absorbed by the shared bottom. ACTIUM
+    gulf, EnMAP 2026-06-10 and PRISMA 2026-06-02: false bottoms in 61.5 % of
+    the clearly deep water with margin 0, 6.8 % with 24, against 11.9 % for
+    the pixels shallow in both separate retrievals (`combine`), with more
+    shallow pixels (49.6 % against 47.0 % of the pixels seen by both).
+  - Flag `weak_date` (bit 14): shallow, but the bottom lowers the chi-square
+    of one date by less than `date_gain_min` (attribute, twice the number of
+    shared parameters). Used as a confidence downgrade: 5.6 of the 6.8 % of
+    false bottoms are flagged, as are the 0.7-0.8 m stations KE6 and KE7,
+    poorly seen by PRISMA. `date_test=True` turns these pixels optically deep
+    instead (1.2 % of false bottoms but 30.9 % shallow, KE6 and KE7 lost).
+  - Where both the joint fit and `combine` find a bottom, the depths agree
+    (median +0.10 m) with a lower uncertainty (median 0.41 m against
+    0.51 m); high-confidence area 13.1 % of the water against 5.9 %.
 
 ### Changed
 - **Renamed GRSshallowat** (import `GRSshallowat`, distribution

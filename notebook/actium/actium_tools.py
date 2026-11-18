@@ -402,6 +402,32 @@ def combine(a, b, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25)
     return xr.Dataset({'depth': h, 'depth_u': u, 'confidence': conf, 'n_shallow': n, 'dH': hb - ha})
 
 
+def joint_best(o, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25), medium=(1.0, 0.5)):
+    '''
+    Depth, uncertainty and confidence class of a joint fit of several dates
+    (GRSshallowat.image.invert_image_multi), with the rules of `combine`:
+    u = sqrt(max(sd, sd_floor)^2 + u_sys^2), classes from u and the chi-square
+    of the joint fit. A pixel flagged `weak_date` (shallow, but one date
+    barely sees the bottom) is classed `low` with u = sqrt(u^2 + H^2 / 4), as
+    a pixel shallow in one retrieval only in `combine`.
+
+    :return: xr.Dataset with `depth`, `depth_u` (m), `confidence` (0-3,
+        CONFIDENCE_LABELS), `weak_date` (0/1)
+    '''
+    from GRSshallowat.flags import create_mask
+    h = depth(o)
+    u = np.sqrt(np.maximum(o.depth_sd, sd_floor) ** 2 + u_sys[0] ** 2 + (u_sys[1] * h) ** 2).where(np.isfinite(h))
+    valid = np.isfinite(o.status) & (o.status >= 0)
+    weak = np.isfinite(h) & (create_mask(o.flags_shallowat, tokeep=['weak_date']) == 0)
+    u = xr.where(weak, np.sqrt(u ** 2 + h ** 2 / 4), u)
+    conf = xr.full_like(h, np.nan)
+    conf = xr.where(valid & ~np.isfinite(h), 0, conf)
+    conf = xr.where(np.isfinite(h), xr.where((u <= np.maximum(high[0], high[1] * h)) & (o.chi2 <= chi2_max), 3,
+                                             xr.where(u <= np.maximum(medium[0], medium[1] * h), 2, 1)), conf)
+    conf = xr.where(weak, 1, conf)
+    return xr.Dataset({'depth': h, 'depth_u': u, 'confidence': conf, 'weak_date': weak.astype('uint8')})
+
+
 def station_validation(st, best):
     '''Best estimate ± u at the stations with a field depth, and whether the field depth is within 2u.'''
     rows = []
