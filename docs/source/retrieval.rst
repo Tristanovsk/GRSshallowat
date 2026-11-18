@@ -130,3 +130,27 @@ good-quality depths:
 
    # other thresholds on a saved retrieval
    flags = retrieval_flags(res, chi2_max=2., depth_sd_max=(0.3, 0.2))
+
+Several dates
+-------------
+
+:func:`GRSshallowat.image.invert_image_multi` fits several dates or sensors
+on the same grid together (:class:`GRSshallowat.image.MultiDateInversion`,
+numba needed): one depth (corrected by the tide of each date) and one bottom
+per pixel, the IOPs per date. The shared bottom also absorbs the model errors
+common to the dates, so the deep/shallow test is stricter than for one date
+(``deep_margin=24`` by default). A pixel found shallow where one of the dates
+barely sees the bottom is flagged ``weak_date``: its depth rests on the other
+dates and is of low confidence.
+
+.. code-block:: python
+
+   from GRSshallowat.image import invert_image_multi
+
+   res = invert_image_multi([enmap, prisma], endmembers,
+                            names=['EnMAP 2026-06-10', 'PRISMA 2026-06-02'],
+                            tide=[tide_enmap, tide_prisma],
+                            date_kw=[dict(sigma_band=s) for s in (sig_enmap, sig_prisma)])
+   # depths supported by each date
+   bad = create_mask(res.flags_shallowat,
+                     tomask=['nodata', 'optically_deep', 'high_chi2', 'weak_date'])

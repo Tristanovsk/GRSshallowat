@@ -32,12 +32,20 @@ bit     name                  set where
                               max(`depth_sd_max`), absolute and relative
 13      low_bottom_share      share of the bottom in the subsurface reflectance
                               at 560 nm below `bottom_share_min`
+14      weak_date             joint fit of several dates
+                              (:func:`~GRSshallowat.image.invert_image_multi`):
+                              shallow, but the bottom lowers the chi-square of
+                              one of the dates by less than `date_gain_min`
+                              (twice the number of shared parameters by
+                              default): the bottom is mostly supported by the
+                              other dates, depth of low confidence
 ======  ====================  ==================================================
 
 Good-quality depths, e.g.: ``create_mask(res.flags_shallowat,
 tomask=['nodata', 'too_few_bands', 'fit_failed', 'not_converged',
 'optically_deep', 'depth_at_min', 'depth_at_max', 'high_chi2',
-'high_depth_sd']) == 0``.
+'high_depth_sd']) == 0``; ``'weak_date'`` added to `tomask` keeps the
+depths supported by each date.
 '''
 import inspect
 
@@ -63,6 +71,8 @@ FLAGS = {
     'high_chi2': (11, 'reduced chi-square of the retained fit above {:g}'),
     'high_depth_sd': (12, 'standard deviation of the depth above max({:g} m, {:g} x depth)'),
     'low_bottom_share': (13, 'share of the bottom in the subsurface reflectance at 560 nm below {:g}'),
+    'weak_date': (14, 'joint fit of several dates: shallow, but the bottom lowers the chi-square of a date by less '
+                      'than {:g}'),
 }
 
 NUMBER_OF_FLAGS = 32
@@ -90,7 +100,8 @@ def _at_bound(v, bounds, log, tol):
     return (x <= lo + eps) | (x >= hi - eps), x <= lo + eps, x >= hi - eps
 
 
-def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bottom_share_min=0.1, bound_tol=1e-3):
+def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bottom_share_min=0.1, bound_tol=1e-3,
+                    date_gain_min=None):
     r'''
     Bit field ``flags_shallowat`` of a retrieval of
     :func:`GRSshallowat.image.invert_image` (see :data:`FLAGS`).
@@ -106,6 +117,10 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
     :param bound_tol: fraction of the range of a parameter (in log10 for the
         IOPs) within which it is at a bound (the solvers stay strictly within
         the bounds)
+    :param date_gain_min: threshold of `weak_date` on `chi2_gain_date`
+        (joint fit of several dates); default: the attribute
+        ``date_gain_min`` of `res` (twice the number of parameters shared by
+        the dates)
     :return: ``xarray.DataArray`` (y, x) ``uint32`` with the attributes of the
         convention of GRS
     '''
@@ -118,7 +133,20 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
     fitted = status >= 0
     shallow = fitted & (res['optically_deep'] == 0)
     _, depth_min, depth_max = _at_bound(res['depth'], bounds['depth'], False, bound_tol)
+
+    def any_date(c):
+        # joint fit of several dates (invert_image_multi): IOPs per date
+        return c.any('date') if 'date' in c.dims else c
+
+    bottom_share = res['bottom_share'].max('date') if 'date' in res['bottom_share'].dims else res['bottom_share']
     sd_abs, sd_rel = depth_sd_max
+    if date_gain_min is None:
+        date_gain_min = float(res.attrs.get('date_gain_min', np.nan))
+    if 'chi2_gain_date' in res and np.isfinite(date_gain_min):
+        # dates out of the fit are NaN: the smallest gain over the fitted dates
+        weak = shallow & (res['n_dates'] >= 2) & (res['chi2_gain_date'].min('date', skipna=True) < date_gain_min)
+    else:
+        weak = xr.zeros_like(fitted)
     conditions = {
         'nodata': status.isnull(),
         'too_few_bands': status == -1,
@@ -127,11 +155,12 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
         'optically_deep': fitted & (res['optically_deep'] == 1),
         'depth_at_min': shallow & depth_min,
         'depth_at_max': shallow & depth_max,
-        **{p + '_at_bound': (fitted & _at_bound(res[p], bounds[p], True, bound_tol)[0]) if p in res
+        **{p + '_at_bound': fitted & any_date(_at_bound(res[p], bounds[p], True, bound_tol)[0]) if p in res
            else xr.zeros_like(fitted) for p in ('chl', 'ag440', 'bbp550', 'anap440')},
         'high_chi2': fitted & (xr.where(res['optically_deep'] == 1, res['chi2_deep'], res['chi2']) > chi2_max),
         'high_depth_sd': shallow & ~(res['depth_sd'] <= np.maximum(sd_abs, sd_rel * res['depth'])),
-        'low_bottom_share': shallow & (res['bottom_share'] < bottom_share_min),
+        'low_bottom_share': shallow & (bottom_share < bottom_share_min),
+        'weak_date': weak,
     }
     descriptions = {
         'depth_at_min': FLAGS['depth_at_min'][1].format(bounds['depth'][0]),
@@ -141,6 +170,7 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
         'high_chi2': FLAGS['high_chi2'][1].format(chi2_max),
         'high_depth_sd': FLAGS['high_depth_sd'][1].format(sd_abs, sd_rel),
         'low_bottom_share': FLAGS['low_bottom_share'][1].format(bottom_share_min),
+        'weak_date': FLAGS['weak_date'][1].format(date_gain_min),
     }
     names = np.full(NUMBER_OF_FLAGS, 'None', dtype=object)
     flag_descriptions = np.full(NUMBER_OF_FLAGS, 'None', dtype=object)
@@ -153,7 +183,8 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
                    'flag_names': names.astype(str).tolist(),
                    'flag_descriptions': flag_descriptions.astype(str).tolist(),
                    'chi2_max': chi2_max, 'depth_sd_max': list(depth_sd_max),
-                   'bottom_share_min': bottom_share_min, 'bound_tol': bound_tol}
+                   'bottom_share_min': bottom_share_min, 'bound_tol': bound_tol,
+                   'date_gain_min': date_gain_min}
     flags.name = FLAG_NAME
     return flags
 

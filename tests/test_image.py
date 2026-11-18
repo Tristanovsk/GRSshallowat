@@ -266,3 +266,121 @@ def test_invert_image_flags(inversion, endmembers):
     np.testing.assert_array_equal(out.flags.values, l2a)
     assert out.attrs['bounds_depth'] == [0.2, 20.] and out.attrs['flag_nodata'] == pytest.approx(1 / 3)
     assert '20 m' in out.flags_shallowat.attrs['flag_descriptions'][6]
+
+
+@needs_numba
+@pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True)])
+def test_multi_date_one_date_is_single_date(endmembers, options):
+    # with one date, the joint fit is the single-date fit of solver='lm'
+    from GRSshallowat.image import MultiDateInversion
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, sza=20., vza=28., azi=134., solver='lm', **options)
+    multi = MultiDateInversion([inv])
+    x = _x(inv)
+    noise = 1 + 0.01 * np.sin(np.arange(len(CENTER)))
+    R = np.array([inv.forward(x) * noise, inv.forward(np.r_[x[:3], np.inf]) * noise])
+    a, m = inv.fit_many(R), multi.fit_many([R])
+    for k in ('depth', 'depth_sd', 'chi2', 'chi2_deep', 'optically_deep', 'status'):
+        np.testing.assert_allclose(m[k], a[k], rtol=1e-6, err_msg=k)
+    np.testing.assert_allclose(m['chl'][:, 0], a['chl'], rtol=1e-6)
+    np.testing.assert_allclose(m['bottom_share'][:, 0], a['bottom_share'], rtol=1e-6)
+    np.testing.assert_allclose(m['fractions'], a['fractions'], rtol=1e-6, atol=1e-9)
+
+
+@needs_numba
+def test_multi_date_joint_fit(endmembers):
+    # two sensors (bands, geometry), one depth and bottom, different waters; tide of the second date
+    from GRSshallowat.image import MultiDateInversion
+    bands = [Bands(CENTER, FWHM), Bands(np.arange(425., 746., 10.), 9.)]
+    geom = [dict(sza=20., vza=28., azi=134.), dict(sza=22., vza=2., azi=60.)]
+    inv = [PixelInversion(b, endmembers, solver='lm', **g) for b, g in zip(bands, geom)]
+    tide = [0., 0.2]
+    multi = MultiDateInversion(inv, tide=tide, names=['a', 'b'])
+    H, f = 1.8, [0.6, 0.4]
+    iops = [np.log10([2., 0.2, 0.03]), np.log10([0.5, 0.5, 0.01])]
+    spectra = [o.forward(np.r_[c, H + t, f]) for o, c, t in zip(inv, iops, tide)]
+    res = multi.fit(spectra)
+    assert res['depth'] == pytest.approx(H, rel=1e-3) and res['n_dates'] == 2 and res['status'] > 0
+    np.testing.assert_allclose(res['fractions'], f, atol=2e-3)
+    np.testing.assert_allclose(res['chl'], [2., 0.5], rtol=1e-2)
+    np.testing.assert_allclose(res['bbp550'], [0.03, 0.01], rtol=1e-2)
+    for r, s in zip(res['Rrs'], spectra):
+        np.testing.assert_allclose(r, s, rtol=1e-4)
+    assert 0 < res['depth_sd'] < H
+    # the joint depth is better constrained than that of each date alone
+    noise = [1 + 0.02 * np.sin(np.arange(len(b)) * 1.7) for b in bands]
+    noisy = [s * n for s, n in zip(spectra, noise)]
+    joint = multi.fit(noisy)
+    singles = [o.fit(s) for o, s in zip(inv, noisy)]
+    assert joint['depth_sd'] < min(s['depth_sd'] for s in singles)
+    # a date without data: fitted on the other one
+    res = multi.fit([spectra[0], np.full(len(bands[1]), np.nan)])
+    assert res['n_dates'] == 1 and np.isnan(res['chl'][1])
+    assert res['depth'] == pytest.approx(H, rel=1e-3)
+    with pytest.raises(ValueError, match='share'):
+        MultiDateInversion([inv[0], PixelInversion(bands[1], endmembers, solver='lm', sum_to_one=True)])
+
+
+@needs_numba
+def test_invert_image_multi(endmembers):
+    from GRSshallowat.image import invert_image_multi
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, sza=20., vza=28., azi=134.)
+    depth = np.array([[1., 2.], [3., np.nan]])
+    cubes = [np.full((2, 2, len(CENTER)), np.nan) for _ in range(2)]
+    for (i, j), d in np.ndenumerate(depth):
+        if np.isfinite(d):
+            cubes[0][i, j] = inv.forward(np.r_[np.log10([2., 0.2, 0.03]), d, 0.6, 0.4])
+            cubes[1][i, j] = inv.forward(np.r_[np.log10([0.5, 0.5, 0.01]), d, 0.6, 0.4])
+    cubes[1][0, 0] = np.nan  # pixel seen on the first date only
+    ds = [xr.Dataset({'Rrs': (('y', 'x', 'wl'), c), 'sza': 20., 'vza': 28., 'azi': 134.},
+                     coords={'wl': CENTER, 'fwhm': ('wl', FWHM), 'y': [1., 0.], 'x': [0., 1.]}) for c in cubes]
+    out = invert_image_multi(ds, endmembers, names=['d1', 'd2'], n_jobs=2, chunk_size=1)
+    np.testing.assert_allclose(out.depth.values, depth, rtol=1e-3)
+    assert out.chl.dims == ('date', 'y', 'x') and list(out.date.values) == ['d1', 'd2']
+    np.testing.assert_allclose(out.chl.values[:, 0, 1], [2., 0.5], rtol=1e-2)
+    assert out.n_dates.values[0, 0] == 1 and np.isnan(out.chl.values[1, 0, 0])
+    assert out.flags_shallowat.dims == ('y', 'x') and out.flags_shallowat.values[1, 1] == 1
+
+
+@needs_numba
+def test_multi_date_date_test(endmembers):
+    # same depth and bottom, turbid water on the second date: the bottom is not seen on that date, deep with the
+    # per-date test, shallow without it
+    from GRSshallowat.image import MultiDateInversion
+    inv = [PixelInversion(Bands(CENTER, FWHM), endmembers, sza=20., vza=28., azi=134., solver='lm') for _ in range(2)]
+    clear, turbid = np.log10([1., 0.1, 0.005]), np.log10([5., 2., 0.5])
+    spectra = [inv[0].forward(np.r_[clear, 3., 0.6, 0.4]), inv[1].forward(np.r_[turbid, 3., 0.6, 0.4])]
+    on, off = MultiDateInversion(inv, date_test=True), MultiDateInversion(inv)
+    a, b = on.fit(spectra), off.fit(spectra)
+    assert a['chi2_gain_date'][0] > 6 > a['chi2_gain_date'][1]
+    assert a['optically_deep'] == 1 and b['optically_deep'] == 0
+    assert b['depth'] == pytest.approx(3., rel=1e-3)
+    # clear water on both dates: kept
+    c = on.fit([o.forward(np.r_[clear, 3., 0.6, 0.4]) for o in inv])
+    assert c['optically_deep'] == 0 and np.all(c['chi2_gain_date'] > 6)
+    assert on.n_shared == 3
+
+
+@needs_numba
+def test_invert_image_multi_weak_date(endmembers):
+    # per-date test off (default): the pixel turbid on the second date is kept, flagged weak_date; with it: deep
+    from GRSshallowat.image import invert_image_multi
+    from GRSshallowat.flags import create_mask
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, sza=20., vza=28., azi=134.)
+    clear, turbid = np.log10([1., 0.1, 0.005]), np.log10([5., 2., 0.5])
+    cubes = [np.full((1, 2, len(CENTER)), np.nan) for _ in range(2)]
+    cubes[0][0, 0] = cubes[0][0, 1] = cubes[1][0, 0] = inv.forward(np.r_[clear, 3., 0.6, 0.4])
+    cubes[1][0, 1] = inv.forward(np.r_[turbid, 3., 0.6, 0.4])
+    ds = [xr.Dataset({'Rrs': (('y', 'x', 'wl'), c), 'sza': 20., 'vza': 28., 'azi': 134.},
+                     coords={'wl': CENTER, 'fwhm': ('wl', FWHM), 'y': [0.], 'x': [0., 1.]}) for c in cubes]
+    # margin 0: the Akaike test alone, as in test_multi_date_date_test
+    out = invert_image_multi(ds, endmembers, n_jobs=1, deep_margin=0.)
+    assert out.attrs['date_gain_min'] == 6. and out.attrs['date_test'] == 0
+    np.testing.assert_allclose(out.depth.values[0], 3., rtol=1e-3)
+    weak = create_mask(out.flags_shallowat, tokeep=['weak_date']).values[0] == 0
+    assert list(weak) == [False, True]
+    assert out.flags_shallowat.attrs['flag_names'][14] == 'weak_date'
+    hard = invert_image_multi(ds, endmembers, n_jobs=1, deep_margin=0., date_test=True)
+    assert list(hard.optically_deep.values[0]) == [0, 1]
+    assert create_mask(hard.flags_shallowat, tokeep=['weak_date']).values.all()
+    # default margin of the joint fit
+    assert invert_image_multi(ds, endmembers, n_jobs=1).attrs['deep_margin'] == 24.
