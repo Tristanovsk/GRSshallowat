@@ -1,5 +1,5 @@
-Tristanovsk/shallowat documentation
-===================================
+Tristanovsk/GRSshallowat documentation
+======================================
 
 .. include:: _readme.md
    :parser: myst_parser.sphinx_
@@ -22,6 +22,13 @@ Tristanovsk/shallowat documentation
    tutorials/thau_lagoon
 
 .. toctree::
+   :maxdepth: 2
+   :caption: Research (prototypes)
+
+   tutorials/research/vertical_profiles
+   tutorials/research/level_comparison
+
+.. toctree::
    :maxdepth: 1
    :caption: About
 
@@ -29,7 +36,7 @@ Tristanovsk/shallowat documentation
 
 .. toctree::
    :maxdepth: 3
-   :caption: shallowat API
+   :caption: GRSshallowat API
    :hidden:
 
    api

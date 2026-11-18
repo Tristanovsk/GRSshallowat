@@ -35,7 +35,7 @@ e.g. ``'Average White Sand'``; ``taxon`` gives the corrected spelling.
 Files
 -----
 
-Both files are in ``shallowat/data/bottom`` and follow the CF conventions,
+Both files are in ``GRSshallowat/data/bottom`` and follow the CF conventions,
 with the source, reference and processing history in their attributes.
 
 .. list-table::
@@ -62,7 +62,7 @@ Each spectrum carries the metadata of its measurement as coordinates along
 .. code-block:: python
 
    import numpy as np
-   import shallowat as sw
+   import GRSshallowat as sw
 
    bottom = sw.load_bottom(wl=np.arange(400, 901, 5.))
    bottom.reflectance.sel(name='Average White Sand')
@@ -79,19 +79,19 @@ The original spectra are noisy below 420 nm and above 880 nm (the relative
 noise reaches 10 % around 350-400 nm), and the sunlit ones show the oxygen
 A-band absorption at 760 nm. Used as they are, they put this noise into the
 simulated :math:`R_{rs}`, especially in shallow water. The default library is
-cleaned up by :py:func:`shallowat.bottom.build_moreton_bay_library`:
+cleaned up by :py:func:`GRSshallowat.bottom.build_moreton_bay_library`:
 
 1. the exact duplicate ``'Average White sand'`` is removed;
-2. the oxygen A-band (753-771 nm, :py:data:`shallowat.bottom.MASKED_BANDS`)
+2. the oxygen A-band (753-771 nm, :py:data:`GRSshallowat.bottom.MASKED_BANDS`)
    is replaced by a linear interpolation of the original spectrum;
 3. the spectra are smoothed by Gaussian-weighted local quadratic regression
-   (:py:func:`shallowat.bottom.smooth_spectra`): at each wavelength
+   (:py:func:`GRSshallowat.bottom.smooth_spectra`): at each wavelength
    :math:`\lambda_0`, a second-degree polynomial is fitted with the weights
    :math:`\exp[-(\lambda - \lambda_0)^2 / (2\sigma^2)]`. Unlike a moving
    average, the local polynomial keeps the position and depth of the
    absorption bands, and it is not biased at the ends of the spectral range;
 4. the kernel width follows the noise level
-   (:py:func:`shallowat.bottom.fwhm_default`): 6 nm FWHM from 450 to 850 nm,
+   (:py:func:`GRSshallowat.bottom.fwhm_default`): 6 nm FWHM from 450 to 850 nm,
    which preserves the pigment bands (e.g. chlorophyll-a at 675 nm in the
    sand and mud spectra) and the red edge, increasing to 25 nm below 380 nm
    and to 30 nm above 920 nm;
@@ -114,13 +114,13 @@ To rebuild the files, e.g. with another kernel width:
 
 .. code-block:: python
 
-   from shallowat.bottom import build_moreton_bay_library
+   from GRSshallowat.bottom import build_moreton_bay_library
 
    raw, smoothed = build_moreton_bay_library(odir='.', fwhm=lambda wl: 8. + 0 * wl)
 
 Any other library with a ``reflectance`` variable of dimensions
-``(name, wl)`` can be loaded with :py:func:`shallowat.bottom.load_bottom`
+``(name, wl)`` can be loaded with :py:func:`GRSshallowat.bottom.load_bottom`
 (``file`` argument), and smoothed with
-:py:func:`shallowat.bottom.smooth_spectra`.
+:py:func:`GRSshallowat.bottom.smooth_spectra`.
 
 See the tutorial :doc:`tutorials/forward_model` for plots of the spectra.

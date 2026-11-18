@@ -23,7 +23,7 @@ plt.rcParams["font.serif"] = ["Times New Roman"] + plt.rcParams["font.serif"]
 opj = os.path.join
 
 idir = './'
-datadir = opj(idir, 'shallowat', 'insitu', 'data')
+datadir = opj(idir, 'GRSshallowat', 'insitu', 'data')
 
 info = pd.read_csv(opj(datadir, 'info_thau34_nov2022.csv'), sep=',')
 info = info.rename(columns={'Station ID':'ID'})
@@ -100,7 +100,7 @@ for ii, param in enumerate(params):
     axs_[ii].set_title(param)
     axs_[ii].set_xlabel('$Wavelength\ (nm)$')
 axs[0].set_ylabel('$R_{rs}\ (sr^{-1})$')
-plt.savefig('./shallowat/insitu/fig/Rrs_thau2022_mes.png',dpi=300)
+plt.savefig('./GRSshallowat/insitu/fig/Rrs_thau2022_mes.png',dpi=300)
 
 
 fig, axs = plt.subplots(1,1, figsize=(7.5, 5.5), sharey=True, sharex=True)
@@ -123,4 +123,4 @@ plt.legend(fontsize=12)
 axs.set_title('ID')
 axs.set_xlabel('$Wavelength\ (nm)$')
 axs.set_ylabel('$R_{rs}\ (sr^{-1})$')
-plt.savefig('./shallowat/insitu/fig/Rrs_thau2022_ID.png',dpi=300)
+plt.savefig('./GRSshallowat/insitu/fig/Rrs_thau2022_ID.png',dpi=300)

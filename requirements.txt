@@ -1,4 +1,4 @@
-# Core runtime dependencies of shallowat (single source of truth: pyproject.toml reads this file).
+# Core runtime dependencies of GRSshallowat (single source of truth: pyproject.toml reads this file).
 # invRrs is not on PyPI: install it first from https://github.com/Tristanovsk/invRrs
 numpy>=1.24
 scipy>=1.10
@@ -6,4 +6,5 @@ pandas>=2.0
 xarray>=2023.1
 netCDF4>=1.6
 matplotlib>=3.7
-invRrs>=1.2.0
+# invRrs >= 1.4: forward model in invRrs.forward, Ed-normalized LUT of poly2_fd and grow_pow_k_fd
+invRrs>=1.4
