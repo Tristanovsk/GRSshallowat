@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to shallowat are documented in this file.
+All notable changes to GRSshallowat (formerly shallowat) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/).
 
@@ -161,6 +161,11 @@ and the project follows [Semantic Versioning](https://semver.org/).
   instead of using the angle in air. The subsurface deep water reflectance
   changes by -0.2 % at vza 10°, -3 % at 30°, -6 % at 40° and -11 % at 50°
   (sza 30°). `level=1` (default) is unchanged.
+- `invert_image` and `invert_image_multi` with `n_jobs != 1` no longer start
+  their worker processes with `fork` from a multi-threaded parent (numba,
+  BLAS), which could deadlock (Python 3.12 `DeprecationWarning`). They now use
+  `forkserver` (`spawn` where it is not available), with the package
+  preloaded in the server so that the workers do not import it again.
 
 ### Performance
 - The pure (sea)water IOP tables of invRrs are read once per process instead

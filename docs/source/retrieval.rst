@@ -110,6 +110,24 @@ processes. ``solver='lm'`` (with numba, ``pip install GRSshallowat[fast]``)
 compiles the whole fit of a pixel, about 20 times faster than the default
 ``solver='scipy'``.
 
+.. note::
+
+   The worker processes are started with ``forkserver`` (``spawn`` where
+   it is not available), not ``fork``: in a Python script, put the calls to
+   ``invert_image`` and ``invert_image_multi`` under
+   ``if __name__ == '__main__':``, otherwise each worker runs the script
+   again. Notebooks and interactive sessions need nothing; ``n_jobs=1`` runs
+   without subprocesses.
+
+   .. code-block:: python
+
+      from GRSshallowat.image import invert_image, open_hgrs_enmap
+
+      if __name__ == '__main__':
+          ds = open_hgrs_enmap('ENMAP01-____L2A-..._HGRS.nc')
+          res = invert_image(ds, endmembers, solver='lm')
+          res.to_netcdf('depth.nc')
+
 The quality of each pixel is written, as in GRS and GRSl2bgen, in the
 ``uint32`` bit field ``flags_shallowat`` (:mod:`GRSshallowat.flags`), with
 the attributes ``flag_names`` and ``flag_descriptions`` and the fraction of
