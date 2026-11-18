@@ -1,0 +1,327 @@
+r'''
+Compiled (numba) fit of :class:`GRSshallowat.image.PixelInversion`, ``solver='lm'``.
+
+The whole retrieval of a pixel runs in numba: band-integrated model and
+exact Jacobian (:mod:`GRSshallowat._kernels`), bounded Levenberg-Marquardt fit
+from each initial depth, fit without bottom (optically deep water), Akaike
+test, uncertainties from :math:`(J^T J)^{-1}` and share of the bottom at
+560 nm, as :meth:`~GRSshallowat.image.PixelInversion.fit` with scipy.
+
+**Solver.** Levenberg-Marquardt with the gain-ratio update of the damping of
+Nielsen (1999) and the scaling of Marquardt (:math:`D = \mathrm{diag}(J^T
+J)`, kept at its maximum over the iterations as in MINPACK, the counterpart
+of ``x_scale='jac'`` of scipy). Bounds: the parameters at a bound whose
+gradient points outwards are fixed for the step (active set), the step is
+projected on the bounds and its predicted reduction computed for the
+projected step. Stops as :py:func:`scipy.optimize.least_squares` (status
+1: `gtol` on the cosine between the residuals and the columns of the free
+parameters of the Jacobian, as MINPACK; 2: `ftol` on the relative reduction
+of the cost; 3: `xtol` on the step; 0: `max_nfev`) with the same
+tolerances (1e-8) and maximum number of evaluations (100 per parameter).
+
+It differs from the trust region reflective algorithm of scipy, so that the
+solutions are the same within the tolerances where the fit is well posed but
+can differ where the cost has several close minima.
+'''
+import numpy as np
+
+from ._kernels import HAS_NUMBA, shallow_rrs_nb, _shallow_rrs_loop
+
+#: Columns of the output of :func:`fit_batch` before the IOPs, fractions and parameters
+FIXED_COLUMNS = ('depth', 'depth_sd', 'chi2', 'chi2_deep', 'optically_deep', 'bottom_share', 'nfev', 'status')
+
+FTOL = XTOL = GTOL = 1e-8
+
+
+def _fractions(v, sum_to_one, n_em):
+    f = np.empty(n_em)
+    if sum_to_one:
+        rest = 1.
+        for i in range(n_em - 1):
+            f[i] = rest * v[i]
+            rest *= 1. - v[i]
+        f[n_em - 1] = rest
+    else:
+        for i in range(n_em):
+            f[i] = v[i]
+    return f
+
+
+def _fractions_jac(v, sum_to_one, n_em):
+    # (n_em, n_param), as GRSshallowat.model._stick_breaking_jac
+    if not sum_to_one:
+        return np.eye(n_em)
+    n = n_em - 1
+    J = np.zeros((n_em, n))
+    for k in range(n):
+        cp = 1.  # prod_{j<i, j!=k} (1 - v_j)
+        for i in range(n_em):
+            if i < n:
+                if i == k:
+                    J[i, k] = cp
+                elif i > k:
+                    J[i, k] = -v[i] * cp
+                if i != k:
+                    cp *= 1. - v[i]
+            else:
+                J[i, k] = -cp
+    return J
+
+
+def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k):
+    # residuals (M Rrs) w - Rs on the bands (0 for the missing bands, w = 0) and their Jacobian
+    aw, bbw, A, Bs, rho_pi, illum, B, du_c, du_b = model
+    relation, level, eta, gamma, mu_s, mu_v = scal
+    n_hr = aw.shape[0]
+    conc = np.empty(k)
+    for i in range(k):
+        conc[i] = 10. ** x[i]
+    if deep:
+        rhob = np.zeros(n_hr)
+        drhob = np.zeros((0, n_hr))
+        depth = 0.
+    else:
+        depth = x[k]
+        f = _fractions(x[k + 1:], sum_to_one, n_em)
+        Jf = _fractions_jac(x[k + 1:], sum_to_one, n_em)
+        rhob = f @ rho_pi
+        drhob = np.ascontiguousarray(Jf.T) @ rho_pi
+    R, Jhr = _rrs(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, B, illum, level, eta, gamma,
+                  mu_s, mu_v, du_c, du_b, True)
+    nb = Rs.shape[0]
+    p = Jhr.shape[1]
+    r = np.zeros(nb)
+    J = np.zeros((nb, p))
+    for b in range(nb):
+        if w[b] == 0.:
+            continue
+        s = 0.
+        for q in range(lo[b], hi[b]):
+            s += M[b, q] * R[q]
+            for j in range(p):
+                J[b, j] += M[b, q] * Jhr[q, j]
+        r[b] = s * w[b] - Rs[b]
+        for j in range(p):
+            J[b, j] *= w[b]
+    return r, J
+
+
+def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k):
+    # bounded Levenberg-Marquardt: x, cost, J at x, nfev, status (-2: not finite at the start)
+    p = x0.shape[0]
+    max_nfev = 100 * p
+    x = np.minimum(np.maximum(x0, lower), upper)
+    r, J = _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k)
+    nfev = 1
+    if not np.all(np.isfinite(r)) or not np.all(np.isfinite(J)):
+        return x, np.inf, J, nfev, -2
+    cost = 0.5 * np.dot(r, r)
+    d = np.zeros(p)
+    lam = 1e-3
+    nu = 2.
+    status = 0
+    while nfev < max_nfev:
+        g = J.T @ r
+        H = J.T @ J
+        for j in range(p):
+            d[j] = max(d[j], np.sqrt(H[j, j]))
+        # active set: at a bound with the gradient pointing outwards
+        free = np.ones(p, dtype=np.bool_)
+        for j in range(p):
+            if (x[j] <= lower[j] and g[j] > 0) or (x[j] >= upper[j] and g[j] < 0):
+                free[j] = False
+        rn = np.sqrt(2 * cost)
+        gmax = 0.
+        for j in range(p):
+            if free[j] and d[j] > 0 and rn > 0:
+                gmax = max(gmax, abs(g[j]) / (d[j] * rn))
+        if gmax <= GTOL:
+            status = 1
+            break
+        idx = np.flatnonzero(free)
+        nf = idx.shape[0]
+        Af = np.empty((nf, nf))
+        gf = np.empty(nf)
+        dmax = d.max()
+        for a in range(nf):
+            gf[a] = -g[idx[a]]
+            for b in range(nf):
+                Af[a, b] = H[idx[a], idx[b]]
+            Af[a, a] += lam * max(d[idx[a]], 1e-12 * dmax) ** 2
+        s = np.zeros(p)
+        try:
+            sf = np.linalg.solve(Af, gf)
+        except Exception:  # noqa: B902 (numba: no exception class)
+            lam *= nu
+            nu *= 2.
+            continue
+        for a in range(nf):
+            s[idx[a]] = sf[a]
+        x_new = np.minimum(np.maximum(x + s, lower), upper)
+        s = x_new - x
+        snorm = np.sqrt(np.dot(s, s))
+        if snorm <= XTOL * (XTOL + np.sqrt(np.dot(x, x))):
+            status = 3
+            break
+        r_new, J_new = _evaluate(x_new, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k)
+        nfev += 1
+        cost_new = 0.5 * np.dot(r_new, r_new)
+        if not np.isfinite(cost_new) or not np.all(np.isfinite(J_new)):
+            cost_new = np.inf
+        pred = -(np.dot(g, s) + 0.5 * np.dot(s, H @ s))
+        actual = cost - cost_new
+        rho = actual / pred if pred > 0 else -1.
+        if rho > 0:
+            ftol_reached = actual < FTOL * cost and rho > 0.25
+            x, r, J, cost = x_new, r_new, J_new, cost_new
+            lam *= max(1. / 3., 1. - (2. * rho - 1.) ** 3)
+            nu = 2.
+            if ftol_reached:
+                status = 2
+                break
+        else:
+            lam *= nu
+            nu *= 2.
+    return x, cost, J, nfev, status
+
+
+def _column_bottom(x, model, scal, sum_to_one, n_em, k):
+    # subsurface reflectance of the column and of the bottom on the fine grid (PixelInversion.components)
+    aw, bbw, A, Bs, rho_pi, illum, B, du_c, du_b = model
+    relation, level, eta, gamma, mu_s, mu_v = scal
+    n = aw.shape[0]
+    f = _fractions(x[k + 1:], sum_to_one, n_em)
+    rhob = f @ rho_pi
+    depth = x[k]
+    col = np.empty(n)
+    bot = np.empty(n)
+    for q in range(n):
+        a = aw[q]
+        bb = bbw[q]
+        for i in range(k):
+            c = 10. ** x[i]
+            a += c * A[i, q]
+            bb += c * Bs[i, q]
+        if relation == 1:
+            u = bb / (a + bb)
+            F = (B[0] * u + B[1] * u * u) * illum[q]
+        else:
+            X = (bb / a) ** B[2]
+            F = B[0] * X / (B[1] + X) * illum[q]
+        rdp = F / (eta + gamma * F) if level == 1 else F
+        kap = a + bb
+        u = bb / kap
+        K_C = kap * (1 / mu_s + du_c[0] * np.sqrt(1 + du_c[1] * u) / mu_v)
+        K_B = kap * (1 / mu_s + du_b[0] * np.sqrt(1 + du_b[1] * u) / mu_v)
+        col[q] = rdp * (1 - np.exp(-K_C * depth))
+        bot[q] = rhob[q] * np.exp(-K_B * depth)
+    return col, bot
+
+
+def _sd(J):
+    # standard deviations of the parameters from (J^T J)^-1
+    C = np.linalg.pinv(J.T @ J)
+    sd = np.empty(C.shape[0])
+    for j in range(C.shape[0]):
+        sd[j] = np.sqrt(max(C[j, j], 0.))
+    return sd
+
+
+def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k,
+               deep_test, deep_margin, i560, out):
+    # one pixel; out: FIXED_COLUMNS, IOPs (k), log10_sd (k), fractions (n_em), x (n_param)
+    p = x0.shape[0]
+    nfix = 8
+    if n_valid <= p:
+        out[7] = -1.
+        out[6] = 0.
+        return
+    best_x = x0.copy()
+    best_cost = np.inf
+    best_J = np.zeros((1, p))
+    best_status = -2
+    nfev = 0
+    for d0 in starts:
+        xs = x0.copy()
+        xs[k] = d0
+        xr, cost, J, n, st = _lm(xs, lower, upper, False, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k)
+        nfev += n
+        if st >= 0 and cost < best_cost:
+            best_x, best_cost, best_J, best_status = xr, cost, J, st
+    if best_status < 0:
+        out[6] = nfev
+        out[7] = -2.
+        return
+    chi2 = 2 * best_cost / max(n_valid - p, 1)
+    chi2_deep = np.nan
+    is_deep = False
+    if deep_test:
+        xd, cost_d, Jd, n, st_d = _lm(best_x[:k].copy(), lower[:k].copy(), upper[:k].copy(), True, Rs, w, M, lo,
+                                      hi, model, scal, sum_to_one, n_em, k)
+        nfev += n
+        if st_d >= 0:
+            chi2_deep = 2 * cost_d / max(n_valid - k, 1)
+            is_deep = 2 * (cost_d - best_cost) / max(chi2, 1.) < 2 * (p - k) + deep_margin
+    out[2] = chi2
+    out[3] = chi2_deep
+    out[4] = 1. if is_deep else 0.
+    out[6] = nfev
+    if is_deep:
+        sd = _sd(Jd)
+        x = xd
+        out[0] = np.nan
+        out[1] = np.nan
+        out[5] = 0.
+        out[7] = st_d
+        for i in range(n_em):
+            out[nfix + 2 * k + i] = np.nan
+    else:
+        sd = _sd(best_J)
+        x = best_x
+        out[0] = x[k]
+        out[1] = sd[k]
+        out[7] = best_status
+        f = _fractions(x[k + 1:], sum_to_one, n_em)
+        for i in range(n_em):
+            out[nfix + 2 * k + i] = f[i]
+        col, bot = _column_bottom(x, model, scal, sum_to_one, n_em, k)
+        share = 0.
+        for q in range(lo[i560], hi[i560]):
+            share += M[i560, q] * bot[q] / (col[q] + bot[q])
+        out[5] = share
+    for i in range(k):
+        out[nfix + i] = 10. ** x[i]
+        out[nfix + k + i] = sd[i]
+    for j in range(x.shape[0]):
+        out[nfix + 2 * k + n_em + j] = x[j]
+
+
+def _fit_batch(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k,
+               deep_test, deep_margin, i560):
+    npix = Rs.shape[0]
+    out = np.full((npix, 8 + 2 * k + n_em + x0.shape[0]), np.nan)
+    for i in prange(npix):
+        _fit_pixel(Rs[i], w[i], n_valid[i], x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em,
+                   k, deep_test, deep_margin, i560, out[i])
+    return out
+
+
+if HAS_NUMBA:
+    from numba import njit, prange
+
+    _rrs = shallow_rrs_nb
+    _fractions = njit(cache=True)(_fractions)
+    _fractions_jac = njit(cache=True)(_fractions_jac)
+    _evaluate = njit(cache=True)(_evaluate)
+    _lm = njit(cache=True)(_lm)
+    _column_bottom = njit(cache=True)(_column_bottom)
+    _sd = njit(cache=True)(_sd)
+    _fit_pixel = njit(cache=True)(_fit_pixel)
+    #: fit of the pixels in one thread (e.g. in the processes of invert_image)
+    fit_batch = njit(cache=True, nogil=True)(_fit_batch)
+    #: fit of the pixels in parallel threads (numba.prange)
+    fit_batch_parallel = njit(cache=True, nogil=True, parallel=True)(_fit_batch)
+else:  # pragma: no cover
+    prange = range
+    _rrs = _shallow_rrs_loop
+    fit_batch = fit_batch_parallel = None

@@ -4,6 +4,228 @@ All notable changes to shallowat are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and the project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Deep water relationships of invRrs fitted on reflectances normalized by the
+  downwelling irradiance, with an illumination term $(1 + c f_d)$:
+  `DeepWater(model='poly2_fd')` (polynomial of $u = b_b/(a+b_b)$) and
+  `model='grow_pow_k_fd'` (saturating power law of $x_k = b_b/(a + k\,a_{sed})$,
+  `a_sed` argument of `DeepWater.__call__`), also through
+  `ShallowWater(model=...)`. $f_d$, the diffuse fraction of the downwelling
+  irradiance, is the table of invRrs for the atmosphere of the simulations at
+  the sun zenith angle (`DeepWater.diffuse_fraction`), or given with `fd`.
+  These models need the wavelengths: IOPs as `xarray.DataArray` with a `wl`
+  coordinate, or the new `wl` argument of `rrs_deep`, `Rrs_deep`,
+  `rrs_components`, `rrs`, `Rrs`, `bottom_contribution` and
+  `fit_depth_bottom` (`fit_iops_depth_bottom` passes its own). Coefficients and
+  illumination factor identical to those of `invRrs.solver.Rrs_inversion`.
+  The default stays `model='grow_pow'`, whose reflectance (simulations
+  normalized at the top of the atmosphere) includes the atmospheric
+  transmittance of the simulations: for a moderately absorbing water
+  (sza 30°, vza 10°), `poly2_fd` differs from it by +0.5 % at 400 nm, -3 % at
+  550 nm and -7 % at 650 nm, `grow_pow_k_fd` by +15 %, +8 % and +4 %.
+- `DeepWater.c` (illumination coefficient) and `DeepWater.illumination(wl)`.
+- Transfer across the surface depending on the geometry: coefficients
+  $\eta$, $\gamma$ of Lee et al. (2002) fitted on OSOAA per sun zenith angle
+  (0-80°) and viewing zenith angle in air (0-60°) (`TRANSFER_OSOAA_SZA`,
+  `TRANSFER_OSOAA_VZA`, `TRANSFER_OSOAA_ETA`, `TRANSFER_OSOAA_GAMMA`,
+  bilinear interpolation by `transfer_coefficients(sza, vza)`), with
+  `rrs2Rrs(rrs, sza=..., vza=...)`, `Rrs2rrs(Rrs, sza=..., vza=...)` and
+  `ShallowWater(transfer='osoaa')` (updated by `set_geometry`). Against
+  OSOAA, $R_{rs}(0^+)$ from $r_{rs}(0^-)$ is unbiased within 0.4 % up to
+  sza 70° and vza 60° (RMS 1.2-1.7 %; +1 % at sza 80°), against -2.3 to
+  +8.4 % (RMS up to 8.6 %) with the constant coefficients, and +17 to +19 %
+  at sza 80°. Default of `ShallowWater` (see Changed); `rrs2Rrs` and
+  `Rrs2rrs` keep the constants of Lee et al. (2002) unless `sza` and `vza`
+  are given. Fitting script:
+  `docs/source/tutorials/research/data/fit_transfer_osoaa.py`.
+- `shallowat.image` (prototype): retrieval on L2A images.
+  `read_enmap_metadata` / `open_hgrs_enmap` complete the hGRS L2A of EnMAP
+  with the band FWHM and the angles of the L1C METADATA.XML; `Bands`
+  integrates the model over Gaussian band responses; `PixelInversion` fits
+  the IOPs, the depth and the bottom fractions (several initial depths,
+  uncertainties from the Jacobian, optically deep test against a fit without
+  bottom, $\chi^2$ scaled by $\max(\chi^2_\nu, 1)$), optionally with the
+  absorption of non-algal particles (`nap=True`) and per-band bias or extra
+  uncertainty (`band_bias`, `sigma_band`); `invert_image` runs it in
+  parallel over the water pixels with one model per geometry bin.
+- `ROADMAP.md`: draft roadmap for the processing of GRS / hGRS L2A images.
+- Notebook `notebook/actium/actium_enmap_20260610.ipynb`: first retrieval on an
+  EnMAP crop of the ACTIUM campaign (Arachtos delta), residual spectra, L2A
+  band offset, deep/shallow test, non-algal particles; cached inputs and
+  retrievals in `notebook/actium/data` (not versioned).
+
+- `PixelInversion(jac=...)`: 'analytic' (default) or '2-point' (finite
+  differences of scipy, previous behaviour), and `use_numba` (default: if
+  numba is installed); `PixelInversion.evaluate(x, jac=True)` returns the
+  fine-grid Rrs and its Jacobian. `invert_image(dtype=...)`, floating type of
+  the results (float32 by default).
+- Optional dependency `fast` (numba).
+- `PixelInversion(solver='lm')`: the whole fit of a pixel compiled with numba
+  (new module `shallowat._lm`): bounded Levenberg-Marquardt from each initial
+  depth, fit without bottom, Akaike test, uncertainties and bottom share.
+  `invert_image(..., solver='lm')` on 6322 EnMAP pixels of the ACTIUM
+  campaign (8 processes): 9.5 s against 84 s with scipy (204 s in
+  shallowat 0.4); same deep/shallow decision everywhere, median depth
+  difference 3e-6 m, 0.5 % of the pixels > 10 cm apart (at the same
+  chi-square: depth poorly constrained), 3 pixels with a chi-square > 1 %
+  higher (another local minimum). The default stays `solver='scipy'`.
+  `fit_many(parallel=True)` fits in numba threads, which do not scale yet.
+- Bitmask flags of the retrieval, convention of GRS and GRSl2bgen (new module
+  `shallowat.flags`): `invert_image` adds the `uint32` bit field
+  `flags_shallowat` (`flag_names`, `flag_descriptions`; bits: nodata,
+  too_few_bands, fit_failed, not_converged, optically_deep, depth_at_min,
+  depth_at_max, chl/ag440/bbp550/anap440_at_bound, high_chi2,
+  high_depth_sd, low_bottom_share; thresholds with `flag_kw`), the fraction
+  of the pixels raising each flag (`flag_<name>` attributes), the bounds of
+  the fit (`bounds_<parameter>` attributes) and copies the L2A `flags` of the
+  input. `retrieval_flags` recomputes them on a saved retrieval with other
+  thresholds, `create_mask` (as GRSl2bgen, bits by number or name) gives a
+  binary mask.
+- Joint retrieval over several dates or sensors on the same grid (new module
+  `GRSshallowat._lm_multi`, compiled with numba): `MultiDateInversion`
+  (one `PixelInversion` per date: bands, geometry, uncertainties of its own)
+  fits one depth and one bottom per pixel, the IOPs per date, the depth
+  corrected by the tide of each date (`tide`). A date with too few valid
+  bands for a pixel is left out of its fit. `invert_image_multi(datasets,
+  endmembers, ...)` runs it over images on the same (y, x) grid (e.g. PRISMA
+  regridded on EnMAP) in processes, as `invert_image`; IOPs, `chi2_date`,
+  `bottom_share` and `chi2_gain_date` (gain of the bottom on each date) on
+  (date, y, x), depth and fractions on (y, x).
+  - `deep_margin` is 24 by default in `invert_image_multi`: the errors of
+    the model common to the dates are absorbed by the shared bottom. ACTIUM
+    gulf, EnMAP 2026-06-10 and PRISMA 2026-06-02: false bottoms in 61.5 % of
+    the clearly deep water with margin 0, 6.8 % with 24, against 11.9 % for
+    the pixels shallow in both separate retrievals (`combine`), with more
+    shallow pixels (49.6 % against 47.0 % of the pixels seen by both).
+  - Flag `weak_date` (bit 14): shallow, but the bottom lowers the chi-square
+    of one date by less than `date_gain_min` (attribute, twice the number of
+    shared parameters). Used as a confidence downgrade: 5.6 of the 6.8 % of
+    false bottoms are flagged, as are the 0.7-0.8 m stations KE6 and KE7,
+    poorly seen by PRISMA. `date_test=True` turns these pixels optically deep
+    instead (1.2 % of false bottoms but 30.9 % shallow, KE6 and KE7 lost).
+  - Where both the joint fit and `combine` find a bottom, the depths agree
+    (median +0.10 m) with a lower uncertainty (median 0.41 m against
+    0.51 m); high-confidence area 13.1 % of the water against 5.9 %.
+
+### Changed
+- **Renamed GRSshallowat** (import `GRSshallowat`, distribution
+  `GRSshallowat`, as GRSl2bgen), as a component of the GRS processing chain:
+  `import shallowat` becomes `import GRSshallowat` (package folder, docs,
+  notebooks, tests and examples updated). Documentation in the scheme of the
+  GRS projects: logo "GRS / SHALLOWAT" (light and dark, favicon following the
+  browser theme), title in the logo, tables of `custom.css`; the API
+  reference now includes `GRSshallowat.image` and `GRSshallowat.flags`.
+  Repository <https://github.com/Tristanovsk/GRSshallowat>, documentation
+  <https://grsshallowat.readthedocs.io>. Re-install an editable copy with
+  `pip uninstall shallowat; pip install -e .`.
+- `invert_image` returns float32 results by default (was float64; 7
+  significant digits, half the memory and file size); `dtype=np.float64`
+  gives the previous type.
+- **`ShallowWater` uses the transfer across the surface fitted on OSOAA by
+  default** (`transfer=None`: 'osoaa', or 'lee2002' when `eta` or `gamma` is
+  given; for vza 60-62.4° the coefficients at vza 60°). The constant transfer
+  of Lee et al. (2002) stays available with `transfer='lee2002'` or
+  `eta=0.52, gamma=1.7`. With `level=1`, $R_{rs}$ changes where the bottom
+  contributes (about +2 % at sza 30°, vza 10°, little at vza 50°, -5 to -8 %
+  at sza 70°), not in optically deep water; with `level=0`, at all depths.
+  Tutorials re-executed (retrieved depths in the deep water models tutorial
+  change by up to 5 % at 8-12 m).
+- **invRrs >= 1.4 is required.** invRrs 1.4 split its `solver` module into
+  `invRrs.forward` (forward model) and `invRrs.inverse` (retrieval);
+  shallowat now imports the forward model directly (`ForwardModel`,
+  `load_lut`, `LUT_BB_A_FILE`, `LUT_ED_FD_FILE` from `invRrs.forward`) instead
+  of the backward-compatible `invRrs.solver`, and `DeepWater` derives from
+  `invRrs.forward.ForwardModel` instead of `invRrs.solver.Rrs_inversion`
+  (it never used the inversion). Results are unchanged: the deep water
+  reflectance is identical to that of the invRrs 1.4 forward model for
+  `grow_pow`, `poly2_fd` and `grow_pow_k_fd` at both levels (new test
+  `test_deep_water_matches_invRrs_forward`). With an older invRrs, importing
+  shallowat raises an `ImportError` asking for the update. The models
+  `poly2_fd` and `grow_pow_k_fd` use the Ed-normalized coefficient LUT of
+  invRrs.
+- `DeepWater` interpolates the coefficients and the fit error with its own
+  trilinear interpolator (same values as `xarray.interp`) instead of
+  `invRrs.solver.Rrs_inversion.set_coef`, so that it no longer depends on the
+  private attributes of the invRrs solver.
+
+### Fixed
+- `PixelInversion` with the deep water models `poly2_fd` and `grow_pow_k_fd`
+  raised a `ValueError` (the fine-grid wavelengths were not passed to the
+  deep water model).
+- **Changes results for `level=0`:** the coefficients of the relationship
+  below the surface are tabulated against the viewing angle in water
+  (convention of invRrs, `set_coef(vza_air=True)`): `DeepWater` and
+  `ShallowWater` now refract the viewing angle with `nw` for `level=0`,
+  instead of using the angle in air. The subsurface deep water reflectance
+  changes by -0.2 % at vza 10°, -3 % at 30°, -6 % at 40° and -11 % at 50°
+  (sza 30°). `level=1` (default) is unchanged.
+
+### Performance
+- The pure (sea)water IOP tables of invRrs are read once per process instead
+  of at every call of `water_iops`, `iop_model` and `fit_iops_depth_bottom`.
+- `DeepWater.set_coef` interpolates the fit error `rmse` with a trilinear
+  interpolator built once per level (same values as `xarray.interp`), and
+  `ShallowWater` no longer sets the geometry twice at creation:
+  `set_geometry` is ~8x faster, `ShallowWater()` ~3x.
+- `fit_depth_bottom` computes the deep water reflectance and the attenuations
+  once (the IOPs are fixed) and uses the analytic Jacobian (~1.5-2x faster;
+  results identical within the solver tolerance).
+- `iop_model` and `water_iops` are ~2x faster, `fit_iops_depth_bottom` ~2x.
+- `PixelInversion.fit` uses the exact Jacobian of the band-integrated model
+  (new module `shallowat._kernels`, compiled with numba if installed, numpy
+  otherwise with the same results) instead of the finite differences of
+  scipy: ~2.4x faster (~1.8x with `sum_to_one`) on EnMAP spectra of the
+  ACTIUM campaign, and `invert_image` the same with its processes. Results
+  unchanged within the solver tolerance (median depth difference 4e-8 m on
+  6322 pixels, one pixel off by 0.2 m; same deep/shallow decision), and the
+  uncertainties now come from the exact Jacobian (median relative change
+  1e-6).
+- `invert_image` no longer copies the reflectance of the image: the spectra
+  of a chunk are gathered when it is sent to a process and at most
+  `4 * n_jobs` chunks are pending. For a full EnMAP scene (1198 x 1450 x 60)
+  in memory, the memory used beyond the image drops from 1.3 GB to 0.12 GB
+  (the results).
+
+### Documentation
+- Read the Docs: build on Ubuntu 24.04 with Python 3.12 and pip
+  (`docs/requirements.txt`) instead of the deprecated `mambaforge-22.9`
+  conda image; PDF and EPUB formats (HTMLZip is no longer offered);
+  minimum versions of Sphinx, sphinx-book-theme, myst-nb and myst-parser.
+- Installation page and README: invRrs >= 1.4 (`git clone --branch v1.4.0`),
+  with a note on the split of `invRrs.solver`. Model page: `DeepWater` and
+  the invRrs forward model, and band integration of the monochromatic
+  reflectance for multispectral comparisons.
+- Tutorials re-executed with invRrs 1.4.0 (outputs unchanged), with the
+  versions of shallowat and invRrs printed in the first cell. Fixed the
+  tutorial `deep_water_models`, which no longer ran: the `rrs_deep` and
+  `Rrs_deep` overrides of its literature model lacked the new `wl`
+  argument. Research notebook `vertical_profiles`: removed a NumPy
+  deprecation warning (array-to-scalar conversion).
+- Research notebook `level_comparison`: invRrs relationship beneath (`level=0`)
+  or above (`level=1`) the surface in the shallow water model, against the
+  OSOAA reflectances of both levels (`data/osoaa_levels.nc`, extracted from
+  the invRrs LUTs by `data/make_osoaa_levels.py`): surface transfer of
+  Lee et al. (2002) (bias -1.3 to -1.9 % for sza <= 50°, +6.7 % at 70°),
+  fit errors, deep water accuracy of both routes, shallow water forward
+  model, sensitivity of the retrievals (synthetic and Thau TriOS spectra) and
+  computational cost, and the transfer depending on the sun and viewing
+  angles (section 8). Conclusion: keep `level=1` (unbiased at 0+); the two levels of
+  `grow_pow` are not consistent through the surface; with
+  `transfer='osoaa'` (sun and viewing angles), both levels are unbiased at
+  both levels within 1 %.
+- Model page and `ShallowWater` docstring: the larger absolute fit error of
+  `level=0` comes from the larger subsurface reflectance (relative errors are
+  similar), not from a worse fit.
+- Tutorial `forward_model`: bottom fractions summing to one, and retrieval of
+  the IOPs, depth and bottom (`fit_iops_depth_bottom`) on simulated spectra.
+- Tutorial `thau_lagoon`: retrieval of the IOPs, depth and bottom from the
+  TriOS spectra, compared with the in situ IOPs.
+- Retrieval page: fixed the `fit_iops_depth_bottom` example (it reused `Rrs`
+  on another wavelength grid) and corrected the reduction of the scatter of
+  the fractions with `sum_to_one` (2 to 4, not 3 to 6).
+
 ## [0.4.0] - 2026-11-13
 
 ### Added

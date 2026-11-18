@@ -8,9 +8,11 @@ The pure water optical properties are provided by
 :py:class:`invRrs.data.water_refractive_index.auxdata.WaterRefractiveIndex`).
 
 .. autosummary::
-   :toctree: shallowat API
+   :toctree: GRSshallowat API
    :template: custom-module-template.rst
    :recursive:
 
-   shallowat.model
-   shallowat.bottom
+   GRSshallowat.model
+   GRSshallowat.bottom
+   GRSshallowat.image
+   GRSshallowat.flags

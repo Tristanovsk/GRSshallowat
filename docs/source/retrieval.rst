@@ -6,7 +6,7 @@ Depth and bottom retrieval
 When the IOPs of the water column are known (in situ measurements, or
 retrieved over nearby optically deep water), the depth :math:`H` and the
 composition of the bottom can be retrieved from :math:`R_{rs}` with
-:py:meth:`shallowat.model.ShallowWater.fit_depth_bottom`.
+:py:meth:`GRSshallowat.model.ShallowWater.fit_depth_bottom`.
 
 The bottom reflectance is a linear mixture of :math:`n` end-members:
 
@@ -30,13 +30,14 @@ With ``sum_to_one=True``, the fractions are constrained to
 :math:`\sum_i f_i = 1` (parametrized by stick-breaking, so that the bounds of
 the least squares are enough). A dark shallow bottom can then no longer mimic
 a bright deep one, which tightens the retrieval when the end-members are
-representative of the bottom (on simulated spectra, the scatter of the
-fractions is divided by 3 to 6), but degrades it when they are too bright.
+representative of the bottom (on the simulated spectra of
+:doc:`tutorials/forward_model`, the scatter of the fractions is divided by 2
+to 4 with two end-members), but degrades it when they are too bright.
 
 .. code-block:: python
 
    import numpy as np
-   import shallowat as sw
+   import GRSshallowat as sw
 
    wl = np.arange(400, 801, 5.)
    a, bb = sw.water_iops(wl, a_nw=0.3 * np.exp(-0.015 * (wl - 440)), bb_p=0.01)
@@ -54,7 +55,7 @@ fractions is divided by 3 to 6), but degrades it when they are too bright.
 .. note::
 
    The depth is retrievable only where the bottom contributes to the signal
-   (:py:meth:`~shallowat.model.ShallowWater.bottom_contribution`), i.e. in the
+   (:py:meth:`~GRSshallowat.model.ShallowWater.bottom_contribution`), i.e. in the
    most transparent bands and for depths smaller than a few times
    :math:`1/K_B`. The tutorial :doc:`tutorials/forward_model` shows the
    sensitivity of the retrieval to noise.
@@ -64,8 +65,8 @@ Retrieval of the IOPs, depth and bottom
 
 When the IOPs are unknown, they are retrieved with the depth and the bottom
 (Lee et al., 1999) by
-:py:meth:`shallowat.model.ShallowWater.fit_iops_depth_bottom`, with the
-three-parameter IOP model of :py:func:`shallowat.model.iop_model`:
+:py:meth:`GRSshallowat.model.ShallowWater.fit_iops_depth_bottom`, with the
+three-parameter IOP model of :py:func:`GRSshallowat.model.iop_model`:
 
 .. math::
 
@@ -73,18 +74,17 @@ three-parameter IOP model of :py:func:`shallowat.model.iop_model`:
    b_b &= b_{bw} + b_{bp}(550) \left(\frac{550}{\lambda}\right)^Y
 
 where :math:`a^*_{phy}` is a Chl-a specific absorption spectrum of invRrs
-(:py:func:`shallowat.model.phyto_absorption`, Bricaud et al., 1995 by
+(:py:func:`GRSshallowat.model.phyto_absorption`, Bricaud et al., 1995 by
 default), and the slopes :math:`S_g` (0.015 nm\ :sup:`-1`) and :math:`Y` (1)
 are fixed. Chl, :math:`a_g(440)` and :math:`b_{bp}(550)` are fitted in log10,
 together with :math:`H` and the bottom fractions.
 
 .. code-block:: python
 
-   wl = np.arange(400, 751, 5.)
-   em = sw.load_bottom(wl=wl).reflectance.sel(
-       name=['Average White Sand', 'Average Zostera muelleri']).values
+   # same Rrs, wl, em and model as above; wavelengths above 750 nm left out
+   Rrs_fit = np.where(wl <= 750, Rrs, np.nan)
 
-   fit = model.fit_iops_depth_bottom(Rrs, wl, em, sigma=0.05 * Rrs + 2e-5)
+   fit = model.fit_iops_depth_bottom(Rrs_fit, wl, em, sigma=0.05 * Rrs + 2e-5)
    fit['chl'], fit['ag440'], fit['bbp550'], fit['depth'], fit['fractions']
 
 .. note::
@@ -94,7 +94,63 @@ together with :math:`H` and the bottom fractions.
    ``fit['result'].cost`` between several initial values (``depth_init``,
    ``chl_init``). With a single slope, Chl and :math:`a_g(440)` are weakly
    separated: their sum, the non-water absorption, is better retrieved than
-   each of them. On the TriOS spectra of the Thau lagoon (450-700 nm),
+   each of them (:doc:`tutorials/forward_model`). On the TriOS spectra of the
+   Thau lagoon (450-700 nm, :doc:`tutorials/thau_lagoon`),
    :math:`a_{nw}(440)` and :math:`b_{bp}(550)` agree with the in situ values
    (with :math:`b_{bp} = 0.015\, b_p`) within 25 % and 40 % at six of the ten
    stations, and are overestimated at the four others.
+
+Images and quality flags
+------------------------
+
+:func:`GRSshallowat.image.invert_image` runs
+:class:`GRSshallowat.image.PixelInversion` over the water pixels of an L2A
+image (e.g. :func:`GRSshallowat.image.open_hgrs_enmap`), in parallel
+processes. ``solver='lm'`` (with numba, ``pip install GRSshallowat[fast]``)
+compiles the whole fit of a pixel, about 20 times faster than the default
+``solver='scipy'``.
+
+The quality of each pixel is written, as in GRS and GRSl2bgen, in the
+``uint32`` bit field ``flags_shallowat`` (:mod:`GRSshallowat.flags`), with
+the attributes ``flag_names`` and ``flag_descriptions`` and the fraction of
+the pixels raising each flag (``flag_<name>`` attributes of the dataset); the
+L2A ``flags`` of the input are copied unchanged. A binary mask of the
+good-quality depths:
+
+.. code-block:: python
+
+   from GRSshallowat.flags import create_mask, retrieval_flags
+
+   res = invert_image(ds, endmembers, solver='lm')
+   bad = create_mask(res.flags_shallowat,
+                     tomask=['nodata', 'too_few_bands', 'fit_failed', 'not_converged',
+                             'optically_deep', 'depth_at_min', 'depth_at_max',
+                             'high_chi2', 'high_depth_sd'])
+   depth = res.depth.where(bad == 0)
+
+   # other thresholds on a saved retrieval
+   flags = retrieval_flags(res, chi2_max=2., depth_sd_max=(0.3, 0.2))
+
+Several dates
+-------------
+
+:func:`GRSshallowat.image.invert_image_multi` fits several dates or sensors
+on the same grid together (:class:`GRSshallowat.image.MultiDateInversion`,
+numba needed): one depth (corrected by the tide of each date) and one bottom
+per pixel, the IOPs per date. The shared bottom also absorbs the model errors
+common to the dates, so the deep/shallow test is stricter than for one date
+(``deep_margin=24`` by default). A pixel found shallow where one of the dates
+barely sees the bottom is flagged ``weak_date``: its depth rests on the other
+dates and is of low confidence.
+
+.. code-block:: python
+
+   from GRSshallowat.image import invert_image_multi
+
+   res = invert_image_multi([enmap, prisma], endmembers,
+                            names=['EnMAP 2026-06-10', 'PRISMA 2026-06-02'],
+                            tide=[tide_enmap, tide_prisma],
+                            date_kw=[dict(sigma_band=s) for s in (sig_enmap, sig_prisma)])
+   # depths supported by each date
+   bad = create_mask(res.flags_shallowat,
+                     tomask=['nodata', 'optically_deep', 'high_chi2', 'weak_date'])

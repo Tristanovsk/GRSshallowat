@@ -1,0 +1,1059 @@
+r'''
+Retrieval of the depth, the bottom and the IOPs on L2A images.
+
+The L2A products are used as they are; what they lack is read from the
+sensor metadata:
+
+- :func:`read_enmap_metadata`: band centres and FWHM, and the sun and viewing
+  angles at the corners of an EnMAP L1C scene (METADATA.XML);
+- :func:`open_hgrs_enmap`: hGRS L2A of EnMAP (above-water :math:`R_{rs}`) with
+  the band FWHM and the angles per pixel, in the convention of invRrs;
+- :class:`Bands`: band integration of the model, computed on a fine grid,
+  with Gaussian spectral responses;
+- :class:`PixelInversion`: fit of the IOPs, the depth and the bottom fractions
+  on band-integrated spectra (several initial depths, uncertainties from the
+  Jacobian);
+- :func:`invert_image`: the same over the water pixels of an image, in
+  parallel, with one model per bin of the geometry.
+'''
+import collections
+import os
+import re
+import xml.etree.ElementTree as ET
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import numpy as np
+import xarray as xr
+
+from . import _kernels, _lm, _lm_multi, flags
+from .model import DU_BOTTOM, DU_COLUMN, ShallowWater, _BottomMixture, _pure_water, phyto_absorption
+
+FWHM_TO_SIGMA = 1 / (2 * np.sqrt(2 * np.log(2)))
+
+
+# ---------------------------------------------------------------------------
+# spectral bands
+
+
+class Bands:
+    r'''
+    Gaussian spectral responses of the bands of a sensor, to integrate a
+    spectrum computed on a fine grid :attr:`wl_hr`.
+
+    Above 690 nm the steep absorption of water makes the reflectance at the
+    band centre differ from the band-integrated one by up to 20-30 % over a
+    shallow bottom (EnMAP, FWHM 6-9 nm): the model is integrated over the
+    bands.
+
+    :param center: central wavelengths of the bands (nm)
+    :param fwhm: full widths at half maximum (nm)
+    :param step: step of the fine grid (nm)
+    :param n_sigma: truncation of the Gaussian responses (standard deviations)
+    '''
+
+    def __init__(self, center, fwhm, step=1., n_sigma=3.):
+        self.center = np.asarray(center, dtype=float)
+        self.fwhm = np.broadcast_to(np.asarray(fwhm, dtype=float), self.center.shape).copy()
+        s = self.fwhm * FWHM_TO_SIGMA
+        lo = np.floor((self.center - n_sigma * s).min())
+        hi = np.ceil((self.center + n_sigma * s).max())
+        self.wl_hr = np.arange(lo, hi + step / 2, step)
+        d = (self.wl_hr[None] - self.center[:, None]) / s[:, None]
+        w = np.where(np.abs(d) <= n_sigma, np.exp(-0.5 * d ** 2), 0.)
+        self.matrix = w / w.sum(axis=1, keepdims=True)
+        # columns of the non-zero weights of each band (compiled band integration)
+        nz = self.matrix > 0
+        self.lo = nz.argmax(axis=1)
+        self.hi = nz.shape[1] - nz[:, ::-1].argmax(axis=1)
+
+    def __len__(self):
+        return len(self.center)
+
+    def integrate(self, spectra):
+        '''
+        Band-integrate spectra on :attr:`wl_hr` (last axis).
+        '''
+        return np.asarray(spectra) @ self.matrix.T
+
+    def sel(self, wl):
+        '''
+        Bands nearest to the wavelengths `wl`.
+        '''
+        idx = np.abs(self.center[None] - np.atleast_1d(wl)[:, None]).argmin(axis=1)
+        return Bands(self.center[idx], self.fwhm[idx], step=np.diff(self.wl_hr[:2])[0])
+
+
+# ---------------------------------------------------------------------------
+# EnMAP, hGRS
+
+
+def _corners(elem):
+    return {k: float(elem.findtext(k)) for k in ('upper_left', 'upper_right', 'lower_left', 'lower_right', 'center')}
+
+
+def read_enmap_metadata(file):
+    '''
+    Band centres and FWHM, and angles at the corners of the scene, from the
+    METADATA.XML of an EnMAP L1B/L1C/L2A product.
+
+    :return: dict with `center`, `fwhm` (nm, sorted by wavelength) and, for
+        `sza`, `saa`, `vza`, `vaa` (deg), dicts of the corner and centre
+        values (`upper_left`, `upper_right`, `lower_left`, `lower_right`,
+        `center`)
+    '''
+    root = ET.parse(file).getroot()
+    bands = {}
+    for b in root.iter('bandID'):
+        c, f = b.findtext('wavelengthCenterOfBand'), b.findtext('FWHMOfBand')
+        if c is not None and f is not None:
+            bands[float(c)] = float(f)
+    center = np.array(sorted(bands))
+    out = {'center': center, 'fwhm': np.array([bands[c] for c in center])}
+    sun_el = _corners(next(root.iter('sunElevationAngle')))
+    out['sza'] = {k: 90. - v for k, v in sun_el.items()}
+    out['saa'] = _corners(next(root.iter('sunAzimuthAngle')))
+    out['vza'] = _corners(next(root.iter('viewingZenithAngle')))
+    out['vaa'] = _corners(next(root.iter('viewingAzimuthAngle')))
+    return out
+
+
+def relative_azimuth(saa, vaa):
+    r'''
+    Relative azimuth (deg, 0-180) in the convention of invRrs (azi = 180° in
+    the backscattering direction), from the sun and viewing azimuths of the
+    metadata (azimuths of the sun and of the sensor seen from the pixel), as
+    in hGRS: :math:`\Delta\phi = 180° - (\phi_s - \phi_v)`, folded on 0-180°.
+    '''
+    azi = (180. - (np.asarray(saa) - np.asarray(vaa))) % 360.
+    return np.where(azi > 180., 360. - azi, azi)
+
+
+def _bilinear_corners(corners, ny, nx):
+    # bilinear interpolation of the corner values on the (y, x) grid of the scene
+    ty = np.linspace(0., 1., ny)[:, None]
+    tx = np.linspace(0., 1., nx)[None]
+    top = corners['upper_left'] * (1 - tx) + corners['upper_right'] * tx
+    bottom = corners['lower_left'] * (1 - tx) + corners['lower_right'] * tx
+    return top * (1 - ty) + bottom * ty
+
+
+def find_enmap_metadata(l2a_file, product_name=None):
+    '''
+    Find the METADATA.XML of the L1C product of an hGRS L2A file: in the
+    folders ``l1c`` of the parents of the file (``l1c/<product>/``,
+    ``l1c/YYYY/MM/DD/<product>/``).
+    '''
+    if product_name is None:
+        with xr.open_dataset(l2a_file) as ds:
+            product_name = ds.attrs['L1C_product_name']
+    name = '{0}/{0}-METADATA.XML'.format(product_name)
+    for parent in Path(l2a_file).resolve().parents:
+        for pattern in ('l1c/' + name, 'l1c/*/*/*/' + name):
+            found = sorted(parent.glob(pattern))
+            if found:
+                return found[0]
+    raise FileNotFoundError('METADATA.XML of {} not found next to {}; give `metadata`'.format(
+        product_name, l2a_file))
+
+
+def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None):
+    r'''
+    Open an hGRS L2A product of EnMAP with what the retrieval needs.
+
+    The L2A gives the above-water remote sensing reflectance in the
+    observation geometry (sr-1, NaN outside the water mask); the band FWHM
+    and the angles come from the METADATA.XML of the L1C product
+    (:func:`find_enmap_metadata` if not given), interpolated bilinearly from
+    the corners of the scene.
+
+    :param l2a_file: hGRS L2A netCDF file
+    :param metadata: METADATA.XML of the L1C product (searched if None)
+    :param wl_range: (min, max) wavelengths kept (nm)
+    :param bbox: (xmin, ymin, xmax, ymax) subset in the CRS of the product
+    :return: ``xarray.Dataset`` with `Rrs` (wl, y, x), the coordinate `fwhm`
+        (wl) and `sza`, `vza`, `azi` (y, x; azi in the convention of invRrs,
+        :func:`relative_azimuth`)
+    '''
+    if metadata is None:
+        metadata = find_enmap_metadata(l2a_file)
+    meta = read_enmap_metadata(metadata)
+    ds = xr.open_dataset(l2a_file)
+    ny, nx = ds.sizes['y'], ds.sizes['x']
+    angles = {k: _bilinear_corners(meta[k], ny, nx) for k in ('sza', 'saa', 'vza', 'vaa')}
+    azi = relative_azimuth(angles['saa'], angles['vaa'])
+    fwhm = np.interp(ds.wl.values, meta['center'], meta['fwhm'])
+    out = xr.Dataset(
+        {'Rrs': ds.Rrs,
+         'sza': (('y', 'x'), angles['sza'], {'units': 'deg', 'description': 'sun zenith angle'}),
+         'vza': (('y', 'x'), angles['vza'], {'units': 'deg', 'description': 'viewing zenith angle'}),
+         'azi': (('y', 'x'), azi, {'units': 'deg', 'description':
+                                   'relative azimuth, 180 deg in the backscattering direction (invRrs)'})},
+        coords={'fwhm': ('wl', fwhm, {'units': 'nm'})}, attrs=dict(ds.attrs))
+    if 'spatial_ref' in ds.coords:
+        out = out.assign_coords(spatial_ref=ds.spatial_ref)
+    out = out.sel(wl=slice(*wl_range))
+    if bbox is not None:
+        xmin, ymin, xmax, ymax = bbox
+        ysl = slice(ymax, ymin) if ds.y[0] > ds.y[-1] else slice(ymin, ymax)
+        out = out.sel(x=slice(xmin, xmax), y=ysl)
+    out.attrs['metadata'] = str(metadata)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# inversion
+
+
+PARAMS_IOP = ('chl', 'ag440', 'bbp550')
+
+
+class PixelInversion:
+    r'''
+    Retrieval of the IOPs (Chl-a, :math:`a_g(440)`, :math:`b_{bp}(550)`,
+    model :func:`GRSshallowat.model.iop_model`, and optionally the absorption
+    of non-algal particles :math:`a_{nap}(440)`), the depth and the bottom
+    fractions from band-integrated above-water spectra, as
+    :meth:`GRSshallowat.model.ShallowWater.fit_iops_depth_bottom` but with the
+    model computed on the fine grid of `bands` and integrated over the bands.
+
+    **Non-algal particles** (`nap=True`): a fourth IOP parameter adds
+    :math:`a_{nap}(\lambda) = a_{nap}(440)\, e^{-S_{nap}(\lambda - 440)}` to
+    the absorption, for the mineral particles of turbid (river plume) waters,
+    whose absorption is not tied to Chl-a.
+
+    The fit starts from each of `depth_starts` and keeps the lowest cost
+    (local minima between a dark shallow bottom and a deep turbid water).
+
+    **Optically deep or shallow.** The IOPs are also fitted without bottom
+    (optically deep water, three parameters). The bottom is kept only if it
+    lowers the :math:`\chi^2` by more than the Akaike penalty of its
+    :math:`1 + n_{em}` parameters, the :math:`\chi^2` being scaled by the
+    reduced :math:`\chi^2` of the fit with bottom when it exceeds one (the
+    uncertainty of :math:`R_{rs}` is approximate; when :math:`\sigma` is
+    overestimated, :math:`\chi^2_\nu < 1`, the scaling would inflate the
+    gain of the bottom):
+    :math:`(\chi^2_{deep} - \chi^2_{shallow}) / \max(\chi^2_{\nu, shallow}, 1) <
+    2 (1 + n_{em}) + ` `deep_margin` gives an optically deep pixel, with the
+    IOPs of the fit without bottom and no depth nor fractions.
+    Uncertainties come from the Jacobian at the solution,
+    :math:`(J^T J)^{-1}` with residuals normalized by :math:`\sigma`, so that
+    they are meaningful only if :math:`\sigma` describes the error of
+    :math:`R_{rs}` (reduced :math:`\chi^2` near 1).
+
+    :param bands: :class:`Bands` of the spectra
+    :param endmembers: bottom reflectances, ``xarray.DataArray`` (name, wl),
+        interpolated on the fine grid
+    :param sza: sun zenith angle (deg)
+    :param vza: viewing zenith angle (deg)
+    :param azi: relative azimuth (deg, invRrs convention)
+    :param sigma_abs: absolute uncertainty of Rrs (sr-1)
+    :param sigma_rel: relative uncertainty of Rrs; :math:`\sigma =
+        \sqrt{\sigma_{abs}^2 + (\sigma_{rel} R_{rs})^2}`
+    :param sigma_band: additional uncertainty per band (sr-1, array on the
+        bands), added in quadrature, e.g. to down-weight bands with
+        systematic errors of the atmospheric correction
+    :param band_bias: relative bias per band of the L2A (array on the
+        bands); the spectra are divided by ``1 + band_bias`` before the fit
+    :param sum_to_one: constrain the bottom fractions to sum to one
+    :param depth_starts: initial depths (m)
+    :param deep_test: test the optically deep water (fit without bottom)
+    :param deep_margin: added to the Akaike penalty of the bottom
+    :param nap: fit the absorption of non-algal particles
+        :math:`a_{nap}(440)` (fourth IOP parameter)
+    :param S_nap: spectral slope of :math:`a_{nap}` (nm-1)
+    :param anap440_bounds: bounds of :math:`a_{nap}(440)` (m-1)
+    :param anap_init: initial value of :math:`a_{nap}(440)` (m-1)
+    :param jac: Jacobian of the fit: 'analytic' (default, exact, computed
+        with the model by :mod:`GRSshallowat._kernels`) or '2-point' (finite
+        differences of scipy, as in GRSshallowat <= 0.4)
+    :param use_numba: compute the model and its Jacobian with numba; None
+        (default): if numba is installed. Same results as the numpy
+        implementation.
+    :param solver: 'scipy' (default, :py:func:`scipy.optimize.least_squares`,
+        trust region reflective) or 'lm' (needs numba: the whole fit of a
+        pixel compiled, bounded Levenberg-Marquardt of
+        :mod:`GRSshallowat._lm`, ~20x faster; same solutions within the
+        tolerances where the fit is well posed, possibly another of close
+        minima elsewhere)
+    :param model_kw: arguments of :class:`GRSshallowat.model.ShallowWater`
+        (level, model, Twater, salinity, ...)
+    '''
+
+    def __init__(self, bands, endmembers, sza=30., vza=0., azi=135., sigma_abs=3e-4, sigma_rel=0.05,
+                 sigma_band=None, band_bias=None, sum_to_one=False, depth_starts=(1., 8.), deep_test=True, deep_margin=0.,
+                 depth_bounds=(0.1, 30.), chl_bounds=(0.01, 100.),
+                 ag440_bounds=(1e-3, 5.), bbp550_bounds=(1e-4, 1.), iop_init=(1., 0.1, 0.01), S_g=0.015, Y=1.,
+                 species='Bricaud1995', nap=False, S_nap=0.0123, anap440_bounds=(1e-4, 5.), anap_init=0.01,
+                 jac='analytic', use_numba=None, solver='scipy', **model_kw):
+        self.bands = bands
+        self.model = ShallowWater(sza=sza, vza=vza, azi=azi, **model_kw)
+        hr = bands.wl_hr
+        if isinstance(endmembers, xr.DataArray):
+            self.endmember_names = [str(n) for n in endmembers['name'].values]
+            rho = endmembers.interp(wl=hr).transpose('name', 'wl').values
+        else:
+            rho = np.atleast_2d(np.asarray(endmembers, dtype=float))
+            self.endmember_names = ['em{}'.format(i) for i in range(len(rho))]
+        if not np.all(np.isfinite(rho)):
+            raise ValueError('end-members must cover {:g}-{:g} nm'.format(hr[0], hr[-1]))
+        self.mix = _BottomMixture(rho, sum_to_one)
+        self.rho_pi = self.mix.rho / np.pi
+        aw, bbw = _pure_water(hr, self.model.Twater, self.model.salinity)
+        self.aw, self.bbw = np.asarray(aw, dtype=float), np.asarray(bbw, dtype=float)
+        self.aphy = np.asarray(phyto_absorption(hr, species), dtype=float)
+        self.ag = np.exp(-S_g * (hr - 440))
+        self.bbp = (550 / hr) ** Y
+        self.nap = bool(nap)
+        self.anap = np.exp(-S_nap * (hr - 440))
+        self.iop_names = PARAMS_IOP + (('anap440',) if self.nap else ())
+        self.n_iop = len(self.iop_names)
+        self.i_depth = self.n_iop
+        if not all(np.all(np.isfinite(v)) for v in (self.aw, self.bbw, self.aphy)):
+            raise ValueError('IOP spectra not defined on {:g}-{:g} nm (bands with their responses)'.format(
+                hr[0], hr[-1]))
+        self.sigma_abs, self.sigma_rel = sigma_abs, sigma_rel
+        nb = len(bands)
+        self.sigma_band = np.zeros(nb) if sigma_band is None else np.broadcast_to(sigma_band, (nb,)).astype(float)
+        self.band_bias = np.zeros(nb) if band_bias is None else np.broadcast_to(band_bias, (nb,)).astype(float)
+        self.depth_starts = tuple(depth_starts)
+        self.deep_test, self.deep_margin = deep_test, deep_margin
+        log = np.log10
+        bounds = [chl_bounds, ag440_bounds, bbp550_bounds] + ([anap440_bounds] if self.nap else [])
+        init = list(iop_init) + ([anap_init] if self.nap else [])
+        self.lower = np.concatenate([log([b[0] for b in bounds]), [depth_bounds[0]], self.mix.lower])
+        self.upper = np.concatenate([log([b[1] for b in bounds]), [depth_bounds[1]], self.mix.upper])
+        self.x0 = np.concatenate([log(init), [np.nan], self.mix.x0])
+        self.n_param = len(self.x0)
+        self.i560 = int(np.abs(bands.center - 560.).argmin())
+        if jac not in ('analytic', '2-point'):
+            raise ValueError("jac must be 'analytic' or '2-point', got {!r}".format(jac))
+        self.jac = jac
+        if solver not in ('scipy', 'lm'):
+            raise ValueError("solver must be 'scipy' or 'lm', got {!r}".format(solver))
+        if solver == 'lm' and not _kernels.HAS_NUMBA:
+            raise ImportError("solver='lm' needs numba (pip install GRSshallowat[fast])")
+        self.solver = solver
+        if use_numba and not _kernels.HAS_NUMBA:
+            raise ImportError('use_numba=True needs numba (pip install GRSshallowat[fast])')
+        self.use_numba = _kernels.HAS_NUMBA if use_numba is None else bool(use_numba)
+        # IOPs linear in the concentrations (chl, ag440, bbp550[, anap440]): a = aw + C @ A, bb = bbw + C @ Bs
+        zero = np.zeros_like(hr)
+        self._A = np.array([self.aphy, self.ag, zero] + ([self.anap] if self.nap else []))
+        self._Bs = np.array([zero, zero, self.bbp] + ([zero] if self.nap else []))
+        self._no_bottom = np.zeros((0, len(hr)))
+        self._zero = zero
+
+    def iops(self, x):
+        chl, ag440, bbp550 = 10 ** np.asarray(x[:3])
+        a = self.aw + chl * self.aphy + ag440 * self.ag
+        if self.nap:
+            a = a + 10 ** x[3] * self.anap
+        return a, self.bbw + bbp550 * self.bbp
+
+    def components(self, x):
+        '''
+        Subsurface reflectance of the column and of the bottom on the fine grid.
+        '''
+        a, bb = self.iops(x)
+        m = self.model
+        K_C, K_B = m.attenuation(a, bb)
+        H = x[self.i_depth]
+        rrs_column = m.rrs_deep(a, bb, wl=self.bands.wl_hr) * (1 - np.exp(-K_C * H))
+        rrs_bottom = (self.mix.fractions(x[self.i_depth + 1:]) @ self.rho_pi) * np.exp(-K_B * H)
+        return rrs_column, rrs_bottom
+
+    def evaluate(self, x, jac=False):
+        '''
+        Above-water Rrs (sr-1) on the fine grid :attr:`Bands.wl_hr` and, with
+        `jac`, its Jacobian with respect to `x` (see :meth:`forward`), of
+        shape (n_wl, n_param), or (n_wl, n_iop) for optically deep water
+        (depth = inf).
+        '''
+        x = np.asarray(x, dtype=float)
+        m, d = self.model, self.model.deep
+        k = self.n_iop
+        depth = x[self.i_depth] if len(x) > k else np.inf
+        deep = bool(np.isinf(depth))
+        if deep:
+            rhob, drhob, depth = self._zero, self._no_bottom, 0.
+        else:
+            v = x[self.i_depth + 1:]
+            rhob = self.mix.fractions(v) @ self.rho_pi
+            drhob = self.mix.fractions_jac(v).T @ self.rho_pi if jac else self._no_bottom
+        relation = _kernels.POLY2 if d.model == 'poly2_fd' else _kernels.GROW_POW
+        illum = np.broadcast_to(np.asarray(d.illumination(self.bands.wl_hr), dtype=float),
+                                self.bands.wl_hr.shape)
+        kernel = _kernels.shallow_rrs_nb if self.use_numba else _kernels.shallow_rrs_np
+        return kernel(10. ** x[:k], float(depth), deep, np.ascontiguousarray(rhob), drhob, self.aw, self.bbw,
+                      self._A, self._Bs, relation, np.asarray(d.B, dtype=float), np.ascontiguousarray(illum),
+                      int(m.level), float(m.eta), float(m.gamma), float(m.mu_s), float(m.mu_v),
+                      np.asarray(DU_COLUMN, dtype=float), np.asarray(DU_BOTTOM, dtype=float), bool(jac))
+
+    def forward(self, x):
+        '''
+        Band-integrated above-water Rrs (sr-1) for the parameters
+        `x` = (log10 chl, log10 ag440, log10 bbp550, [log10 anap440 if `nap`],
+        depth, bottom parameters); depth = inf for optically deep water.
+        '''
+        return self.bands.integrate(self.evaluate(x)[0])
+
+    def sigma(self, Rrs, valid=None):
+        sb = self.sigma_band if valid is None else self.sigma_band[valid]
+        return np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel * np.abs(Rrs)) ** 2 + sb ** 2)
+
+    def fit(self, Rrs):
+        '''
+        Fit one spectrum (on the bands, NaN for missing bands).
+
+        :return: dict with `chl`, `ag440`, `bbp550`, `depth`, `fractions`,
+            `depth_sd` (m), `log10_sd` (of the three IOPs), `chi2` (reduced),
+            `chi2_deep` (reduced, fit without bottom), `optically_deep` (1 or
+            0; then no depth nor fractions, IOPs of the fit without bottom),
+            `bottom_share` (share of the bottom in the subsurface reflectance
+            at 560 nm), `nfev`, `status` (of scipy, negative if no valid fit)
+            and the fitted `Rrs`
+        '''
+        from scipy.optimize import least_squares
+
+        if self.solver == 'lm':
+            out, x = self._fit_lm(np.atleast_2d(Rrs), parallel=False)
+            out = {k: v[0] for k, v in out.items()}
+            if out['status'] >= 0:
+                x = x[0]
+                out['Rrs'] = self.forward(np.r_[x[:self.n_iop], np.inf] if out['optically_deep'] else x)
+            else:
+                out['Rrs'] = np.full(len(self.bands), np.nan)
+            return out
+        Rrs = np.asarray(Rrs, dtype=float) / (1 + self.band_bias)
+        valid = np.isfinite(Rrs)
+        n_valid = int(valid.sum())
+        if n_valid <= self.n_param:
+            return self._empty(status=-1)
+        R = Rrs[valid]
+        sig = self.sigma(R, valid)
+        # band integration of the valid bands, divided by sigma
+        Ms = self.bands.matrix[valid] / sig[:, None]
+        Rs = R / sig
+        analytic = self.jac == 'analytic'
+        last = {}
+
+        def evaluate(x):
+            # model and Jacobian at x, computed once for the residual and the Jacobian of scipy
+            key = x.tobytes()
+            if last.get('key') != key:
+                Rhr, Jhr = self.evaluate(x, jac=analytic)
+                last.update(key=key, res=Ms @ Rhr - Rs, jac=Ms @ Jhr if analytic else None)
+            return last
+
+        def residual(x):
+            return evaluate(x)['res']
+
+        def jacobian(x):
+            return evaluate(x)['jac']
+
+        jac = jacobian if analytic else '2-point'
+        best, nfev = None, 0
+        for d0 in self.depth_starts:
+            x0 = self.x0.copy()
+            x0[self.i_depth] = d0
+            x0 = np.clip(x0, self.lower, self.upper)
+            try:
+                res = least_squares(residual, x0, jac=jac, bounds=(self.lower, self.upper), x_scale='jac')
+            except (ValueError, np.linalg.LinAlgError):
+                continue
+            nfev += res.nfev
+            if best is None or res.cost < best.cost:
+                best = res
+        if best is None:
+            return self._empty(status=-2)
+        chi2 = 2 * best.cost / max(n_valid - self.n_param, 1)
+        deep, chi2_deep = None, np.nan
+        if self.deep_test:
+            # x of the IOPs only: optically deep water (see evaluate)
+            try:
+                k = self.n_iop
+                deep = least_squares(residual, best.x[:k], jac=jac, bounds=(self.lower[:k], self.upper[:k]),
+                                     x_scale='jac')
+                nfev += deep.nfev
+                chi2_deep = 2 * deep.cost / max(n_valid - k, 1)
+            except (ValueError, np.linalg.LinAlgError):
+                deep = None
+        n_bottom = self.n_param - self.n_iop
+        is_deep = deep is not None and (
+            2 * (deep.cost - best.cost) / max(chi2, 1.) < 2 * n_bottom + self.deep_margin)
+        res = best if not is_deep else deep
+        J = res.jac
+        sd = np.sqrt(np.clip(np.diag(np.linalg.pinv(J.T @ J)), 0, None))
+        chl, ag440, bbp550 = 10 ** res.x[:3]
+        out = {'chl': chl, 'ag440': ag440, 'bbp550': bbp550, 'log10_sd': sd[:self.n_iop], 'chi2': chi2,
+               'chi2_deep': chi2_deep, 'optically_deep': float(is_deep), 'nfev': nfev, 'status': res.status}
+        if is_deep:
+            out.update({'depth': np.nan, 'fractions': np.full(self.mix.n_em, np.nan), 'depth_sd': np.nan,
+                        'bottom_share': 0., 'Rrs': self.forward(np.r_[res.x, np.inf])})
+        else:
+            x = best.x
+            col, bot = self.components(x)
+            i = self.i_depth
+            out.update({'depth': x[i], 'fractions': self.mix.fractions(x[i + 1:]), 'depth_sd': sd[i],
+                        'bottom_share': self.bands.integrate(bot / (col + bot))[self.i560],
+                        'Rrs': self.forward(x)})
+        if self.nap:
+            out['anap440'] = 10 ** res.x[3]
+        return out
+
+    def _empty(self, status):
+        n = len(self.endmember_names)
+        out = {'chl': np.nan, 'ag440': np.nan, 'bbp550': np.nan, 'depth': np.nan,
+                'fractions': np.full(n, np.nan), 'depth_sd': np.nan, 'log10_sd': np.full(self.n_iop, np.nan),
+                'chi2': np.nan, 'chi2_deep': np.nan, 'optically_deep': np.nan, 'bottom_share': np.nan,
+                'nfev': 0, 'status': status,
+                'Rrs': np.full(len(self.bands), np.nan)}
+        if self.nap:
+            out['anap440'] = np.nan
+        return out
+
+    def fit_many(self, Rrs, parallel=False):
+        '''
+        Fit spectra of shape (n_pixel, n_band).
+
+        :param parallel: with ``solver='lm'``, fit the pixels in parallel
+            threads (numba); they do not scale yet (allocations in the
+            kernels): prefer the processes of :func:`invert_image`
+        :return: dict of arrays (n_pixel, ...) with the keys of :meth:`fit`
+            except `Rrs`
+        '''
+        if self.solver == 'lm':
+            return self._fit_lm(np.atleast_2d(Rrs), parallel=parallel)[0]
+        fits = [self.fit(r) for r in np.atleast_2d(Rrs)]
+        return {k: np.array([f[k] for f in fits]) for k in fits[0] if k != 'Rrs'}
+
+    def _weights(self, Rrs):
+        # spectra divided by sigma and weights 1 / sigma (0 for the missing bands), on the bands
+        R = np.asarray(Rrs, dtype=float) / (1 + self.band_bias)
+        valid = np.isfinite(R)
+        sb = np.broadcast_to(self.sigma_band, R.shape)
+        sig = np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel * np.abs(R)) ** 2 + sb ** 2)
+        return np.where(valid, R / sig, 0.), np.where(valid, 1 / sig, 0.), valid
+
+    def _model_arrays(self):
+        # arrays and scalars of the compiled model (GRSshallowat._lm)
+        m, d = self.model, self.model.deep
+        hr = self.bands.wl_hr
+        illum = np.ascontiguousarray(np.broadcast_to(np.asarray(d.illumination(hr), dtype=float), hr.shape))
+        model = (self.aw, self.bbw, self._A, self._Bs, np.ascontiguousarray(self.rho_pi), illum,
+                 np.asarray(d.B, dtype=float), np.asarray(DU_COLUMN, dtype=float), np.asarray(DU_BOTTOM, dtype=float))
+        scal = (_kernels.POLY2 if d.model == 'poly2_fd' else _kernels.GROW_POW, int(m.level), float(m.eta),
+                float(m.gamma), float(m.mu_s), float(m.mu_v))
+        return model, scal
+
+    def _fit_lm(self, Rrs, parallel):
+        # compiled fit of the spectra (n_pixel, n_band): dict of the results and fitted parameters
+        Rs, w, valid = self._weights(Rrs)
+        model, scal = self._model_arrays()
+        x0 = np.clip(np.nan_to_num(self.x0, nan=self.depth_starts[0]), self.lower, self.upper)
+        fit = _lm.fit_batch_parallel if parallel else _lm.fit_batch
+        k, n_em = self.n_iop, self.mix.n_em
+        out = fit(np.ascontiguousarray(Rs), np.ascontiguousarray(w), valid.sum(axis=1).astype(np.int64), x0,
+                  np.asarray(self.depth_starts, dtype=float), self.lower, self.upper, self.bands.matrix,
+                  self.bands.lo, self.bands.hi, model, scal, bool(self.mix.sum_to_one), n_em, k,
+                  bool(self.deep_test), float(self.deep_margin), self.i560)
+        res = {name: out[:, i] for i, name in enumerate(_lm.FIXED_COLUMNS)}
+        nf = len(_lm.FIXED_COLUMNS)
+        for i, name in enumerate(self.iop_names):
+            res[name] = out[:, nf + i]
+        res['log10_sd'] = out[:, nf + k:nf + 2 * k]
+        res['fractions'] = out[:, nf + 2 * k:nf + 2 * k + n_em]
+        return res, out[:, nf + 2 * k + n_em:]
+
+
+class MultiDateInversion:
+    r'''
+    Joint retrieval of several dates (sensors) of a pixel: the depth and the
+    bottom fractions are common to all the dates, the IOPs are fitted per date
+    (:mod:`GRSshallowat._lm_multi`, compiled, needs numba).
+
+    Across dates the water column changes while the depth and the bottom stay:
+    the bottom signal is separated from that of the water column, which a
+    single spectrum leaves ambiguous (dark shallow bottom or deep turbid
+    water). The depth of date :math:`d` is :math:`H_0 + \eta_d`, with the
+    tide :math:`\eta_d` given (m, e.g. from a tide model; 0 by default).
+
+    Each date keeps its own :class:`PixelInversion` (bands, geometry,
+    uncertainties `sigma_*`, `band_bias`); they must share the end-members, the
+    model options (deep water relationship, level, `nap`, `sum_to_one`), the
+    bounds, the initial values and `depth_starts`. A date with too few valid
+    bands for a pixel (not more than the IOP parameters) is left out of its
+    fit, its IOPs are NaN.
+
+    The deep/shallow decision is that of :class:`PixelInversion` on the joint
+    fit (Akaike penalty of the depth and bottom parameters, against the IOPs
+    of all the dates without bottom).
+
+    :param inversions: :class:`PixelInversion` of each date
+    :param tide: tide of each date (m), added to the common depth
+    :param names: names of the dates (e.g. 'EnMAP 2026-06-10')
+    :param date_test: keep the bottom only if it also lowers the chi-square
+        of each date (fitted with at least one other) by more than its Akaike
+        penalty (2 `n_shared`): a bottom that only the sum of the dates
+        supports, e.g. a model error common to the dates, gives an optically
+        deep pixel. Off by default: the gain of each date (`chi2_gain_date`)
+        is returned, and :func:`invert_image_multi` flags the pixels of a weak
+        date (`weak_date`) instead of rejecting them; as a hard rule, the test
+        also rejects real shallow pixels where one date barely sees the
+        bottom (ACTIUM, EnMAP and PRISMA: stations at 0.7-0.8 m lost)
+    '''
+
+    def __init__(self, inversions, tide=None, names=None, date_test=False):
+        if not _kernels.HAS_NUMBA:
+            raise ImportError('MultiDateInversion needs numba (pip install GRSshallowat[fast])')
+        inv = list(inversions)
+        ref = inv[0]
+        for o in inv[1:]:
+            same = (o.endmember_names == ref.endmember_names and o.iop_names == ref.iop_names
+                    and o.mix.sum_to_one == ref.mix.sum_to_one and o.model.deep.model == ref.model.deep.model
+                    and o.model.level == ref.model.level and o.depth_starts == ref.depth_starts
+                    and o.deep_test == ref.deep_test and o.deep_margin == ref.deep_margin
+                    and np.array_equal(o.lower, ref.lower) and np.array_equal(o.upper, ref.upper)
+                    and np.array_equal(np.nan_to_num(o.x0), np.nan_to_num(ref.x0)))
+            if not same:
+                raise ValueError('the inversions of the dates must share the end-members, the model options, '
+                                 'the bounds, the initial values and depth_starts')
+        self.inversions = inv
+        self.date_test = bool(date_test)
+        D = self.n_dates = len(inv)
+        self.names = [str(n) for n in names] if names is not None else ['date{}'.format(d) for d in range(D)]
+        self.tide = np.zeros(D) if tide is None else np.broadcast_to(np.asarray(tide, dtype=float), (D,)).copy()
+        k = self.n_iop = ref.n_iop
+        self.iop_names = ref.iop_names
+        self.endmember_names = ref.endmember_names
+        self.n_em = ref.mix.n_em
+        self.sum_to_one = ref.mix.sum_to_one
+        self.depth_starts = ref.depth_starts
+        self.deep_test, self.deep_margin = ref.deep_test, ref.deep_margin
+        self.n_shared = 1 + len(ref.mix.lower)
+        i = ref.i_depth
+        self.lower = np.r_[ref.lower[i:], np.tile(ref.lower[:k], D)]
+        self.upper = np.r_[ref.upper[i:], np.tile(ref.upper[:k], D)]
+        self.x0 = np.clip(np.r_[ref.depth_starts[0], ref.x0[i + 1:], np.tile(ref.x0[:k], D)], self.lower, self.upper)
+        # model of the dates, concatenated along the fine grids (h0) and the bands (b0)
+        self.h0 = np.r_[0, np.cumsum([len(o.bands.wl_hr) for o in inv])].astype(np.int64)
+        self.b0 = np.r_[0, np.cumsum([len(o.bands) for o in inv])].astype(np.int64)
+        arrays = [o._model_arrays() for o in inv]
+        cat = lambda j, axis=-1: np.ascontiguousarray(np.concatenate([a[0][j] for a in arrays], axis=axis))
+        B = np.zeros((D, 3))
+        for d, a in enumerate(arrays):
+            B[d, :len(a[0][6])] = a[0][6]
+        self._model = (cat(0), cat(1), cat(2), cat(3), cat(4), cat(5), B, arrays[0][0][7], arrays[0][0][8])
+        sc = [a[1] for a in arrays]
+        self._scal = (sc[0][0], sc[0][1], *(np.array([c[j] for c in sc], dtype=float) for j in range(2, 6)))
+        M = np.zeros((self.b0[-1], self.h0[-1]))
+        for d, o in enumerate(inv):
+            M[self.b0[d]:self.b0[d + 1], self.h0[d]:self.h0[d + 1]] = o.bands.matrix
+        self._M = M
+        self._lo = np.concatenate([o.bands.lo + self.h0[d] for d, o in enumerate(inv)]).astype(np.int64)
+        self._hi = np.concatenate([o.bands.hi + self.h0[d] for d, o in enumerate(inv)]).astype(np.int64)
+        self._i560 = np.array([o.i560 for o in inv], dtype=np.int64)
+
+    def fit_many(self, spectra):
+        '''
+        Fit pixels seen on all the dates.
+
+        :param spectra: Rrs of each date, arrays (n_pixel, n_band of the date)
+        :return: dict of arrays: `depth`, `depth_sd`, `fractions` (n_pixel,
+            n_em), `chi2` (joint, reduced), `chi2_deep`, `optically_deep`,
+            `nfev`, `status`, `n_dates` (dates fitted) and, per date (n_pixel,
+            n_date), the IOPs, `log10_sd` (n_pixel, n_date, n_iop),
+            `chi2_date` (mean squared normalized residual of the date),
+            `chi2_gain_date` (chi-square gain of the bottom on the date,
+            scaled as the deep/shallow test) and `bottom_share` (share of the
+            bottom at 560 nm)
+        '''
+        spectra = [np.atleast_2d(np.asarray(r, dtype=float)) for r in spectra]
+        if len(spectra) != self.n_dates:
+            raise ValueError('{} dates expected, got {}'.format(self.n_dates, len(spectra)))
+        w8 = [o._weights(r) for o, r in zip(self.inversions, spectra)]
+        Rs = np.ascontiguousarray(np.concatenate([a[0] for a in w8], axis=1))
+        w = np.ascontiguousarray(np.concatenate([a[1] for a in w8], axis=1))
+        n_valid = np.ascontiguousarray(np.column_stack([a[2].sum(axis=1) for a in w8]).astype(np.int64))
+        k, D, n_em = self.n_iop, self.n_dates, self.n_em
+        out = _lm_multi.fit_batch(Rs, w, n_valid, self.x0, np.asarray(self.depth_starts, dtype=float), self.lower,
+                                  self.upper, self._M, self._lo, self._hi, self._model, self._scal,
+                                  bool(self.sum_to_one), n_em, k, self.h0, self.b0, self.tide, bool(self.deep_test),
+                                  float(self.deep_margin), self.date_test, self._i560)
+        res = {name: out[:, i] for i, name in enumerate(_lm_multi.FIXED_COLUMNS)}
+        c = len(_lm_multi.FIXED_COLUMNS)
+        res['chi2_date'] = out[:, c:c + D]
+        res['bottom_share'] = out[:, c + D:c + 2 * D]
+        res['chi2_gain_date'] = out[:, c + 2 * D:c + 3 * D]
+        c += 3 * D
+        iops = out[:, c:c + D * k].reshape(-1, D, k)
+        for i, name in enumerate(self.iop_names):
+            res[name] = iops[:, :, i]
+        res['log10_sd'] = out[:, c + D * k:c + 2 * D * k].reshape(-1, D, k)
+        c += 2 * D * k
+        res['fractions'] = out[:, c:c + n_em]
+        res['x'] = out[:, c + n_em:]
+        return res
+
+    def fit(self, spectra):
+        '''
+        Fit one pixel: dict of :meth:`fit_many` for this pixel, with `Rrs`,
+        the fitted spectrum of each date (list, NaN if the date is not fitted).
+        '''
+        res = {key: v[0] for key, v in self.fit_many([np.atleast_2d(r) for r in spectra]).items()}
+        x, ns, k = res.pop('x'), self.n_shared, self.n_iop
+        res['Rrs'] = []
+        for d, o in enumerate(self.inversions):
+            xi = x[ns + d * k:ns + (d + 1) * k]
+            if res['status'] < 0 or not np.all(np.isfinite(res[self.iop_names[0]][d])):
+                res['Rrs'].append(np.full(len(o.bands), np.nan))
+            elif res['optically_deep']:
+                res['Rrs'].append(o.forward(np.r_[xi, np.inf]))
+            else:
+                res['Rrs'].append(o.forward(np.r_[xi, x[0] + self.tide[d], x[1:ns]]))
+        return res
+
+
+# ---------------------------------------------------------------------------
+# image
+
+
+_WORKER = {}
+
+
+def _worker_init(config):
+    _WORKER.clear()
+    _WORKER['config'] = config
+
+
+def _fit_chunk(task):
+    # fit a chunk of pixels sharing a bin of the geometry; one PixelInversion per bin and per worker
+    geometry, Rrs = task
+    cache = _WORKER.setdefault('inversions', {})
+    if geometry not in cache:
+        cfg = _WORKER['config']
+        sza, vza, azi = geometry
+        cache[geometry] = PixelInversion(cfg['bands'], cfg['endmembers'], sza=sza, vza=vza, azi=azi, **cfg['kw'])
+    return cache[geometry].fit_many(Rrs, parallel=False)
+
+
+def _fit_chunk_multi(task):
+    # fit a chunk of pixels sharing a bin of the geometry of all the dates; one model per bin and per worker
+    geometry, spectra = task
+    cache = _WORKER.setdefault('inversions', {})
+    if geometry not in cache:
+        cfg = _WORKER['config']
+        inv = [PixelInversion(b, cfg['endmembers'], sza=geometry[3 * d], vza=geometry[3 * d + 1],
+                              azi=geometry[3 * d + 2], **{**cfg['kw'], **dkw})
+               for d, (b, dkw) in enumerate(zip(cfg['bands'], cfg['date_kw']))]
+        cache[geometry] = MultiDateInversion(inv, tide=cfg['tide'], date_test=cfg['date_test'])
+    res = cache[geometry].fit_many(spectra)
+    res.pop('x')
+    return res
+
+
+def _chunks(idx, geometry, chunk_size):
+    # (geometry, flat pixel positions) of the chunks of pixels sharing a bin of the geometry, sorted by geometry
+    keys, inverse = np.unique(geometry, axis=0, return_inverse=True)
+    inverse = np.ravel(inverse)
+    order = np.argsort(inverse, kind='stable')
+    bounds = np.r_[0, np.cumsum(np.bincount(inverse, minlength=len(keys)))]
+    chunks = []
+    for k, key in enumerate(keys):
+        sel = idx[order[bounds[k]:bounds[k + 1]]]
+        key = tuple(float(v) for v in key)
+        chunks.extend((key, sel[start:start + chunk_size]) for start in range(0, len(sel), chunk_size))
+    return chunks
+
+
+def _run_chunks(chunks, task, worker, config, store, n_jobs, progress):
+    # fit the chunks in parallel processes (at most 4 * n_jobs pending) and store the results in order
+    n_done = [0, 0]  # chunks, pixels
+
+    def done(pos, res):
+        store(pos, res)
+        n_done[0] += 1
+        n_done[1] += len(pos)
+        if progress and n_done[0] % max(len(chunks) // 20, 1) == 0:
+            print('{:.0f} % ({} pixels)'.format(100 * n_done[0] / len(chunks), n_done[1]), flush=True)
+
+    if n_jobs == 1:
+        _worker_init(config)
+        for chunk in chunks:
+            done(chunk[1], worker(task(chunk)))
+        return
+    n_workers = n_jobs or os.cpu_count()
+    pending = collections.deque()
+    with ProcessPoolExecutor(max_workers=n_workers, initializer=_worker_init, initargs=(config,)) as executor:
+        try:
+            for chunk in chunks:
+                pending.append((chunk[1], executor.submit(worker, task(chunk))))
+                if len(pending) >= 4 * n_workers:
+                    pos, future = pending.popleft()
+                    done(pos, future.result())
+            while pending:
+                pos, future = pending.popleft()
+                done(pos, future.result())
+        except BaseException:
+            for _, future in pending:
+                future.cancel()
+            raise
+
+
+def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_size=200, progress=False,
+                 dtype=np.float32, flag_kw=None, **kw):
+    r'''
+    Retrieve the IOPs, the depth and the bottom fractions over the water
+    pixels of an image (:class:`PixelInversion` per pixel).
+
+    The pixels are grouped by bins of the geometry (`angle_step`, deg; one
+    model per bin) and fitted in parallel processes. The spectra of a chunk
+    of pixels are copied from `ds` only when the chunk is sent to a process,
+    and at most ``4 * n_jobs`` chunks are pending: the memory needed beyond
+    the reflectance of `ds` (loaded once if lazy) is that of the results.
+
+    :param ds: ``xarray.Dataset`` with `Rrs` (wl, y, x) and `sza`, `vza`,
+        `azi` (y, x) or scalars (e.g. :func:`open_hgrs_enmap`); the pixels with
+        NaN at all bands are skipped
+    :param endmembers: bottom reflectances, ``xarray.DataArray`` (name, wl)
+    :param bands: :class:`Bands`; default from the coordinate `fwhm` of `ds`
+    :param n_jobs: number of processes (default: number of CPUs; 1: no
+        subprocess)
+    :param angle_step: bin of the angles (deg)
+    :param chunk_size: number of pixels per task
+    :param progress: print the progress
+    :param dtype: floating type of the results (float32 by default: 7
+        significant digits, half the memory and file size of float64)
+    :param flag_kw: thresholds of the flags (arguments of
+        :func:`GRSshallowat.flags.retrieval_flags`)
+    :param kw: arguments of :class:`PixelInversion`
+    :return: ``xarray.Dataset`` (y, x) with `depth`, `depth_sd`, `chl`,
+        `ag440`, `bbp550` (and `anap440` if `nap`), their `*_log10_sd`, `fraction` (endmember, y, x),
+        `chi2`, `chi2_deep`, `optically_deep`, `bottom_share`, `nfev`,
+        `status`, the bitmask flags `flags_shallowat`
+        (:mod:`GRSshallowat.flags`, convention of GRS) and the L2A `flags` of
+        `ds` if any; attributes: the bounds of the fit (``bounds_<parameter>``)
+        and the fraction of the pixels raising each flag (``flag_<name>``)
+    '''
+    # (y, x, wl) view of the reflectance (no copy for data in memory); spectra gathered per chunk
+    cube = np.asarray(ds['Rrs'].transpose('y', 'x', 'wl').values)
+    if bands is None:
+        bands = Bands(ds['wl'].values, ds['fwhm'].values)
+    ny, nx = ds.sizes['y'], ds.sizes['x']
+    water = np.zeros((ny, nx), dtype=bool)
+    for i in range(cube.shape[-1]):
+        water |= np.isfinite(cube[..., i])
+    idx = np.flatnonzero(water)
+    del water
+
+    def angle(name):
+        v = np.broadcast_to(np.asarray(ds[name].values if name in ds else kw.pop(name), dtype=float), (ny, nx))
+        return np.round(v.reshape(-1)[idx] / angle_step) * angle_step
+
+    chunks = _chunks(idx, np.column_stack([angle('sza'), angle('vza'), angle('azi')]), chunk_size)
+
+    def task(chunk):
+        geometry, pos = chunk
+        iy, ix = np.unravel_index(pos, (ny, nx))
+        return geometry, np.asarray(cube[iy, ix], dtype=float)
+
+    config = {'bands': bands, 'endmembers': endmembers, 'kw': kw}
+    names = [str(n) for n in endmembers['name'].values]
+    n_em = len(names)
+    npix = ny * nx
+    out = {k: np.full(npix, np.nan, dtype=dtype) for k in ('depth', 'depth_sd', 'chl', 'ag440', 'bbp550', 'chi2',
+                                                         'chi2_deep', 'optically_deep', 'bottom_share', 'nfev',
+                                                         'status')}
+    iop_names = PARAMS_IOP + (('anap440',) if kw.get('nap', False) else ())
+    if 'anap440' in iop_names:
+        out['anap440'] = np.full(npix, np.nan, dtype=dtype)
+    out['log10_sd'] = np.full((npix, len(iop_names)), np.nan, dtype=dtype)
+    out['fractions'] = np.full((npix, n_em), np.nan, dtype=dtype)
+
+    def store(pos, res):
+        for k, v in res.items():
+            out[k][pos] = v
+
+    _run_chunks(chunks, task, _fit_chunk, config, store, n_jobs, progress)
+
+    def img(v):
+        return v.reshape((ny, nx) + v.shape[1:])
+
+    coords = {'y': ds['y'], 'x': ds['x']}
+    res = xr.Dataset(coords=coords)
+    attrs = {
+        'depth': ('m', 'bottom depth'),
+        'depth_sd': ('m', 'standard deviation of the depth from the Jacobian'),
+        'chl': ('mg m-3', 'chlorophyll-a concentration'),
+        'ag440': ('m-1', 'absorption of CDOM and detritus at 440 nm'),
+        'bbp550': ('m-1', 'particulate backscattering at 550 nm'),
+        'anap440': ('m-1', 'absorption of non-algal particles at 440 nm'),
+        'chi2': ('1', 'reduced chi-square of the fit with bottom'),
+        'chi2_deep': ('1', 'reduced chi-square of the fit without bottom (optically deep water)'),
+        'optically_deep': ('1', '1: the bottom does not improve the fit (Akaike test), no depth retrieved'),
+        'bottom_share': ('1', 'share of the bottom in the subsurface reflectance at 560 nm'),
+        'nfev': ('1', 'number of model evaluations'),
+        'status': ('1', 'status of scipy least_squares (negative: not fitted)'),
+    }
+    for k, (units, desc) in attrs.items():
+        if k not in out:
+            continue
+        res[k] = (('y', 'x'), img(out[k]), {'units': units, 'description': desc})
+    for i, p in enumerate(iop_names):
+        res[p + '_log10_sd'] = (('y', 'x'), img(out['log10_sd'][:, i]),
+                                {'units': '1', 'description': 'standard deviation of log10 ' + p})
+    res['fraction'] = (('endmember', 'y', 'x'), np.moveaxis(img(out['fractions']), -1, 0),
+                       {'units': '1', 'description': 'fraction of the bottom end-member'})
+    res = res.assign_coords(endmember=names)
+    if 'spatial_ref' in ds.coords:
+        res = res.assign_coords(spatial_ref=ds.spatial_ref)
+    res.attrs.update({'sigma_abs': kw.get('sigma_abs', 3e-4), 'sigma_rel': kw.get('sigma_rel', 0.05),
+                      'angle_step': angle_step, 'wl_min': float(bands.center.min()),
+                      'wl_max': float(bands.center.max()), 'solver': kw.get('solver', 'scipy')})
+    bounds = flags.default_bounds(**kw)
+    res.attrs.update({'bounds_' + p: list(b) for p, b in bounds.items()})
+    if 'flags' in ds:
+        res['flags'] = ds['flags']
+    res[flags.FLAG_NAME] = flags.retrieval_flags(res, bounds, **(flag_kw or {}))
+    res.attrs.update(flags.flag_stats(res[flags.FLAG_NAME]))
+    return res
+
+
+def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, date_kw=None, date_test=False,
+                       n_jobs=None, angle_step=1., chunk_size=200, progress=False, dtype=np.float32, flag_kw=None,
+                       **kw):
+    r'''
+    Joint retrieval over several dates (sensors) on the same grid
+    (:class:`MultiDateInversion` per pixel): one depth and one bottom per
+    pixel, the IOPs per date.
+
+    The pixels with water on at least one date are fitted (the dates where a
+    pixel has too few valid bands are left out of its fit), grouped by bins of
+    the geometry of all the dates and fitted in parallel processes, as
+    :func:`invert_image`.
+
+    :param datasets: ``xarray.Dataset`` of each date, as for
+        :func:`invert_image`, on the same (y, x) grid (e.g. PRISMA regridded
+        on EnMAP); offsets of the L2A applied beforehand
+    :param endmembers: bottom reflectances, ``xarray.DataArray`` (name, wl)
+    :param names: names of the dates (coordinate `date` of the results)
+    :param tide: tide of each date (m), added to the common depth
+    :param bands: :class:`Bands` of each date (default from the coordinate
+        `fwhm` of each dataset)
+    :param date_kw: arguments of :class:`PixelInversion` of each date (list of
+        dicts), e.g. ``sigma_band`` or ``band_bias``
+    :param date_test: bottom kept only if it improves each date
+        (:class:`MultiDateInversion`); off by default, such pixels are kept
+        with the flag `weak_date` (low confidence)
+    :param n_jobs, angle_step, chunk_size, progress, dtype, flag_kw: as
+        :func:`invert_image`
+    :param kw: arguments of :class:`PixelInversion` shared by the dates;
+        `deep_margin` 24 by default (0 for :class:`PixelInversion`): the
+        errors of the model common to the dates are absorbed by the shared
+        bottom, and the joint fit with the Akaike test alone finds a bottom
+        in most of the optically deep water (ACTIUM, EnMAP and PRISMA: 62 %
+        of the clearly deep water with margin 0, 7 % with 24, 12 % for the
+        pixels shallow in both separate retrievals)
+    :return: ``xarray.Dataset`` with, on (y, x): `depth`, `depth_sd`,
+        `fraction` (endmember, y, x), `chi2` (joint), `chi2_deep`,
+        `optically_deep`, `nfev`, `status`, `n_dates`, and on (date, y, x):
+        the IOPs, their `*_log10_sd`, `chi2_date`, `bottom_share`; the flags
+        `flags_shallowat` (IOP at a bound on any date, low bottom share on
+        all the dates, `weak_date` below the attribute `date_gain_min`, twice
+        the number of parameters shared by the dates)
+    '''
+    D = len(datasets)
+    kw.setdefault('deep_margin', 24.)
+    names = [str(n) for n in names] if names is not None else ['date{}'.format(d) for d in range(D)]
+    date_kw = [dict(d) for d in date_kw] if date_kw is not None else [{} for _ in range(D)]
+    ref = datasets[0]
+    ny, nx = ref.sizes['y'], ref.sizes['x']
+    for ds in datasets[1:]:
+        if ds.sizes['y'] != ny or ds.sizes['x'] != nx or not (np.allclose(ds.x, ref.x) and np.allclose(ds.y, ref.y)):
+            raise ValueError('the datasets must be on the same (y, x) grid')
+    if bands is None:
+        bands = [Bands(ds['wl'].values, ds['fwhm'].values) for ds in datasets]
+    cubes = [np.asarray(ds['Rrs'].transpose('y', 'x', 'wl').values) for ds in datasets]
+    water = np.zeros((ny, nx), dtype=bool)
+    for cube in cubes:
+        for i in range(cube.shape[-1]):
+            water |= np.isfinite(cube[..., i])
+    idx = np.flatnonzero(water)
+    del water
+
+    def angle(ds, name):
+        v = np.broadcast_to(np.asarray(ds[name].values, dtype=float), (ny, nx))
+        return np.round(v.reshape(-1)[idx] / angle_step) * angle_step
+
+    geometry = np.column_stack([angle(ds, a) for ds in datasets for a in ('sza', 'vza', 'azi')])
+    chunks = _chunks(idx, geometry, chunk_size)
+    del geometry
+
+    def task(chunk):
+        key, pos = chunk
+        iy, ix = np.unravel_index(pos, (ny, nx))
+        return key, [np.asarray(cube[iy, ix], dtype=float) for cube in cubes]
+
+    config = {'bands': bands, 'endmembers': endmembers, 'kw': kw, 'date_kw': date_kw, 'tide': tide,
+              'date_test': date_test}
+    em_names = [str(n) for n in endmembers['name'].values]
+    iop_names = PARAMS_IOP + (('anap440',) if kw.get('nap', False) else ())
+    npix = ny * nx
+    out = {k: np.full(npix, np.nan, dtype=dtype) for k in _lm_multi.FIXED_COLUMNS}
+    for k in iop_names + ('chi2_date', 'chi2_gain_date', 'bottom_share'):
+        out[k] = np.full((npix, D), np.nan, dtype=dtype)
+    out['log10_sd'] = np.full((npix, D, len(iop_names)), np.nan, dtype=dtype)
+    out['fractions'] = np.full((npix, len(em_names)), np.nan, dtype=dtype)
+
+    def store(pos, res):
+        for k, v in res.items():
+            out[k][pos] = v
+
+    _run_chunks(chunks, task, _fit_chunk_multi, config, store, n_jobs, progress)
+
+    def img(v):
+        return v.reshape((ny, nx) + v.shape[1:])
+
+    res = xr.Dataset(coords={'y': ref['y'], 'x': ref['x'], 'date': names, 'endmember': em_names})
+    attrs = {
+        'depth': ('m', 'bottom depth, common to the dates (without tide)'),
+        'depth_sd': ('m', 'standard deviation of the depth from the Jacobian of the joint fit'),
+        'chi2': ('1', 'reduced chi-square of the joint fit with bottom'),
+        'chi2_deep': ('1', 'reduced chi-square of the joint fit without bottom (optically deep water)'),
+        'optically_deep': ('1', '1: the bottom does not improve the joint fit (Akaike test), no depth retrieved'),
+        'nfev': ('1', 'number of model evaluations'),
+        'status': ('1', 'status of the solver (negative: not fitted)'),
+        'n_dates': ('1', 'number of dates in the fit'),
+    }
+    for k, (units, desc) in attrs.items():
+        res[k] = (('y', 'x'), img(out[k]), {'units': units, 'description': desc})
+    iop_attrs = {'chl': ('mg m-3', 'chlorophyll-a concentration'),
+                 'ag440': ('m-1', 'absorption of CDOM and detritus at 440 nm'),
+                 'bbp550': ('m-1', 'particulate backscattering at 550 nm'),
+                 'anap440': ('m-1', 'absorption of non-algal particles at 440 nm')}
+    for i, p in enumerate(iop_names):
+        res[p] = (('date', 'y', 'x'), np.moveaxis(img(out[p]), -1, 0),
+                  {'units': iop_attrs[p][0], 'description': iop_attrs[p][1]})
+        res[p + '_log10_sd'] = (('date', 'y', 'x'), np.moveaxis(img(out['log10_sd'][:, :, i]), -1, 0),
+                                {'units': '1', 'description': 'standard deviation of log10 ' + p})
+    res['chi2_date'] = (('date', 'y', 'x'), np.moveaxis(img(out['chi2_date']), -1, 0),
+                        {'units': '1', 'description': 'mean squared normalized residual of the date'})
+    res['chi2_gain_date'] = (('date', 'y', 'x'), np.moveaxis(img(out['chi2_gain_date']), -1, 0),
+                             {'units': '1', 'description': 'chi-square gain of the bottom on the date (joint fits '
+                                                           'with and without bottom, scaled as the deep/shallow test)'})
+    res['bottom_share'] = (('date', 'y', 'x'), np.moveaxis(img(out['bottom_share']), -1, 0),
+                           {'units': '1', 'description': 'share of the bottom in the subsurface reflectance at 560 nm'})
+    res['fraction'] = (('endmember', 'y', 'x'), np.moveaxis(img(out['fractions']), -1, 0),
+                       {'units': '1', 'description': 'fraction of the bottom end-member'})
+    if 'spatial_ref' in ref.coords:
+        res = res.assign_coords(spatial_ref=ref.spatial_ref)
+    res.attrs.update({'angle_step': angle_step, 'solver': 'lm (multi-date)', 'date_test': int(bool(date_test)),
+                      'deep_margin': float(kw['deep_margin']),
+                      'date_gain_min': 2. * (1 + len(em_names) - int(bool(kw.get('sum_to_one', False)))),
+                      'tide': list(np.zeros(D) if tide is None else np.broadcast_to(tide, (D,)).astype(float))})
+    bounds = flags.default_bounds(**kw)
+    res.attrs.update({'bounds_' + p: list(b) for p, b in bounds.items()})
+    res[flags.FLAG_NAME] = flags.retrieval_flags(res, bounds, **(flag_kw or {}))
+    res.attrs.update(flags.flag_stats(res[flags.FLAG_NAME]))
+    return res

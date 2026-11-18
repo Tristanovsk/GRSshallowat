@@ -255,7 +255,7 @@ def build_moreton_bay_library(file_xlsx=MORETON_BAY_XLSX, odir=bottom_dir,
     '''
     raw = read_moreton_bay_xlsx(file_xlsx)
     raw.attrs.update(title='Moreton Bay spectral library of bottom reflectances (original spectra)',
-                     history='converted from {} with shallowat.bottom.build_moreton_bay_library'.format(
+                     history='converted from {} with GRSshallowat.bottom.build_moreton_bay_library'.format(
                          os.path.basename(file_xlsx)),
                      **_SOURCE_ATTRS)
 
@@ -285,7 +285,7 @@ def build_moreton_bay_library(file_xlsx=MORETON_BAY_XLSX, odir=bottom_dir,
                                    units='nm')
     ds.attrs.update(
         title='Moreton Bay spectral library of bottom reflectances (spectrally smoothed)',
-        history='built from {} with shallowat.bottom.build_moreton_bay_library: Gaussian-weighted local '
+        history='built from {} with GRSshallowat.bottom.build_moreton_bay_library: Gaussian-weighted local '
                 'polynomial regression (degree 2, wavelength-dependent FWHM, see smoothing_fwhm), '
                 'bands linearly interpolated before smoothing (nm): {}; resampled at 1 nm; exact duplicates removed: {}'.format(
                     os.path.basename(file_xlsx), ', '.join('{:g}-{:g}'.format(*b) for b in masked_bands),

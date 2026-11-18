@@ -5,13 +5,14 @@ pandas>=2.0
 xarray>=2023.1
 netCDF4>=1.6
 matplotlib>=3.7
+cmocean  # tutorial figures
 
 # Doc
 ipython
-sphinx
-sphinx-book-theme
+sphinx>=7.2
+sphinx-book-theme>=1.1
 sphinx-copybutton
 sphinxcontrib-mermaid
-myst-nb
-myst-parser
+myst-nb>=1.1
+myst-parser>=2.0
 linkify-it-py
