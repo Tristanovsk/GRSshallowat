@@ -17,6 +17,7 @@ sensor metadata:
   parallel, with one model per bin of the geometry.
 '''
 import collections
+import multiprocessing
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -767,6 +768,16 @@ def _chunks(idx, geometry, chunk_size):
     return chunks
 
 
+def _mp_context():
+    # fork is unsafe in a multi-threaded parent (numba, BLAS): forkserver where available, with the package
+    # preloaded in the server so that the workers do not import it again, else spawn
+    if 'forkserver' in multiprocessing.get_all_start_methods():
+        ctx = multiprocessing.get_context('forkserver')
+        ctx.set_forkserver_preload([__name__])
+        return ctx
+    return multiprocessing.get_context('spawn')
+
+
 def _run_chunks(chunks, task, worker, config, store, n_jobs, progress):
     # fit the chunks in parallel processes (at most 4 * n_jobs pending) and store the results in order
     n_done = [0, 0]  # chunks, pixels
@@ -785,7 +796,8 @@ def _run_chunks(chunks, task, worker, config, store, n_jobs, progress):
         return
     n_workers = n_jobs or os.cpu_count()
     pending = collections.deque()
-    with ProcessPoolExecutor(max_workers=n_workers, initializer=_worker_init, initargs=(config,)) as executor:
+    with ProcessPoolExecutor(max_workers=n_workers, mp_context=_mp_context(),
+                             initializer=_worker_init, initargs=(config,)) as executor:
         try:
             for chunk in chunks:
                 pending.append((chunk[1], executor.submit(worker, task(chunk))))
@@ -819,7 +831,8 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     :param endmembers: bottom reflectances, ``xarray.DataArray`` (name, wl)
     :param bands: :class:`Bands`; default from the coordinate `fwhm` of `ds`
     :param n_jobs: number of processes (default: number of CPUs; 1: no
-        subprocess)
+        subprocess). They are started with ``forkserver``: in a script, call
+        this function under ``if __name__ == '__main__':``
     :param angle_step: bin of the angles (deg)
     :param chunk_size: number of pixels per task
     :param progress: print the progress
