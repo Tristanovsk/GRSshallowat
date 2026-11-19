@@ -165,6 +165,8 @@ surface (B1 at 60 m, B2-B5): too few for H + 2 fractions + 3 IOPs.
   - Prototype done on EnMAP and PRISMA (`invert_image_multi`, Nov 2026):
     `deep_margin=24` and the flag `weak_date` as a confidence downgrade.
     Next: S2 time series, tide model, IOPs constrained between dates.
+  - Fusion study (PRISMA + 2 EnMAP, then Sentinel-2 from `grstbx-s3`):
+    [`notebook/actium/ROADMAP_fusion.md`](notebook/actium/ROADMAP_fusion.md).
 - **Empirical baseline**: the band-ratio method (Stumpf) calibrated on the
   field depths, to compare against the physics-based retrieval and to
   initialize it.
