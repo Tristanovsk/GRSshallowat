@@ -14,6 +14,7 @@ bit     name                  set where
 1       too_few_bands         not more valid bands than fitted parameters
                               (not fitted)
 2       fit_failed            no valid fit from the initial values
+                              or a fixed IOP without value
 3       not_converged         the fit stopped at the maximum number of model
                               evaluations
 4       optically_deep        the bottom does not improve the fit (Akaike
@@ -59,7 +60,7 @@ FLAG_NAME = 'flags_shallowat'
 FLAGS = {
     'nodata': (0, 'no valid Rrs, pixel not fitted'),
     'too_few_bands': (1, 'not more valid bands than fitted parameters, pixel not fitted'),
-    'fit_failed': (2, 'no valid fit from the initial values'),
+    'fit_failed': (2, 'no valid fit from the initial values, or a fixed IOP without value'),
     'not_converged': (3, 'fit stopped at the maximum number of model evaluations'),
     'optically_deep': (4, 'bottom does not improve the fit (Akaike test): optically deep water, no depth'),
     'depth_at_min': (5, 'depth at the lower bound of the fit ({:g} m)'),
@@ -150,13 +151,15 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
     conditions = {
         'nodata': status.isnull(),
         'too_few_bands': status == -1,
-        'fit_failed': status == -2,
+        'fit_failed': status <= -2,
         'not_converged': status == 0,
         'optically_deep': fitted & (res['optically_deep'] == 1),
         'depth_at_min': shallow & depth_min,
         'depth_at_max': shallow & depth_max,
-        **{p + '_at_bound': fitted & any_date(_at_bound(res[p], bounds[p], True, bound_tol)[0]) if p in res
-           else xr.zeros_like(fitted) for p in ('chl', 'ag440', 'bbp550', 'anap440')},
+        # IOPs fixed (not fitted, attribute fixed_iop) are never at a bound
+        **{p + '_at_bound': fitted & any_date(_at_bound(res[p], bounds[p], True, bound_tol)[0])
+           if p in res and not res[p].attrs.get('fixed_iop') else xr.zeros_like(fitted)
+           for p in ('chl', 'ag440', 'bbp550', 'anap440')},
         'high_chi2': fitted & (xr.where(res['optically_deep'] == 1, res['chi2_deep'], res['chi2']) > chi2_max),
         'high_depth_sd': shallow & ~(res['depth_sd'] <= np.maximum(sd_abs, sd_rel * res['depth'])),
         'low_bottom_share': shallow & (bottom_share < bottom_share_min),
