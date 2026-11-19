@@ -384,3 +384,191 @@ def test_invert_image_multi_weak_date(endmembers):
     assert create_mask(hard.flags_shallowat, tokeep=['weak_date']).values.all()
     # default margin of the joint fit
     assert invert_image_multi(ds, endmembers, n_jobs=1).attrs['deep_margin'] == 24.
+
+
+# ---------------------------------------------------------------------------
+# fixed IOPs
+
+SOLVERS = ['scipy', pytest.param('lm', marks=needs_numba)]
+S2_CENTER = np.array([443., 490., 560., 665., 705.])
+S2_FWHM = np.array([21., 66., 36., 31., 15.])
+X_TRUE = np.r_[np.log10([2., 0.2, 0.03]), 2.5, 0.6, 0.4]
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_fixed_iops(endmembers, solver):
+    kw = dict(sza=20., vza=28., azi=134., solver=solver)
+    R = PixelInversion(Bands(CENTER, FWHM), endmembers, **kw).forward(X_TRUE)
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, fixed_iops={'ag440': 0.2, 'chl': 2.}, **kw)
+    assert inv.fixed_iops == ('chl', 'ag440') and inv.n_free == inv.n_param - 2
+    res = inv.fit(R)
+    assert res['status'] > 0 and res['optically_deep'] == 0
+    assert (res['chl'], res['ag440']) == (pytest.approx(2.), pytest.approx(0.2))
+    assert res['bbp550'] == pytest.approx(0.03, rel=1e-3)
+    assert res['depth'] == pytest.approx(2.5, rel=1e-3)
+    np.testing.assert_allclose(res['fractions'], [0.6, 0.4], atol=2e-3)
+    np.testing.assert_array_equal(res['log10_sd'][:2], 0.)
+    assert res['log10_sd'][2] > 0
+    # values per pixel replace the defaults; NaN keeps the default
+    wrong = inv.fit(R, iops=[0.5, np.nan])
+    assert wrong['chl'] == pytest.approx(0.5) and wrong['ag440'] == pytest.approx(0.2)
+    assert wrong['chi2'] > res['chi2']
+    assert inv.fit(R, iops={'chl': 2.})['depth'] == pytest.approx(2.5, rel=1e-3)
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_fixed_iops_per_pixel(endmembers, solver):
+    kw = dict(sza=20., vza=28., azi=134., solver=solver)
+    R = PixelInversion(Bands(CENTER, FWHM), endmembers, **kw).forward(X_TRUE)
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, fixed_iops={'chl': None, 'ag440': None, 'bbp550': None},
+                         **kw)
+    with pytest.raises(ValueError, match='no default'):
+        inv.fit(R)
+    many = inv.fit_many(np.array([R, R]), iops=np.array([[2., 0.2, 0.03], [np.nan, 0.2, 0.03]]))
+    assert many['status'][0] > 0 and many['status'][1] == -3
+    assert many['depth'][0] == pytest.approx(2.5, rel=1e-4) and np.isnan(many['depth'][1])
+    # all the IOPs fixed: deep water evaluated, not fitted
+    deep = inv.fit(PixelInversion(Bands(CENTER, FWHM), endmembers, **kw).forward(np.r_[X_TRUE[:3], np.inf, 0., 0.]),
+                   iops=[2., 0.2, 0.03])
+    assert deep['optically_deep'] == 1 and deep['status'] > 0
+    np.testing.assert_array_equal(deep['log10_sd'], 0.)
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_fixed_iops_sentinel2(endmembers, solver):
+    # 5 bands below the surface: not posed with free IOPs (6 parameters), posed with the IOPs fixed
+    kw = dict(sza=20., vza=8., azi=158., solver=solver)
+    free = PixelInversion(Bands(S2_CENTER, S2_FWHM), endmembers, **kw)
+    R = free.forward(X_TRUE)
+    assert free.fit(R)['status'] == -1
+    inv = PixelInversion(Bands(S2_CENTER, S2_FWHM), endmembers, fixed_iops={'chl': 2., 'ag440': 0.2, 'bbp550': 0.03},
+                         **kw)
+    res = inv.fit(R * (1 + 0.003 * np.sin(np.arange(5))))
+    assert inv.n_free == 3 and res['status'] > 0 and res['optically_deep'] == 0
+    assert res['depth'] == pytest.approx(2.5, rel=2e-2)
+    np.testing.assert_allclose(res['fractions'], [0.6, 0.4], atol=2e-2)
+
+
+@needs_numba
+def test_fixed_iops_lm_matches_scipy(endmembers):
+    kw = dict(sza=20., vza=28., azi=134., fixed_iops={'ag440': 0.25})
+    inv = {s: PixelInversion(Bands(CENTER, FWHM), endmembers, solver=s, **kw) for s in ('scipy', 'lm')}
+    noise = 1 + 0.01 * np.sin(np.arange(len(CENTER)))
+    for x in (X_TRUE, np.r_[X_TRUE[:3], np.inf, 0., 0.]):
+        R = inv['lm'].forward(x) * noise
+        a, s = inv['lm'].fit(R), inv['scipy'].fit(R)
+        assert a['optically_deep'] == s['optically_deep']
+        for k in ('chl', 'ag440', 'bbp550', 'chi2', 'chi2_deep'):
+            assert a[k] == pytest.approx(s[k], rel=1e-3, abs=1e-6), k
+        np.testing.assert_allclose(a['log10_sd'], s['log10_sd'], rtol=1e-2, atol=1e-12)
+        if not a['optically_deep']:
+            assert a['depth'] == pytest.approx(s['depth'], rel=1e-4)
+
+
+def test_fixed_iops_errors(endmembers):
+    with pytest.raises(ValueError, match='unknown IOP'):
+        PixelInversion(Bands(CENTER, FWHM), endmembers, fixed_iops={'anap440': 0.1})
+    with pytest.raises(ValueError, match='> 0'):
+        PixelInversion(Bands(CENTER, FWHM), endmembers, fixed_iops={'chl': 0.})
+
+
+@needs_numba
+def test_fixed_iops_multi_date_not_supported(endmembers):
+    from GRSshallowat.image import MultiDateInversion
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, fixed_iops={'chl': 1.})
+    with pytest.raises(NotImplementedError):
+        MultiDateInversion([inv, inv])
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_invert_image_fixed_iop_maps(endmembers, solver):
+    kw = dict(sza=20., vza=8., azi=158.)
+    ref = PixelInversion(Bands(S2_CENTER, S2_FWHM), endmembers, **kw)
+    depth = np.array([[1., 2.], [3., 4.]])
+    chl = np.array([[0.5, 1.], [2., np.nan]])
+    R = np.full((2, 2, 5), np.nan)
+    for (i, j), d in np.ndenumerate(depth):
+        c = chl[i, j] if np.isfinite(chl[i, j]) else 1.
+        R[i, j] = ref.forward(np.r_[np.log10([c, 0.2, 0.03]), d, 0.6, 0.4])
+    ds = xr.Dataset({'Rrs': (('y', 'x', 'wl'), R), 'chl_map': (('y', 'x'), chl), **kw},
+                    coords={'wl': S2_CENTER, 'fwhm': ('wl', S2_FWHM), 'y': [1., 0.], 'x': [0., 1.]})
+    ag = xr.DataArray(np.full((2, 2), 0.2), dims=('y', 'x'))
+    out = invert_image(ds, endmembers, n_jobs=1, solver=solver,
+                       fixed_iops={'chl': 'chl_map', 'ag440': ag, 'bbp550': 0.03})
+    ok = np.isfinite(chl)
+    np.testing.assert_allclose(out.depth.values[ok], depth[ok], rtol=1e-3)
+    np.testing.assert_allclose(out.chl.values[ok], chl[ok], rtol=1e-6)
+    assert out.status.values[1, 1] == -3 and np.isnan(out.depth.values[1, 1])
+    assert out.chl.attrs['fixed_iop'] == 1 and out.attrs['fixed_iops'] == 'chl, ag440, bbp550'
+    from GRSshallowat.flags import create_mask
+    bits = out.flags_shallowat
+    assert int(create_mask(bits, tokeep=['fit_failed'])[1, 1]) == 0          # bit set: kept
+    assert (create_mask(bits, tokeep=['chl_at_bound']) == 1).all()           # never at a bound
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_fixed_iops_sd_propagation(endmembers, solver):
+    # depth sd = sqrt(sd0^2 + (dH/dlog10 chl)^2 sd_chl^2), dH/dlog10 chl from refits at perturbed fixed chl
+    kw = dict(sza=20., vza=8., azi=158., solver=solver)
+    R = PixelInversion(Bands(S2_CENTER, S2_FWHM), endmembers, **kw).forward(X_TRUE)
+    iops = {'chl': 2., 'ag440': 0.2, 'bbp550': 0.03}
+    exact = PixelInversion(Bands(S2_CENTER, S2_FWHM), endmembers, fixed_iops=iops, **kw)
+    sd_chl = 0.1
+    inv = PixelInversion(Bands(S2_CENTER, S2_FWHM), endmembers, fixed_iops=iops, fixed_iops_sd={'chl': sd_chl}, **kw)
+    r0, r1 = exact.fit(R), inv.fit(R)
+    assert r1['depth'] == pytest.approx(r0['depth'], rel=1e-10)
+    np.testing.assert_allclose(r0['log10_sd'], 0.)
+    np.testing.assert_allclose(r1['log10_sd'], [sd_chl, 0., 0.])
+    eps = 1e-3
+    h = [exact.fit(R, iops=[2. * 10 ** s, 0.2, 0.03])['depth'] for s in (eps, -eps)]
+    dh = (h[0] - h[1]) / (2 * eps)
+    assert abs(dh) > 0.1
+    assert r1['depth_sd'] == pytest.approx(np.hypot(r0['depth_sd'], dh * sd_chl), rel=2e-2)
+    # per pixel: NaN keeps the default, values replace it
+    many = inv.fit_many(np.array([R, R]), iops_sd=np.array([[np.nan, np.nan, np.nan], [0.2, 0., 0.]]))
+    assert many['depth_sd'][0] == pytest.approx(r1['depth_sd'], rel=1e-8)
+    assert many['depth_sd'][1] == pytest.approx(np.hypot(r0['depth_sd'], dh * 0.2), rel=2e-2)
+    with pytest.raises(ValueError, match='not in fixed_iops'):
+        PixelInversion(Bands(S2_CENTER, S2_FWHM), endmembers, fixed_iops={'chl': 1.}, fixed_iops_sd={'ag440': 0.1})
+
+
+@needs_numba
+def test_fixed_iops_sd_lm_matches_scipy(endmembers):
+    kw = dict(sza=20., vza=28., azi=134., fixed_iops={'ag440': 0.25, 'chl': 2.}, fixed_iops_sd={'ag440': 0.05,
+                                                                                               'chl': 0.15})
+    inv = {s: PixelInversion(Bands(CENTER, FWHM), endmembers, solver=s, **kw) for s in ('scipy', 'lm')}
+    noise = 1 + 0.01 * np.sin(np.arange(len(CENTER)))
+    for x in (X_TRUE, np.r_[X_TRUE[:3], np.inf, 0., 0.]):
+        R = inv['lm'].forward(x) * noise
+        a, s = inv['lm'].fit(R), inv['scipy'].fit(R)
+        assert a['optically_deep'] == s['optically_deep']
+        np.testing.assert_allclose(a['log10_sd'], s['log10_sd'], rtol=1e-2)
+        if not a['optically_deep']:
+            assert a['depth_sd'] == pytest.approx(s['depth_sd'], rel=1e-2)
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_invert_image_fixed_iop_sd_maps(endmembers, solver):
+    kw = dict(sza=20., vza=8., azi=158.)
+    ref = PixelInversion(Bands(S2_CENTER, S2_FWHM), endmembers, **kw)
+    R = np.array([[ref.forward(np.r_[X_TRUE[:3], d, 0.6, 0.4]) for d in (1., 2.)]])
+    sd = np.array([[0., 0.2]])
+    ds = xr.Dataset({'Rrs': (('y', 'x', 'wl'), R), 'chl_sd': (('y', 'x'), sd), **kw},
+                    coords={'wl': S2_CENTER, 'fwhm': ('wl', S2_FWHM), 'y': [0.], 'x': [0., 1.]})
+    iops = {'chl': 2., 'ag440': 0.2, 'bbp550': 0.03}
+    out = invert_image(ds, endmembers, n_jobs=1, solver=solver, fixed_iops=iops, fixed_iops_sd={'chl': 'chl_sd'})
+    base = invert_image(ds, endmembers, n_jobs=1, solver=solver, fixed_iops=iops)
+    np.testing.assert_allclose(out.chl_log10_sd.values, sd)
+    assert out.depth_sd.values[0, 0] == pytest.approx(base.depth_sd.values[0, 0], rel=1e-6)
+    assert out.depth_sd.values[0, 1] > (1 + 1e-3) * base.depth_sd.values[0, 1]
+
+
+def test_fixed_iops_sd_cap(endmembers):
+    # a standard deviation larger than the bounds allow is capped at range / sqrt(12) (log10)
+    kw = dict(sza=20., vza=8., azi=158., fixed_iops={'chl': 2., 'ag440': 0.2, 'bbp550': 0.03})
+    R = PixelInversion(Bands(S2_CENTER, S2_FWHM), endmembers, sza=20., vza=8., azi=158.).forward(X_TRUE)
+    inv = PixelInversion(Bands(S2_CENTER, S2_FWHM), endmembers, **kw)
+    cap = 4. / np.sqrt(12.)          # chl in 0.01-100
+    big, capped = inv.fit(R, iops_sd=[250., 0., 0.]), inv.fit(R, iops_sd=[cap, 0., 0.])
+    assert big['log10_sd'][0] == pytest.approx(cap)
+    assert big['depth_sd'] == pytest.approx(capped['depth_sd'], rel=1e-10)

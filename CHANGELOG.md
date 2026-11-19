@@ -72,6 +72,27 @@ and the project follows [Semantic Versioning](https://semver.org/).
   chi-square: depth poorly constrained), 3 pixels with a chi-square > 1 %
   higher (another local minimum). The default stays `solver='scipy'`.
   `fit_many(parallel=True)` fits in numba threads, which do not scale yet.
+- `PixelInversion(fixed_iops={name: value})`: IOPs held at given values
+  instead of fitted (`chl`, `ag440`, `bbp550`, `anap440`), with both solvers.
+  The fixed IOPs do not count in the degrees of freedom (validity of a pixel,
+  reduced chi-square), and the optically deep test fits the remaining free
+  IOPs (evaluated only if all are fixed). `fixed_iops_sd={name: sd}`
+  (standard deviation of log10; per pixel with `iops_sd`, or maps in
+  `invert_image`) is propagated to first order into the uncertainties of the
+  fitted parameters (depth, fractions, free IOPs):
+  C_f = (Jf^T Jf)^-1 + S diag(sd^2) S^T, S = -(Jf^T Jf)^-1 Jf^T Jt; the
+  `log10_sd` of a fixed IOP is its given sd (0 without: taken as exact),
+  capped at the sd of a uniform distribution over its bounds,
+  (log10 max - log10 min) / sqrt(12) (an IOP not constrained by the retrieval
+  that gave it can come with a meaningless sd). A value
+  `None` is given per pixel: `fit(Rrs, iops=...)`, `fit_many(Rrs, iops=...)`,
+  and in `invert_image` a (y, x) array, `DataArray` or the name of a variable
+  of the dataset as value of `fixed_iops`; status -3 (flag `fit_failed`)
+  where a fixed IOP has no value. The IOPs fixed carry the attribute
+  `fixed_iop` and never raise `<iop>_at_bound`; attribute `fixed_iops` of the
+  results. Needed for one Sentinel-2 spectrum: 5 bands below the surface
+  against 6 parameters with free IOPs. Not supported by `MultiDateInversion`
+  (NotImplementedError).
 - Bitmask flags of the retrieval, convention of GRS and GRSl2bgen (new module
   `shallowat.flags`): `invert_image` adds the `uint32` bit field
   `flags_shallowat` (`flag_names`, `flag_descriptions`; bits: nodata,
