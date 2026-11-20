@@ -42,10 +42,25 @@ def regrid(ds, grid, crs=CRS, resampling='nearest'):
     return out.assign_coords(keep).assign_attrs(ds.attrs)
 
 
+def fill_angles(ds, names=('sza', 'vza', 'azi')):
+    '''
+    Angles NaN (outside the footprint of a scene regridded on a larger grid)
+    filled with their mean: the joint fit of several scenes needs the
+    geometry of every scene at every pixel, even where one has no data.
+    '''
+    return ds.assign(**{a: ds[a].fillna(float(ds[a].mean())) for a in names if a in ds})
+
+
 def open_enmap_on(grid, file, metadata, wl_range=(400., 720.)):
     '''hGRS L2A of EnMAP (angles and FWHM of the L1C METADATA.XML) on `grid`.'''
     ds = open_hgrs_enmap(file, metadata=metadata, wl_range=wl_range).load()
-    return regrid(ds[['Rrs', 'sza', 'vza', 'azi']], grid)
+    return fill_angles(regrid(ds[['Rrs', 'sza', 'vza', 'azi']], grid))
+
+
+def enmap_swir_on(grid, file, metadata, wl_swir=(990., 1110.)):
+    '''Median Rrs of the EnMAP L2A over `wl_swir` on `grid` (water black: residual of the correction).'''
+    ds = open_hgrs_enmap(file, metadata=metadata, wl_range=wl_swir)[['Rrs']].load()
+    return regrid(ds.Rrs.median('wl').to_dataset(name='Rrs_swir'), grid).Rrs_swir
 
 
 # ---------------------------------------------------------------------------
@@ -308,7 +323,7 @@ def lonlat_bbox(bbox, crs=CRS):
     return min(lon), min(lat), max(lon), max(lat)
 
 
-def open_s2(path, bbox, crs=CRS, bands=tuple(S2_FWHM), level=0, glint_max=None):
+def open_s2(path, bbox, crs=CRS, bands=tuple(S2_FWHM), level=0, glint_max=None, nir=865, swir=1610):
     '''
     GRS L2A of Sentinel-2 (Zarr, local or s3://) over `bbox` (in `crs`), for
     `invert_image`:
@@ -317,7 +332,10 @@ def open_s2(path, bbox, crs=CRS, bands=tuple(S2_FWHM), level=0, glint_max=None):
       (land, cloud, shadow, ...) or BRDFg > `glint_max`;
     - `fwhm` coordinate from S2_FWHM, the band centres of `central_wavelength`;
     - `sza`, `vza` and `azi` (invRrs convention, from the GRS `raa` =
-      (vaa - saa) mod 360, as `relative_azimuth(0, raa)`).
+      (vaa - saa) mod 360, as `relative_azimuth(0, raa)`);
+    - `Rrs_nir` and `Rrs_swir`, the Rrs at `nir` and `swir` nm (None: not
+      read), masked as Rrs: residual of the correction where the water is
+      black.
 
     The tile must be in the UTM zone of `crs` (else reproject the result).
     '''
@@ -327,14 +345,20 @@ def open_s2(path, bbox, crs=CRS, bands=tuple(S2_FWHM), level=0, glint_max=None):
     if epsg is not None and epsg != crs:
         raise ValueError('tile in EPSG:{}, expected {}'.format(epsg, crs))
     ds = ds.rio.clip_box(*bbox)
-    ds = ds[['Rrs', 'mask', 'sza', 'vza', 'raa', 'BRDFg', 'aot550']].sel(wl=list(bands)).load()
+    extra = [w for w in (nir, swir) if w is not None]
+    ds = ds[['Rrs', 'mask', 'sza', 'vza', 'raa', 'BRDFg', 'aot550']].sel(wl=list(bands) + extra).load()
     ok = ds['mask'] == 0
     if glint_max is not None:
         ok &= ds.BRDFg <= glint_max
-    center = ds.central_wavelength.values if 'central_wavelength' in ds.coords else ds.wl.values
     fill = lambda v: v.fillna(float(v.mean()))   # angles NaN outside the swath / on no-data
     azi = relative_azimuth(0., fill(ds.raa).values)
-    out = xr.Dataset({'Rrs': ds.Rrs.where(ok),
+    for name, w in (('Rrs_nir', nir), ('Rrs_swir', swir)):
+        if w is not None:
+            extra_vars = {name: ds.Rrs.sel(wl=w, drop=True).where(ok)}
+            ds = ds.assign(**extra_vars)
+    ds = ds.sel(wl=list(bands))
+    center = ds.central_wavelength.values if 'central_wavelength' in ds.coords else ds.wl.values
+    out = xr.Dataset({'Rrs': ds.Rrs.where(ok), **{v: ds[v] for v in ('Rrs_nir', 'Rrs_swir') if v in ds},
                       'sza': fill(ds.sza), 'vza': fill(ds.vza),
                       'azi': (('y', 'x'), azi),
                       'BRDFg': ds.BRDFg, 'aot550': ds.aot550},
