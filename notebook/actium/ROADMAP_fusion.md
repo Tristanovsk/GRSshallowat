@@ -87,9 +87,11 @@ with the repeatability spectrum as their error budget.
     sensors differ (EnMAP 1000-1100 nm ~1e-3, S2 1610 nm 0.1-0.3e-3 sr-1) and are not flat. Raw
     PRISMA is within 4-18 % of S2C one day apart (492-665 nm); with the baseline removed, S2 is
     1.4-1.8x brighter. **The flat baseline removed from PRISMA in `actium_fusion_hyper.ipynb` is
-    what makes PRISMA and the fused median too dark**: dropped (`PRISMA_GLINT_BASE = False`, 20
-    Nov 2026), no scene of either notebook is baseline-corrected now; the older caches are kept in
-    `data/actium/fusion*/old_prisma_glintbase/`.
+    what makes PRISMA and the fused median too dark**. Dropping it (whole gulf, 20 Nov 2026) raises
+    the false bottoms in the clearly deep water: PRISMA 43 → 81 %, fused median 8 → 51 %, σ spread
+    0 → 7 %. Kept (`PRISMA_GLINT_BASE = True`) until the residual is handled in the fit (free
+    additive term per scene, or in σ); the no-baseline caches are in
+    `data/actium/fusion*/no_prisma_glintbase/`.
   - S2 retrievals now with `SWIR_BASELINE = False` and B1 down-weighted (`B1_SIGMA` 3e-3 sr-1).
     Fused median with the hyperspectral IOPs (Arachtos): depth MdAD 0.09 m to the hyperspectral
     depth (0.17 m before), 92 % same deep/shallow class, 0.2 % false bottoms, 6 shallow stations
