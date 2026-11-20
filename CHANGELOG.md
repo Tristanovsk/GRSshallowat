@@ -6,6 +6,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-20
+
 ### Added
 - Deep water relationships of invRrs fitted on reflectances normalized by the
   downwelling irradiance, with an illumination term $(1 + c f_d)$:
@@ -219,6 +221,11 @@ and the project follows [Semantic Versioning](https://semver.org/).
   (`docs/requirements.txt`) instead of the deprecated `mambaforge-22.9`
   conda image; PDF and EPUB formats (HTMLZip is no longer offered);
   minimum versions of Sphinx, sphinx-book-theme, myst-nb and myst-parser.
+- Retrieval page: fixed IOPs (`fixed_iops`, `fixed_iops_sd`) and the
+  first-order propagation of their uncertainty.
+- Documentation requirements: Sphinx >= 8.2, myst-nb >= 1.2, myst-parser >= 4.0
+  (built without warnings with Sphinx 9.1, myst-nb 1.4, myst-parser 5.2,
+  sphinx-book-theme 1.4).
 - Installation page and README: invRrs >= 1.4 (`git clone --branch v1.4.0`),
   with a note on the split of `invRrs.solver`. Model page: `DeepWater` and
   the invRrs forward model, and band integration of the monochromatic

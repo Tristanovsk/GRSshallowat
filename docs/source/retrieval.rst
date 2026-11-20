@@ -149,6 +149,45 @@ good-quality depths:
    # other thresholds on a saved retrieval
    flags = retrieval_flags(res, chi2_max=2., depth_sd_max=(0.3, 0.2))
 
+Fixed IOPs
+----------
+
+A multispectral spectrum has too few bands to fit the IOPs with the depth and
+the bottom (Sentinel-2: 5 bands below the surface against 6 parameters with
+two end-members). ``fixed_iops`` holds some or all of the IOPs (``chl``,
+``ag440``, ``bbp550``, ``anap440``) at given values, e.g. those retrieved
+from a hyperspectral scene or over the nearby optically deep water. They do
+not count in the degrees of freedom (validity of a pixel, reduced
+:math:`\chi^2`), and the optically deep test fits the IOPs left free.
+
+``fixed_iops_sd`` gives their uncertainty (standard deviation of
+:math:`\log_{10}`), propagated to first order into the uncertainty of the
+fitted parameters :math:`p` (depth, fractions, free IOPs):
+
+.. math::
+
+   C_p = (J_p^T J_p)^{-1} + S\, \mathrm{diag}(\sigma_t^2)\, S^T, \qquad
+   S = -(J_p^T J_p)^{-1} J_p^T J_t
+
+with :math:`J_p` and :math:`J_t` the Jacobians of the weighted residuals with
+respect to the fitted parameters and to the fixed IOPs. The sd of a fixed IOP
+is capped at that of a uniform distribution over its bounds
+(:math:`(\log_{10} \max - \log_{10} \min)/\sqrt{12}`). Without
+``fixed_iops_sd``, the fixed IOPs are taken as exact.
+
+In :func:`~GRSshallowat.image.invert_image`, values and uncertainties are
+scalars, (y, x) arrays, ``DataArray`` or names of variables of the dataset.
+A pixel where a fixed IOP is NaN gets status -3 (flag ``fit_failed``).
+
+.. code-block:: python
+
+   # IOPs of a hyperspectral retrieval on the Sentinel-2 grid
+   iops = {n: hyper[n] for n in ('chl', 'ag440', 'bbp550')}
+   iops_sd = {n: hyper[n + '_log10_sd'] for n in iops}
+   res = invert_image(s2, endmembers, solver='lm', fixed_iops=iops, fixed_iops_sd=iops_sd)
+
+Fixed IOPs are not available in :class:`~GRSshallowat.image.MultiDateInversion`.
+
 Several dates
 -------------
 
