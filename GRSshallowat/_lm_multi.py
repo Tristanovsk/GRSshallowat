@@ -30,6 +30,11 @@ penalty (residuals of the date in the joint fits with and without bottom, same
 scaling by the reduced chi-square): a bottom seen in the sum of the dates but
 not on each of them (e.g. a model error common to the dates) gives an
 optically deep pixel.
+
+**Offset** (`n_off` = 1): one spectrally flat offset per date, after the
+concentrations of the date (block of :math:`k + 1` parameters per date), with
+the Gaussian prior of the date (`off0`, `offw`, one residual per date), as in
+:mod:`GRSshallowat._lm`.
 '''
 import numpy as np
 
@@ -39,18 +44,23 @@ from ._lm import FTOL, GTOL, XTOL
 
 #: Columns of the output of :func:`fit_batch` before the per-date columns
 FIXED_COLUMNS = ('depth', 'depth_sd', 'chi2', 'chi2_deep', 'optically_deep', 'nfev', 'status', 'n_dates')
+#: Per-date columns after FIXED_COLUMNS (D each), before the IOPs
+DATE_COLUMNS = ('chi2_date', 'bottom_share', 'chi2_gain_date', 'offset', 'offset_sd')
 
 
-def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide, active):
-    # residuals of all the dates (bands concatenated) and their Jacobian with respect to x
+def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide, active, n_off, off0,
+              offw):
+    # residuals of all the dates (bands concatenated, then the priors of the offsets if n_off) and their
+    # Jacobian with respect to x
     aw, bbw, A, Bs, rho_pi, illum, B, du_c, du_b = model
     relation, level, eta, gamma, mu_s, mu_v = scal
     D = h0.shape[0] - 1
     nb = Rs.shape[0]
     p = x.shape[0]
+    kb = k + n_off
     ns = 0 if deep else 1 + (n_em - 1 if sum_to_one else n_em)
-    r = np.zeros(nb)
-    J = np.zeros((nb, p))
+    r = np.zeros(nb + n_off * D)
+    J = np.zeros((nb + n_off * D, p))
     n_hr = aw.shape[0]
     if deep:
         rhob = np.zeros(n_hr)
@@ -65,7 +75,8 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b
             continue
         a, b = h0[d], h0[d + 1]
         for i in range(k):
-            conc[i] = 10. ** x[ns + d * k + i]
+            conc[i] = 10. ** x[ns + d * kb + i]
+        delta = x[ns + d * kb + k] if n_off else 0.
         depth = 0. if deep else x[0] + tide[d]
         R, Jhr = _lm._rrs(conc, depth, deep, np.ascontiguousarray(rhob[a:b]),
                           np.ascontiguousarray(drhob[:, a:b]), aw[a:b], bbw[a:b],
@@ -81,24 +92,31 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b
                 qq = q - a
                 s += m * R[qq]
                 for i in range(k):
-                    J[bb, ns + d * k + i] += m * Jhr[qq, i]
+                    J[bb, ns + d * kb + i] += m * Jhr[qq, i]
                 if not deep:
                     J[bb, 0] += m * Jhr[qq, k]
                     for j in range(ns - 1):
                         J[bb, 1 + j] += m * Jhr[qq, k + 1 + j]
-            r[bb] = s * w[bb] - Rs[bb]
+            r[bb] = (s + delta) * w[bb] - Rs[bb]
             for j in range(p):
                 J[bb, j] *= w[bb]
+            if n_off:
+                J[bb, ns + d * kb + k] = w[bb]
+        if n_off:
+            r[nb + d] = (delta - off0[d]) * offw[d]
+            J[nb + d, ns + d * kb + k] = offw[d]
     return r, J
 
 
-def _lm_multi(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide, active):
+def _lm_multi(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide, active,
+              n_off, off0, offw):
     # _lm._lm with the evaluation of all the dates; parameters with lower == upper are fixed
     p = x0.shape[0]
     fixed = lower == upper
     max_nfev = 100 * max(p - int(fixed.sum()), 1)
     x = np.minimum(np.maximum(x0, lower), upper)
-    r, J = _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide, active)
+    r, J = _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide, active, n_off, off0,
+                     offw)
     nfev = 1
     if not np.all(np.isfinite(r)) or not np.all(np.isfinite(J)):
         return x, np.inf, J, nfev, -2
@@ -150,7 +168,7 @@ def _lm_multi(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one,
             status = 3
             break
         r_new, J_new = _evaluate(x_new, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide,
-                                 active)
+                                 active, n_off, off0, offw)
         nfev += 1
         cost_new = 0.5 * np.dot(r_new, r_new)
         if not np.isfinite(cost_new) or not np.all(np.isfinite(J_new)):
@@ -184,27 +202,36 @@ def _sd_free(J, free):
 
 
 def _fit_pixel(Rs, w, n_valid_date, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0,
-               tide, deep_test, deep_margin, date_test, i560, out):
-    # out: FIXED_COLUMNS, then per date chi2 (D), bottom_share (D), chi2 gain of the bottom (D), IOPs (D k),
-    # log10_sd (D k), fractions (n_em), x (p)
+               tide, deep_test, deep_margin, date_test, i560, n_off, off0, offw, out):
+    # out: FIXED_COLUMNS, then per date (DATE_COLUMNS) chi2 (D), bottom_share (D), chi2 gain of the bottom (D),
+    # offset (D), offset_sd (D), then IOPs (D k), log10_sd (D k), fractions (n_em), x (p)
     D = h0.shape[0] - 1
     p = x0.shape[0]
-    ns = p - D * k
+    kb = k + n_off
+    ns = p - D * kb
     nfix = 8
-    active = n_valid_date > k
+    active = n_valid_date > kb
     n_act = int(active.sum())
     lower = lower.copy()
     upper = upper.copy()
     x0 = x0.copy()
+    offw = offw.copy()
     for d in range(D):
         if not active[d]:
-            for i in range(k):
-                lower[ns + d * k + i] = upper[ns + d * k + i] = x0[ns + d * k + i]
+            offw[d] = 0.
+            for i in range(kb):
+                lower[ns + d * kb + i] = upper[ns + d * kb + i] = x0[ns + d * kb + i]
+        elif n_off and not np.isfinite(off0[d] * offw[d]):
+            out[6] = -3.
+            out[5] = 0.
+            return
     n_valid = 0
     for d in range(D):
         if active[d]:
             n_valid += n_valid_date[d]
-    p_free = ns + n_act * k
+            if n_off and offw[d] > 0:
+                n_valid += 1  # the prior of the offset
+    p_free = ns + n_act * kb
     out[7] = n_act
     if n_act == 0 or n_valid <= p_free:
         out[6] = -1.
@@ -219,7 +246,7 @@ def _fit_pixel(Rs, w, n_valid_date, x0, starts, lower, upper, M, lo, hi, model, 
         xs = x0.copy()
         xs[0] = d0
         xr, cost, J, n, st = _lm_multi(xs, lower, upper, False, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k,
-                                       h0, b0, tide, active)
+                                       h0, b0, tide, active, n_off, off0, offw)
         nfev += n
         if st >= 0 and cost < best_cost:
             best_x, best_cost, best_J, best_status = xr, cost, J, st
@@ -235,15 +262,16 @@ def _fit_pixel(Rs, w, n_valid_date, x0, starts, lower, upper, M, lo, hi, model, 
     c_gain = nfix + 2 * D
     if deep_test:
         xd, cost_d, Jd, n, st_d = _lm_multi(best_x[ns:].copy(), lo_d, up_d, True, Rs, w, M, lo, hi, model, scal,
-                                            sum_to_one, n_em, k, h0, b0, tide, active)
+                                            sum_to_one, n_em, k, h0, b0, tide, active, n_off, off0, offw)
         nfev += n
         if st_d >= 0:
-            chi2_deep = 2 * cost_d / max(n_valid - n_act * k, 1)
+            chi2_deep = 2 * cost_d / max(n_valid - n_act * kb, 1)
             is_deep = 2 * (cost_d - best_cost) / max(chi2, 1.) < 2 * ns + deep_margin
             # chi-square gain of the bottom on each date
             r_sh, _ = _evaluate(best_x, False, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide,
-                                active)
-            r_dp, _ = _evaluate(xd, True, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide, active)
+                                active, n_off, off0, offw)
+            r_dp, _ = _evaluate(xd, True, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide, active,
+                                n_off, off0, offw)
             for d in range(D):
                 if not active[d]:
                     continue
@@ -263,7 +291,8 @@ def _fit_pixel(Rs, w, n_valid_date, x0, starts, lower, upper, M, lo, hi, model, 
         x[:ns] = np.nan
         x[ns:] = xd
         sd_iop = _sd_free(Jd, lo_d != up_d)
-        r, _ = _evaluate(xd, True, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide, active)
+        r, _ = _evaluate(xd, True, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide, active, n_off,
+                         off0, offw)
         out[0] = np.nan
         out[1] = np.nan
         out[6] = st_d
@@ -271,13 +300,15 @@ def _fit_pixel(Rs, w, n_valid_date, x0, starts, lower, upper, M, lo, hi, model, 
         x = best_x
         sd = _sd_free(best_J, lower != upper)
         sd_iop = sd[ns:]
-        r, _ = _evaluate(x, False, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide, active)
+        r, _ = _evaluate(x, False, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0, tide, active, n_off,
+                         off0, offw)
         out[0] = x[0]
         out[1] = sd[0]
         out[6] = best_status
     c_chi2 = nfix
     c_share = nfix + D
-    c_iop = nfix + 3 * D
+    c_off = nfix + 3 * D
+    c_iop = nfix + 5 * D
     c_sd = c_iop + D * k
     c_f = c_sd + D * k
     c_x = c_f + n_em
@@ -291,20 +322,23 @@ def _fit_pixel(Rs, w, n_valid_date, x0, starts, lower, upper, M, lo, hi, model, 
             s2 += r[bb] * r[bb]
         out[c_chi2 + d] = s2 / n_valid_date[d]
         for i in range(k):
-            out[c_iop + d * k + i] = 10. ** x[ns + d * k + i]
-            out[c_sd + d * k + i] = sd_iop[d * k + i]
+            out[c_iop + d * k + i] = 10. ** x[ns + d * kb + i]
+            out[c_sd + d * k + i] = sd_iop[d * kb + i]
+        if n_off:
+            out[c_off + d] = x[ns + d * kb + k]
+            out[c_off + D + d] = sd_iop[d * kb + k]
         if is_deep:
             out[c_share + d] = 0.
         else:
             a, b = h0[d], h0[d + 1]
             xd1 = np.empty(k + ns)
-            xd1[:k] = x[ns + d * k:ns + (d + 1) * k]
+            xd1[:k] = x[ns + d * kb:ns + d * kb + k]
             xd1[k] = x[0] + tide[d]
             xd1[k + 1:] = x[1:ns]
             model_d = (aw[a:b], bbw[a:b], np.ascontiguousarray(A[:, a:b]), np.ascontiguousarray(Bs[:, a:b]),
                        np.ascontiguousarray(rho_pi[:, a:b]), illum[a:b], B[d], du_c, du_b)
             scal_d = (relation, level, eta[d], gamma[d], mu_s[d], mu_v[d])
-            col, bot = _lm._column_bottom(xd1, model_d, scal_d, sum_to_one, n_em, k)
+            col, bot = _lm._column_bottom(xd1, model_d, scal_d, sum_to_one, n_em, k, k)
             bi = b0[d] + i560[d]
             share = 0.
             for q in range(lo[bi], hi[bi]):
@@ -319,13 +353,14 @@ def _fit_pixel(Rs, w, n_valid_date, x0, starts, lower, upper, M, lo, hi, model, 
 
 
 def _fit_batch(Rs, w, n_valid_date, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b0,
-               tide, deep_test, deep_margin, date_test, i560):
+               tide, deep_test, deep_margin, date_test, i560, n_off, off0, offw):
+    # off0, offw (n_pixel, D): priors of the offsets of the dates (n_off = 1)
     npix = Rs.shape[0]
     D = h0.shape[0] - 1
-    out = np.full((npix, 8 + 3 * D + 2 * D * k + n_em + x0.shape[0]), np.nan)
+    out = np.full((npix, 8 + 5 * D + 2 * D * k + n_em + x0.shape[0]), np.nan)
     for i in prange(npix):
         _fit_pixel(Rs[i], w[i], n_valid_date[i], x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em,
-                   k, h0, b0, tide, deep_test, deep_margin, date_test, i560, out[i])
+                   k, h0, b0, tide, deep_test, deep_margin, date_test, i560, n_off, off0[i], offw[i], out[i])
     return out
 
 
