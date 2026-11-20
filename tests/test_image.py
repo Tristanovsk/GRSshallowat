@@ -672,7 +672,7 @@ def test_multi_date_offset(endmembers):
                       'swir': (('y', 'x'), np.full((1, 2), o)), **g},
                      coords={'wl': CENTER, 'fwhm': ('wl', FWHM), 'y': [0.], 'x': [0., 1.]})
           for Ri, o, g in zip(R, off, geo)]
-    out = invert_image_multi(ds, endmembers, n_jobs=1, solver='lm', offset=True, deep_margin=0.,
+    out = invert_image_multi(ds, endmembers, n_jobs=1, offset=True, deep_margin=0.,
                              date_kw=[dict(offset_prior='swir', offset_sd=2e-4)] * 2)
     np.testing.assert_allclose(out.offset.values[:, 0, 0], off, atol=3e-5)
     assert out.attrs['offset'] == 1 and out.offset.dims == ('date', 'y', 'x')

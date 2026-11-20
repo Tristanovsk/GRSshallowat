@@ -1304,6 +1304,8 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
     '''
     D = len(datasets)
     kw.setdefault('deep_margin', 24.)
+    if kw.get('offset'):
+        kw.setdefault('solver', 'lm')   # the joint fit is always the compiled LM; the dates must accept the offset
     names = [str(n) for n in names] if names is not None else ['date{}'.format(d) for d in range(D)]
     date_kw = [dict(d) for d in date_kw] if date_kw is not None else [{} for _ in range(D)]
     ref = datasets[0]
