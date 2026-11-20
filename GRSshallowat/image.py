@@ -253,6 +253,21 @@ class PixelInversion:
     :math:`S = -(J_f^T J_f)^{-1} J_f^T J_t`; their own standard deviation
     is the one given (0 without `fixed_iops_sd`: the IOPs taken as exact).
 
+    **Offset** (`offset`, ``solver='lm'``): a spectrally flat term
+    :math:`\delta` (sr-1) added to the band-integrated :math:`R_{rs}` of the
+    model and fitted with the IOPs (also in the fit without bottom), for the
+    residual of the atmospheric and glint corrections that the L2A leaves
+    over the water (e.g. :math:`R_{rs}` of 1-1.5 :math:`10^{-3}` sr-1 at
+    1000-1100 nm over deep water with EnMAP and PRISMA). Left in the
+    spectrum, the residual is fitted as a bright bottom (false bottoms in
+    deep water); subtracted beforehand, its error passes into the spectrum
+    without uncertainty. With `offset_sd`, the offset has a Gaussian prior
+    :math:`\mathcal{N}(\delta_0, \sigma_\delta)` (`offset_prior`, e.g.
+    :math:`R_{rs}` in the SWIR), one more residual
+    :math:`(\delta - \delta_0)/\sigma_\delta` counted as an observation;
+    without, it is free within `offset_bounds`. The fitted `Rrs` includes
+    the offset.
+
     Uncertainties come from the Jacobian at the solution,
     :math:`(J^T J)^{-1}` with residuals normalized by :math:`\sigma`, so that
     they are meaningful only if :math:`\sigma` describes the error of
@@ -305,6 +320,15 @@ class PixelInversion:
         \sqrt{12}` (1.15 for chl in 0.01-100): an IOP that the retrieval
         giving it did not constrain (e.g. Chl-a over a bright shallow bottom)
         can come with a meaningless standard deviation
+    :param offset: fit the spectrally flat offset :math:`\delta` (sr-1);
+        needs ``solver='lm'``
+    :param offset_prior: prior value :math:`\delta_0` of the offset (sr-1),
+        or per pixel (`offset_prior` of :meth:`fit_many`, maps or a variable
+        of the dataset for :func:`invert_image`)
+    :param offset_sd: standard deviation :math:`\sigma_\delta` of the prior
+        (sr-1, > 0); None: no prior, the offset is free within
+        `offset_bounds`
+    :param offset_bounds: bounds of the offset (sr-1)
     :param model_kw: arguments of :class:`GRSshallowat.model.ShallowWater`
         (level, model, Twater, salinity, ...)
     '''
@@ -315,7 +339,7 @@ class PixelInversion:
                  ag440_bounds=(1e-3, 5.), bbp550_bounds=(1e-4, 1.), iop_init=(1., 0.1, 0.01), S_g=0.015, Y=1.,
                  species='Bricaud1995', nap=False, S_nap=0.0123, anap440_bounds=(1e-4, 5.), anap_init=0.01,
                  jac='analytic', use_numba=None, solver='scipy', fixed_iops=None, fixed_iops_sd=None,
-                 **model_kw):
+                 offset=False, offset_prior=0., offset_sd=None, offset_bounds=(-5e-3, 5e-3), **model_kw):
         self.bands = bands
         self.model = ShallowWater(sza=sza, vza=vza, azi=azi, **model_kw)
         hr = bands.wl_hr
@@ -338,7 +362,9 @@ class PixelInversion:
         self.anap = np.exp(-S_nap * (hr - 440))
         self.iop_names = PARAMS_IOP + (('anap440',) if self.nap else ())
         self.n_iop = len(self.iop_names)
-        self.i_depth = self.n_iop
+        #: 1 if the offset is fitted (parameter after the IOPs), else 0
+        self.n_off = int(bool(offset))
+        self.i_depth = self.n_iop + self.n_off
         if not all(np.all(np.isfinite(v)) for v in (self.aw, self.bbw, self.aphy)):
             raise ValueError('IOP spectra not defined on {:g}-{:g} nm (bands with their responses)'.format(
                 hr[0], hr[-1]))
@@ -351,9 +377,14 @@ class PixelInversion:
         log = np.log10
         bounds = [chl_bounds, ag440_bounds, bbp550_bounds] + ([anap440_bounds] if self.nap else [])
         init = list(iop_init) + ([anap_init] if self.nap else [])
-        self.lower = np.concatenate([log([b[0] for b in bounds]), [depth_bounds[0]], self.mix.lower])
-        self.upper = np.concatenate([log([b[1] for b in bounds]), [depth_bounds[1]], self.mix.upper])
-        self.x0 = np.concatenate([log(init), [np.nan], self.mix.x0])
+        off_lo, off_hi, off_x0 = ([offset_bounds[0]], [offset_bounds[1]], [0.]) if self.n_off else ([], [], [])
+        self.lower = np.concatenate([log([b[0] for b in bounds]), off_lo, [depth_bounds[0]], self.mix.lower])
+        self.upper = np.concatenate([log([b[1] for b in bounds]), off_hi, [depth_bounds[1]], self.mix.upper])
+        self.x0 = np.concatenate([log(init), off_x0, [np.nan], self.mix.x0])
+        if offset_sd is not None and not float(offset_sd) > 0:
+            raise ValueError('offset_sd must be > 0 (None: no prior)')
+        self._off0_default = float(offset_prior)
+        self._offsd_default = np.nan if offset_sd is None else float(offset_sd)
         self.n_param = len(self.x0)
         fixed_iops = dict(fixed_iops or {})
         unknown = set(fixed_iops) - set(self.iop_names)
@@ -386,6 +417,8 @@ class PixelInversion:
             raise ValueError("solver must be 'scipy' or 'lm', got {!r}".format(solver))
         if solver == 'lm' and not _kernels.HAS_NUMBA:
             raise ImportError("solver='lm' needs numba (pip install GRSshallowat[fast])")
+        if self.n_off and solver != 'lm':
+            raise NotImplementedError("offset needs solver='lm'")
         self.solver = solver
         if use_numba and not _kernels.HAS_NUMBA:
             raise ImportError('use_numba=True needs numba (pip install GRSshallowat[fast])')
@@ -466,17 +499,21 @@ class PixelInversion:
         Above-water Rrs (sr-1) on the fine grid :attr:`Bands.wl_hr` and, with
         `jac`, its Jacobian with respect to `x` (see :meth:`forward`), of
         shape (n_wl, n_param), or (n_wl, n_iop) for optically deep water
-        (depth = inf).
+        (depth = inf); without the offset (and its column), which is added
+        to the band-integrated Rrs.
         '''
         x = np.asarray(x, dtype=float)
+        if self.n_off:
+            # the offset is added after the band integration (forward)
+            x = np.r_[x[:self.n_iop], x[self.n_iop + 1:]]
         m, d = self.model, self.model.deep
         k = self.n_iop
-        depth = x[self.i_depth] if len(x) > k else np.inf
+        depth = x[k] if len(x) > k else np.inf
         deep = bool(np.isinf(depth))
         if deep:
             rhob, drhob, depth = self._zero, self._no_bottom, 0.
         else:
-            v = x[self.i_depth + 1:]
+            v = x[k + 1:]
             rhob = self.mix.fractions(v) @ self.rho_pi
             drhob = self.mix.fractions_jac(v).T @ self.rho_pi if jac else self._no_bottom
         relation = _kernels.POLY2 if d.model == 'poly2_fd' else _kernels.GROW_POW
@@ -492,15 +529,17 @@ class PixelInversion:
         '''
         Band-integrated above-water Rrs (sr-1) for the parameters
         `x` = (log10 chl, log10 ag440, log10 bbp550, [log10 anap440 if `nap`],
-        depth, bottom parameters); depth = inf for optically deep water.
+        [offset if `offset`], depth, bottom parameters); depth = inf for
+        optically deep water.
         '''
-        return self.bands.integrate(self.evaluate(x)[0])
+        R = self.bands.integrate(self.evaluate(x)[0])
+        return R + x[self.n_iop] if self.n_off else R
 
     def sigma(self, Rrs, valid=None):
         sb = self.sigma_band if valid is None else self.sigma_band[valid]
         return np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel * np.abs(Rrs)) ** 2 + sb ** 2)
 
-    def fit(self, Rrs, iops=None, iops_sd=None):
+    def fit(self, Rrs, iops=None, iops_sd=None, offset_prior=None, offset_sd=None):
         '''
         Fit one spectrum (on the bands, NaN for missing bands).
 
@@ -509,6 +548,8 @@ class PixelInversion:
             `fixed_iops`; NaN or missing: the default (none: status -3)
         :param iops_sd: standard deviations of log10 of the fixed IOPs for
             this spectrum, as `iops`, replacing those of `fixed_iops_sd`
+        :param offset_prior, offset_sd: prior of the offset for this
+            spectrum, replacing those of the constructor (NaN: those)
 
         :return: dict with `chl`, `ag440`, `bbp550`, `depth`, `fractions`,
             `depth_sd` (m), `log10_sd` (of the three IOPs), `chi2` (reduced),
@@ -531,11 +572,13 @@ class PixelInversion:
 
         iops, iops_sd = one(iops), one(iops_sd)
         if self.solver == 'lm':
-            out, x = self._fit_lm(np.atleast_2d(Rrs), parallel=False, iops=iops, iops_sd=iops_sd)
+            pix = lambda v: None if v is None else np.atleast_1d(np.asarray(v, dtype=float))
+            out, x = self._fit_lm(np.atleast_2d(Rrs), parallel=False, iops=iops, iops_sd=iops_sd,
+                                  offset_prior=pix(offset_prior), offset_sd=pix(offset_sd))
             out = {k: v[0] for k, v in out.items()}
             if out['status'] >= 0:
                 x = x[0]
-                out['Rrs'] = self.forward(np.r_[x[:self.n_iop], np.inf] if out['optically_deep'] else x)
+                out['Rrs'] = self.forward(np.r_[x[:self.i_depth], np.inf] if out['optically_deep'] else x)
             else:
                 out['Rrs'] = np.full(len(self.bands), np.nan)
             return out
@@ -658,9 +701,11 @@ class PixelInversion:
                 'Rrs': np.full(len(self.bands), np.nan)}
         if self.nap:
             out['anap440'] = np.nan
+        if self.n_off:
+            out['offset'] = out['offset_sd'] = np.nan
         return out
 
-    def fit_many(self, Rrs, parallel=False, iops=None, iops_sd=None):
+    def fit_many(self, Rrs, parallel=False, iops=None, iops_sd=None, offset_prior=None, offset_sd=None):
         '''
         Fit spectra of shape (n_pixel, n_band).
 
@@ -673,12 +718,15 @@ class PixelInversion:
             -3)
         :param iops_sd: standard deviations of log10 of the fixed IOPs per
             pixel, as `iops`; NaN: the default of `fixed_iops_sd` (none: 0)
+        :param offset_prior, offset_sd: prior of the offset per pixel
+            (n_pixel,); NaN: those of the constructor
         :return: dict of arrays (n_pixel, ...) with the keys of :meth:`fit`
             except `Rrs`
         '''
         Rrs = np.atleast_2d(Rrs)
         if self.solver == 'lm':
-            return self._fit_lm(Rrs, parallel=parallel, iops=iops, iops_sd=iops_sd)[0]
+            return self._fit_lm(Rrs, parallel=parallel, iops=iops, iops_sd=iops_sd, offset_prior=offset_prior,
+                                offset_sd=offset_sd)[0]
         n = len(Rrs)
         v = 10 ** self._fixed_values(iops, n) if iops is not None else [None] * n
         sd = self._sfix(iops_sd, n)[:, self.fixed] if iops_sd is not None else [None] * n
@@ -704,9 +752,25 @@ class PixelInversion:
                 float(m.gamma), float(m.mu_s), float(m.mu_v))
         return model, scal
 
-    def _fit_lm(self, Rrs, parallel, iops=None, iops_sd=None):
+    def _offset_prior(self, offset_prior, offset_sd, n):
+        # prior value and weight (1 / sd, 0: no prior) of the offset per pixel; NaN: the defaults
+        def per_pixel(v, default):
+            d = np.full(n, default)
+            if v is None:
+                return d
+            v = np.broadcast_to(np.asarray(v, dtype=float), (n,))
+            return np.where(np.isfinite(v), v, d)
+        off0 = per_pixel(offset_prior, self._off0_default)
+        sd = per_pixel(offset_sd, self._offsd_default)
+        if np.any(sd <= 0):
+            raise ValueError('offset_sd must be > 0')
+        offw = np.where(np.isfinite(sd), 1. / np.where(np.isfinite(sd), sd, 1.), 0.)
+        return np.ascontiguousarray(off0), np.ascontiguousarray(offw)
+
+    def _fit_lm(self, Rrs, parallel, iops=None, iops_sd=None, offset_prior=None, offset_sd=None):
         # compiled fit of the spectra (n_pixel, n_band): dict of the results and fitted parameters
         Rs, w, valid = self._weights(Rrs)
+        off0, offw = self._offset_prior(offset_prior, offset_sd, len(Rs))
         model, scal = self._model_arrays()
         x0 = np.clip(np.nan_to_num(self.x0, nan=self.depth_starts[0]), self.lower, self.upper)
         xfix = np.ascontiguousarray(self._xfix(iops, len(Rs)))
@@ -718,9 +782,11 @@ class PixelInversion:
         k, n_em = self.n_iop, self.mix.n_em
         out = fit(np.ascontiguousarray(Rs), np.ascontiguousarray(w), valid.sum(axis=1).astype(np.int64), x0,
                   np.asarray(self.depth_starts, dtype=float), lower, upper, self.bands.matrix,
-                  self.bands.lo, self.bands.hi, model, scal, bool(self.mix.sum_to_one), n_em, k,
-                  bool(self.deep_test), float(self.deep_margin), self.i560, self.fixed, xfix, sfix)
+                  self.bands.lo, self.bands.hi, model, scal, bool(self.mix.sum_to_one), n_em, k, self.n_off, off0,
+                  offw, bool(self.deep_test), float(self.deep_margin), self.i560, self.fixed, xfix, sfix)
         res = {name: out[:, i] for i, name in enumerate(_lm.FIXED_COLUMNS)}
+        if not self.n_off:
+            del res['offset'], res['offset_sd']
         nf = len(_lm.FIXED_COLUMNS)
         for i, name in enumerate(self.iop_names):
             res[name] = out[:, nf + i]
@@ -752,6 +818,11 @@ class MultiDateInversion:
     fit (Akaike penalty of the depth and bottom parameters, against the IOPs
     of all the dates without bottom).
 
+    **Offset** (`offset` of the inversions, all or none): one spectrally flat
+    offset per date, fitted with its IOPs, with the prior of each date
+    (`offset_prior`, `offset_sd` of its :class:`PixelInversion`, or per pixel
+    in :meth:`fit_many`).
+
     :param inversions: :class:`PixelInversion` of each date
     :param tide: tide of each date (m), added to the common depth
     :param names: names of the dates (e.g. 'EnMAP 2026-06-10')
@@ -777,18 +848,21 @@ class MultiDateInversion:
             same = (o.endmember_names == ref.endmember_names and o.iop_names == ref.iop_names
                     and o.mix.sum_to_one == ref.mix.sum_to_one and o.model.deep.model == ref.model.deep.model
                     and o.model.level == ref.model.level and o.depth_starts == ref.depth_starts
-                    and o.deep_test == ref.deep_test and o.deep_margin == ref.deep_margin
+                    and o.deep_test == ref.deep_test and o.deep_margin == ref.deep_margin and o.n_off == ref.n_off
                     and np.array_equal(o.lower, ref.lower) and np.array_equal(o.upper, ref.upper)
                     and np.array_equal(np.nan_to_num(o.x0), np.nan_to_num(ref.x0)))
             if not same:
                 raise ValueError('the inversions of the dates must share the end-members, the model options, '
-                                 'the bounds, the initial values and depth_starts')
+                                 'the bounds, the initial values, depth_starts and the offset option')
         self.inversions = inv
         self.date_test = bool(date_test)
         D = self.n_dates = len(inv)
         self.names = [str(n) for n in names] if names is not None else ['date{}'.format(d) for d in range(D)]
         self.tide = np.zeros(D) if tide is None else np.broadcast_to(np.asarray(tide, dtype=float), (D,)).copy()
         k = self.n_iop = ref.n_iop
+        self.n_off = ref.n_off
+        #: parameters of each date: the IOPs and the offset
+        self.n_block = kb = ref.i_depth
         self.iop_names = ref.iop_names
         self.endmember_names = ref.endmember_names
         self.n_em = ref.mix.n_em
@@ -797,9 +871,9 @@ class MultiDateInversion:
         self.deep_test, self.deep_margin = ref.deep_test, ref.deep_margin
         self.n_shared = 1 + len(ref.mix.lower)
         i = ref.i_depth
-        self.lower = np.r_[ref.lower[i:], np.tile(ref.lower[:k], D)]
-        self.upper = np.r_[ref.upper[i:], np.tile(ref.upper[:k], D)]
-        self.x0 = np.clip(np.r_[ref.depth_starts[0], ref.x0[i + 1:], np.tile(ref.x0[:k], D)], self.lower, self.upper)
+        self.lower = np.r_[ref.lower[i:], np.tile(ref.lower[:kb], D)]
+        self.upper = np.r_[ref.upper[i:], np.tile(ref.upper[:kb], D)]
+        self.x0 = np.clip(np.r_[ref.depth_starts[0], ref.x0[i + 1:], np.tile(ref.x0[:kb], D)], self.lower, self.upper)
         # model of the dates, concatenated along the fine grids (h0) and the bands (b0)
         self.h0 = np.r_[0, np.cumsum([len(o.bands.wl_hr) for o in inv])].astype(np.int64)
         self.b0 = np.r_[0, np.cumsum([len(o.bands) for o in inv])].astype(np.int64)
@@ -819,16 +893,20 @@ class MultiDateInversion:
         self._hi = np.concatenate([o.bands.hi + self.h0[d] for d, o in enumerate(inv)]).astype(np.int64)
         self._i560 = np.array([o.i560 for o in inv], dtype=np.int64)
 
-    def fit_many(self, spectra):
+    def fit_many(self, spectra, offset_prior=None, offset_sd=None):
         '''
         Fit pixels seen on all the dates.
 
         :param spectra: Rrs of each date, arrays (n_pixel, n_band of the date)
+        :param offset_prior, offset_sd: priors of the offsets per date and
+            pixel, sequences of (n_pixel,) arrays or None (per date); NaN:
+            those of the inversion of the date
         :return: dict of arrays: `depth`, `depth_sd`, `fractions` (n_pixel,
             n_em), `chi2` (joint, reduced), `chi2_deep`, `optically_deep`,
             `nfev`, `status`, `n_dates` (dates fitted) and, per date (n_pixel,
             n_date), the IOPs, `log10_sd` (n_pixel, n_date, n_iop),
             `chi2_date` (mean squared normalized residual of the date),
+            `offset`, `offset_sd` (with the offset),
             `chi2_gain_date` (chi-square gain of the bottom on the date,
             scaled as the deep/shallow test) and `bottom_share` (share of the
             bottom at 560 nm)
@@ -841,16 +919,23 @@ class MultiDateInversion:
         w = np.ascontiguousarray(np.concatenate([a[1] for a in w8], axis=1))
         n_valid = np.ascontiguousarray(np.column_stack([a[2].sum(axis=1) for a in w8]).astype(np.int64))
         k, D, n_em = self.n_iop, self.n_dates, self.n_em
+        n = len(Rs)
+        per_date = lambda v: [None] * D if v is None else list(v)
+        priors = [o._offset_prior(a, b, n) for o, a, b in zip(self.inversions, per_date(offset_prior),
+                                                               per_date(offset_sd))]
+        off0 = np.ascontiguousarray(np.column_stack([a for a, _ in priors]))
+        offw = np.ascontiguousarray(np.column_stack([b for _, b in priors]))
         out = _lm_multi.fit_batch(Rs, w, n_valid, self.x0, np.asarray(self.depth_starts, dtype=float), self.lower,
                                   self.upper, self._M, self._lo, self._hi, self._model, self._scal,
                                   bool(self.sum_to_one), n_em, k, self.h0, self.b0, self.tide, bool(self.deep_test),
-                                  float(self.deep_margin), self.date_test, self._i560)
+                                  float(self.deep_margin), self.date_test, self._i560, self.n_off, off0, offw)
         res = {name: out[:, i] for i, name in enumerate(_lm_multi.FIXED_COLUMNS)}
         c = len(_lm_multi.FIXED_COLUMNS)
-        res['chi2_date'] = out[:, c:c + D]
-        res['bottom_share'] = out[:, c + D:c + 2 * D]
-        res['chi2_gain_date'] = out[:, c + 2 * D:c + 3 * D]
-        c += 3 * D
+        for name in _lm_multi.DATE_COLUMNS:
+            res[name] = out[:, c:c + D]
+            c += D
+        if not self.n_off:
+            del res['offset'], res['offset_sd']
         iops = out[:, c:c + D * k].reshape(-1, D, k)
         for i, name in enumerate(self.iop_names):
             res[name] = iops[:, :, i]
@@ -860,16 +945,22 @@ class MultiDateInversion:
         res['x'] = out[:, c + n_em:]
         return res
 
-    def fit(self, spectra):
+    def fit(self, spectra, offset_prior=None, offset_sd=None):
         '''
         Fit one pixel: dict of :meth:`fit_many` for this pixel, with `Rrs`,
         the fitted spectrum of each date (list, NaN if the date is not fitted).
+
+        :param offset_prior, offset_sd: priors of the offsets of the dates
+            (sequences of floats or None)
         '''
-        res = {key: v[0] for key, v in self.fit_many([np.atleast_2d(r) for r in spectra]).items()}
-        x, ns, k = res.pop('x'), self.n_shared, self.n_iop
+        one = lambda v: None if v is None else [None if u is None else np.atleast_1d(float(u)) for u in v]
+        res = {key: v[0] for key, v in self.fit_many([np.atleast_2d(r) for r in spectra],
+                                                      offset_prior=one(offset_prior),
+                                                      offset_sd=one(offset_sd)).items()}
+        x, ns, kb = res.pop('x'), self.n_shared, self.n_block
         res['Rrs'] = []
         for d, o in enumerate(self.inversions):
-            xi = x[ns + d * k:ns + (d + 1) * k]
+            xi = x[ns + d * kb:ns + (d + 1) * kb]
             if res['status'] < 0 or not np.all(np.isfinite(res[self.iop_names[0]][d])):
                 res['Rrs'].append(np.full(len(o.bands), np.nan))
             elif res['optically_deep']:
@@ -893,18 +984,19 @@ def _worker_init(config):
 
 def _fit_chunk(task):
     # fit a chunk of pixels sharing a bin of the geometry; one PixelInversion per bin and per worker
-    geometry, Rrs, iops, iops_sd = task
+    geometry, Rrs, iops, iops_sd, off0, offsd = task
     cache = _WORKER.setdefault('inversions', {})
     if geometry not in cache:
         cfg = _WORKER['config']
         sza, vza, azi = geometry
         cache[geometry] = PixelInversion(cfg['bands'], cfg['endmembers'], sza=sza, vza=vza, azi=azi, **cfg['kw'])
-    return cache[geometry].fit_many(Rrs, parallel=False, iops=iops, iops_sd=iops_sd)
+    return cache[geometry].fit_many(Rrs, parallel=False, iops=iops, iops_sd=iops_sd, offset_prior=off0,
+                                    offset_sd=offsd)
 
 
 def _fit_chunk_multi(task):
     # fit a chunk of pixels sharing a bin of the geometry of all the dates; one model per bin and per worker
-    geometry, spectra = task
+    geometry, spectra, off0, offsd = task
     cache = _WORKER.setdefault('inversions', {})
     if geometry not in cache:
         cfg = _WORKER['config']
@@ -912,7 +1004,7 @@ def _fit_chunk_multi(task):
                               azi=geometry[3 * d + 2], **{**cfg['kw'], **dkw})
                for d, (b, dkw) in enumerate(zip(cfg['bands'], cfg['date_kw']))]
         cache[geometry] = MultiDateInversion(inv, tide=cfg['tide'], date_test=cfg['date_test'])
-    res = cache[geometry].fit_many(spectra)
+    res = cache[geometry].fit_many(spectra, offset_prior=off0, offset_sd=offsd)
     res.pop('x')
     return res
 
@@ -1008,7 +1100,9 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
         name of a variable of `ds` (e.g. IOPs interpolated from the optically
         deep water around); a pixel where a map is NaN is not fitted
         (status -3); the values of `fixed_iops_sd` (standard deviations of
-        log10, propagated into the uncertainties) likewise, NaN: 0
+        log10, propagated into the uncertainties) likewise, NaN: 0;
+        `offset_prior` and `offset_sd` (with ``offset=True``) also, e.g.
+        ``offset_prior='Rrs_swir'``; NaN: the scalar of the constructor
     :return: ``xarray.Dataset`` (y, x) with `depth`, `depth_sd`, `chl`,
         `ag440`, `bbp550` (and `anap440` if `nap`), their `*_log10_sd`, `fraction` (endmember, y, x),
         `chi2`, `chi2_deep`, `optically_deep`, `bottom_share`, `nfev`,
@@ -1063,6 +1157,18 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
             sd_in[n] = None
     if sd_in:
         kw['fixed_iops_sd'] = sd_in
+    # prior of the offset: maps gathered per pixel (NaN: the scalars of PixelInversion)
+    off_maps = {}
+    for n in ('offset_prior', 'offset_sd'):
+        v = kw.get(n)
+        if isinstance(v, str):
+            v = ds[v]
+        if isinstance(v, xr.DataArray):
+            v = v.transpose('y', 'x').values
+        if v is not None and np.ndim(v) > 0:
+            off_maps[n] = np.broadcast_to(np.asarray(v, dtype=float), (ny, nx)).reshape(-1)
+            kw.pop(n)
+    with_offset = bool(kw.get('offset', False))
 
     def task(chunk):
         geometry, pos = chunk
@@ -1073,7 +1179,8 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
         if sd_maps:
             iops_sd = np.column_stack([sd_maps[n][pos] if n in sd_maps else np.full(len(pos), np.nan)
                                        for n in fixed_names])
-        return geometry, np.asarray(cube[iy, ix], dtype=float), iops, iops_sd
+        off = [off_maps[n][pos] if n in off_maps else None for n in ('offset_prior', 'offset_sd')]
+        return (geometry, np.asarray(cube[iy, ix], dtype=float), iops, iops_sd) + tuple(off)
 
     config = {'bands': bands, 'endmembers': endmembers, 'kw': kw}
     names = [str(n) for n in endmembers['name'].values]
@@ -1084,6 +1191,9 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
                                                          'status')}
     if 'anap440' in iop_names:
         out['anap440'] = np.full(npix, np.nan, dtype=dtype)
+    if with_offset:
+        out['offset'] = np.full(npix, np.nan, dtype=dtype)
+        out['offset_sd'] = np.full(npix, np.nan, dtype=dtype)
     out['log10_sd'] = np.full((npix, len(iop_names)), np.nan, dtype=dtype)
     out['fractions'] = np.full((npix, n_em), np.nan, dtype=dtype)
 
@@ -1111,7 +1221,9 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
         'bottom_share': ('1', 'share of the bottom in the subsurface reflectance at 560 nm'),
         'nfev': ('1', 'number of model evaluations'),
         'status': ('1', 'status of the solver (negative: not fitted; -1: too few bands, -2: no valid fit, '
-                        '-3: a fixed IOP without value)'),
+                        '-3: a fixed IOP or the prior of the offset without value)'),
+        'offset': ('sr-1', 'spectrally flat offset of Rrs (residual of the atmospheric and glint corrections)'),
+        'offset_sd': ('sr-1', 'standard deviation of the offset'),
     }
     for k, (units, desc) in attrs.items():
         if k not in out:
@@ -1130,7 +1242,12 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     res.attrs.update({'sigma_abs': kw.get('sigma_abs', 3e-4), 'sigma_rel': kw.get('sigma_rel', 0.05),
                       'angle_step': angle_step, 'wl_min': float(bands.center.min()),
                       'wl_max': float(bands.center.max()), 'solver': kw.get('solver', 'scipy'),
-                      'fixed_iops': ', '.join(fixed_names) if fixed_names else 'none'})
+                      'fixed_iops': ', '.join(fixed_names) if fixed_names else 'none',
+                      'offset': int(with_offset)})
+    if with_offset:
+        res.attrs.update({'offset_prior': 'map' if 'offset_prior' in off_maps else kw.get('offset_prior', 0.),
+                          'offset_sd': 'map' if 'offset_sd' in off_maps else
+                          ('none' if kw.get('offset_sd') is None else kw['offset_sd'])})
     bounds = flags.default_bounds(**kw)
     res.attrs.update({'bounds_' + p: list(b) for p, b in bounds.items()})
     if 'flags' in ds:
@@ -1162,7 +1279,9 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
     :param bands: :class:`Bands` of each date (default from the coordinate
         `fwhm` of each dataset)
     :param date_kw: arguments of :class:`PixelInversion` of each date (list of
-        dicts), e.g. ``sigma_band`` or ``band_bias``
+        dicts), e.g. ``sigma_band`` or ``band_bias``; with ``offset=True``,
+        `offset_prior` and `offset_sd` of a date can be maps or the name of a
+        variable of its dataset (e.g. ``'Rrs_swir'``), NaN: the scalars
     :param date_test: bottom kept only if it improves each date
         (:class:`MultiDateInversion`); off by default, such pixels are kept
         with the flag `weak_date` (low confidence)
@@ -1210,10 +1329,27 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
     chunks = _chunks(idx, geometry, chunk_size)
     del geometry
 
+    # priors of the offsets: maps of each date gathered per pixel
+    off_maps = []
+    for d, dkw in enumerate(date_kw):
+        m = {}
+        for n in ('offset_prior', 'offset_sd'):
+            v = dkw.get(n)
+            if isinstance(v, str):
+                v = datasets[d][v]
+            if isinstance(v, xr.DataArray):
+                v = v.transpose('y', 'x').values
+            if v is not None and np.ndim(v) > 0:
+                m[n] = np.broadcast_to(np.asarray(v, dtype=float), (ny, nx)).reshape(-1)
+                dkw.pop(n)
+        off_maps.append(m)
+    with_offset = bool(kw.get('offset', False))
+
     def task(chunk):
         key, pos = chunk
         iy, ix = np.unravel_index(pos, (ny, nx))
-        return key, [np.asarray(cube[iy, ix], dtype=float) for cube in cubes]
+        off = [[m[n][pos] if n in m else None for m in off_maps] for n in ('offset_prior', 'offset_sd')]
+        return key, [np.asarray(cube[iy, ix], dtype=float) for cube in cubes], off[0], off[1]
 
     config = {'bands': bands, 'endmembers': endmembers, 'kw': kw, 'date_kw': date_kw, 'tide': tide,
               'date_test': date_test}
@@ -1221,7 +1357,8 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
     iop_names = PARAMS_IOP + (('anap440',) if kw.get('nap', False) else ())
     npix = ny * nx
     out = {k: np.full(npix, np.nan, dtype=dtype) for k in _lm_multi.FIXED_COLUMNS}
-    for k in iop_names + ('chi2_date', 'chi2_gain_date', 'bottom_share'):
+    for k in iop_names + ('chi2_date', 'chi2_gain_date', 'bottom_share') + (('offset', 'offset_sd') if with_offset
+                                                                             else ()):
         out[k] = np.full((npix, D), np.nan, dtype=dtype)
     out['log10_sd'] = np.full((npix, D, len(iop_names)), np.nan, dtype=dtype)
     out['fractions'] = np.full((npix, len(em_names)), np.nan, dtype=dtype)
@@ -1264,11 +1401,17 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
                                                            'with and without bottom, scaled as the deep/shallow test)'})
     res['bottom_share'] = (('date', 'y', 'x'), np.moveaxis(img(out['bottom_share']), -1, 0),
                            {'units': '1', 'description': 'share of the bottom in the subsurface reflectance at 560 nm'})
+    if with_offset:
+        res['offset'] = (('date', 'y', 'x'), np.moveaxis(img(out['offset']), -1, 0),
+                         {'units': 'sr-1', 'description': 'spectrally flat offset of Rrs of the date'})
+        res['offset_sd'] = (('date', 'y', 'x'), np.moveaxis(img(out['offset_sd']), -1, 0),
+                            {'units': 'sr-1', 'description': 'standard deviation of the offset'})
     res['fraction'] = (('endmember', 'y', 'x'), np.moveaxis(img(out['fractions']), -1, 0),
                        {'units': '1', 'description': 'fraction of the bottom end-member'})
     if 'spatial_ref' in ref.coords:
         res = res.assign_coords(spatial_ref=ref.spatial_ref)
     res.attrs.update({'angle_step': angle_step, 'solver': 'lm (multi-date)', 'date_test': int(bool(date_test)),
+                      'offset': int(with_offset),
                       'deep_margin': float(kw['deep_margin']),
                       'date_gain_min': 2. * (1 + len(em_names) - int(bool(kw.get('sum_to_one', False)))),
                       'tide': list(np.zeros(D) if tide is None else np.broadcast_to(tide, (D,)).astype(float))})

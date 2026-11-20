@@ -23,6 +23,14 @@ It differs from the trust region reflective algorithm of scipy, so that the
 solutions are the same within the tolerances where the fit is well posed but
 can differ where the cost has several close minima.
 
+**Offset** (`n_off` = 1): a spectrally flat term :math:`\delta` (sr-1)
+added to the band-integrated :math:`R_{rs}`, after the IOPs in the parameters
+(water column: also in the fit without bottom), for the residual of the
+atmospheric and glint corrections; with a Gaussian prior
+:math:`(\delta - \delta_0) / \sigma_\delta` as one more residual (`off0`,
+`offw` = :math:`1 / \sigma_\delta`, 0: no prior), which then counts as an
+observation in the degrees of freedom.
+
 **Fixed parameters** (`fixed`, e.g. the IOPs fixed of
 :class:`~GRSshallowat.image.PixelInversion`): never in the active set, they
 keep their value of the start; they do not count in the degrees of freedom.
@@ -34,7 +42,8 @@ import numpy as np
 from ._kernels import HAS_NUMBA, shallow_rrs_nb, _shallow_rrs_loop
 
 #: Columns of the output of :func:`fit_batch` before the IOPs, fractions and parameters
-FIXED_COLUMNS = ('depth', 'depth_sd', 'chi2', 'chi2_deep', 'optically_deep', 'bottom_share', 'nfev', 'status')
+FIXED_COLUMNS = ('depth', 'depth_sd', 'chi2', 'chi2_deep', 'optically_deep', 'bottom_share', 'nfev', 'status',
+                 'offset', 'offset_sd')
 
 FTOL = XTOL = GTOL = 1e-8
 
@@ -74,9 +83,11 @@ def _fractions_jac(v, sum_to_one, n_em):
     return J
 
 
-def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k):
-    # residuals (M Rrs) w - Rs on the bands (0 for the missing bands, w = 0) and their Jacobian
+def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0, offw):
+    # residuals (M Rrs + offset) w - Rs on the bands (0 for the missing bands, w = 0), then the residual of the
+    # prior of the offset if n_off, and their Jacobian; x = IOPs (k), [offset], [depth, bottom parameters]
     aw, bbw, A, Bs, rho_pi, illum, B, du_c, du_b = model
+    kw = k + n_off
     relation, level, eta, gamma, mu_s, mu_v = scal
     n_hr = aw.shape[0]
     conc = np.empty(k)
@@ -87,32 +98,39 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k):
         drhob = np.zeros((0, n_hr))
         depth = 0.
     else:
-        depth = x[k]
-        f = _fractions(x[k + 1:], sum_to_one, n_em)
-        Jf = _fractions_jac(x[k + 1:], sum_to_one, n_em)
+        depth = x[kw]
+        f = _fractions(x[kw + 1:], sum_to_one, n_em)
+        Jf = _fractions_jac(x[kw + 1:], sum_to_one, n_em)
         rhob = f @ rho_pi
         drhob = np.ascontiguousarray(Jf.T) @ rho_pi
     R, Jhr = _rrs(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, B, illum, level, eta, gamma,
                   mu_s, mu_v, du_c, du_b, True)
     nb = Rs.shape[0]
-    p = Jhr.shape[1]
-    r = np.zeros(nb)
-    J = np.zeros((nb, p))
+    ph = Jhr.shape[1]
+    p = ph + n_off
+    delta = x[k] if n_off else 0.
+    r = np.zeros(nb + n_off)
+    J = np.zeros((nb + n_off, p))
     for b in range(nb):
         if w[b] == 0.:
             continue
         s = 0.
         for q in range(lo[b], hi[b]):
             s += M[b, q] * R[q]
-            for j in range(p):
-                J[b, j] += M[b, q] * Jhr[q, j]
-        r[b] = s * w[b] - Rs[b]
+            for j in range(ph):
+                J[b, j if j < k else j + n_off] += M[b, q] * Jhr[q, j]
+        r[b] = (s + delta) * w[b] - Rs[b]
         for j in range(p):
             J[b, j] *= w[b]
+        if n_off:
+            J[b, k] = w[b]
+    if n_off:
+        r[nb] = (delta - off0) * offw
+        J[nb, k] = offw
     return r, J
 
 
-def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, fixed):
+def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, fixed, n_off, off0, offw):
     # bounded Levenberg-Marquardt: x, cost, J at x, nfev, status (-2: not finite at the start);
     # the parameters `fixed` keep their value of x0
     p = x0.shape[0]
@@ -122,7 +140,7 @@ def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em,
             n_free += 1
     max_nfev = 100 * max(n_free, 1)
     x = np.minimum(np.maximum(x0, lower), upper)
-    r, J = _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k)
+    r, J = _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0, offw)
     nfev = 1
     if not np.all(np.isfinite(r)) or not np.all(np.isfinite(J)):
         return x, np.inf, J, nfev, -2
@@ -177,7 +195,8 @@ def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em,
         if snorm <= XTOL * (XTOL + np.sqrt(np.dot(x, x))):
             status = 3
             break
-        r_new, J_new = _evaluate(x_new, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k)
+        r_new, J_new = _evaluate(x_new, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0,
+                                 offw)
         nfev += 1
         cost_new = 0.5 * np.dot(r_new, r_new)
         if not np.isfinite(cost_new) or not np.all(np.isfinite(J_new)):
@@ -199,14 +218,15 @@ def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em,
     return x, cost, J, nfev, status
 
 
-def _column_bottom(x, model, scal, sum_to_one, n_em, k):
-    # subsurface reflectance of the column and of the bottom on the fine grid (PixelInversion.components)
+def _column_bottom(x, model, scal, sum_to_one, n_em, k, kw):
+    # subsurface reflectance of the column and of the bottom on the fine grid (PixelInversion.components);
+    # depth at x[kw] (kw = k, or k + 1 with the offset)
     aw, bbw, A, Bs, rho_pi, illum, B, du_c, du_b = model
     relation, level, eta, gamma, mu_s, mu_v = scal
     n = aw.shape[0]
-    f = _fractions(x[k + 1:], sum_to_one, n_em)
+    f = _fractions(x[kw + 1:], sum_to_one, n_em)
     rhob = f @ rho_pi
-    depth = x[k]
+    depth = x[kw]
     col = np.empty(n)
     bot = np.empty(n)
     for q in range(n):
@@ -271,14 +291,16 @@ def _sd_free(J, fixed, sfix):
     return sd
 
 
-def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k,
-               deep_test, deep_margin, i560, fixed, xfix, sfix, out):
+def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off,
+               off0, offw, deep_test, deep_margin, i560, fixed, xfix, sfix, out):
     # one pixel; out: FIXED_COLUMNS, IOPs (k), log10_sd (k), fractions (n_em), x (n_param);
-    # fixed parameters at their values of xfix (status -3 if one is not finite), standard deviations sfix
+    # fixed parameters at their values of xfix (status -3 if one is not finite), standard deviations sfix;
+    # offset (n_off = 1) after the IOPs, prior off0 with weight offw (0: none)
     p = x0.shape[0]
-    nfix = 8
+    nfix = 10
+    kw = k + n_off
     x0 = x0.copy()
-    p_free, k_free = p, k
+    p_free, k_free = p, kw
     for j in range(p):
         if fixed[j]:
             if not np.isfinite(xfix[j]):
@@ -287,8 +309,14 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
                 return
             x0[j] = xfix[j]
             p_free -= 1
-            if j < k:
+            if j < kw:
                 k_free -= 1
+    if n_off and not np.isfinite(off0 * offw):
+        out[7] = -3.
+        out[6] = 0.
+        return
+    if n_off and offw > 0:
+        n_valid = n_valid + 1  # the prior of the offset
     if n_valid <= p_free:
         out[7] = -1.
         out[6] = 0.
@@ -300,9 +328,9 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
     nfev = 0
     for d0 in starts:
         xs = x0.copy()
-        xs[k] = d0
+        xs[kw] = d0
         xr, cost, J, n, st = _lm(xs, lower, upper, False, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k,
-                                 fixed)
+                                 fixed, n_off, off0, offw)
         nfev += n
         if st >= 0 and cost < best_cost:
             best_x, best_cost, best_J, best_status = xr, cost, J, st
@@ -314,12 +342,12 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
     chi2_deep = np.nan
     is_deep = False
     if deep_test:
-        xd, cost_d, Jd, n, st_d = _lm(best_x[:k].copy(), lower[:k].copy(), upper[:k].copy(), True, Rs, w, M, lo,
-                                      hi, model, scal, sum_to_one, n_em, k, fixed[:k].copy())
+        xd, cost_d, Jd, n, st_d = _lm(best_x[:kw].copy(), lower[:kw].copy(), upper[:kw].copy(), True, Rs, w, M,
+                                      lo, hi, model, scal, sum_to_one, n_em, k, fixed[:kw].copy(), n_off, off0, offw)
         nfev += n
         if st_d >= 0:
             chi2_deep = 2 * cost_d / max(n_valid - k_free, 1)
-            is_deep = 2 * (cost_d - best_cost) / max(chi2, 1.) < 2 * (p - k) + deep_margin
+            is_deep = 2 * (cost_d - best_cost) / max(chi2, 1.) < 2 * (p - kw) + deep_margin
     out[2] = chi2
     out[3] = chi2_deep
     out[4] = 1. if is_deep else 0.
@@ -336,17 +364,20 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
     else:
         sd = _sd_free(best_J, fixed, sfix)
         x = best_x
-        out[0] = x[k]
-        out[1] = sd[k]
+        out[0] = x[kw]
+        out[1] = sd[kw]
         out[7] = best_status
-        f = _fractions(x[k + 1:], sum_to_one, n_em)
+        f = _fractions(x[kw + 1:], sum_to_one, n_em)
         for i in range(n_em):
             out[nfix + 2 * k + i] = f[i]
-        col, bot = _column_bottom(x, model, scal, sum_to_one, n_em, k)
+        col, bot = _column_bottom(x, model, scal, sum_to_one, n_em, k, kw)
         share = 0.
         for q in range(lo[i560], hi[i560]):
             share += M[i560, q] * bot[q] / (col[q] + bot[q])
         out[5] = share
+    if n_off:
+        out[8] = x[k]
+        out[9] = sd[k]
     for i in range(k):
         out[nfix + i] = 10. ** x[i]
         out[nfix + k + i] = sd[i]
@@ -354,15 +385,16 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
         out[nfix + 2 * k + n_em + j] = x[j]
 
 
-def _fit_batch(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k,
-               deep_test, deep_margin, i560, fixed, xfix, sfix):
+def _fit_batch(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off,
+               off0, offw, deep_test, deep_margin, i560, fixed, xfix, sfix):
     # fixed (n_param): parameters held at their value of xfix (n_pixel, n_param), standard deviation sfix
-    # (n_pixel, n_param, 0: exact) propagated into the uncertainties of the free parameters
+    # (n_pixel, n_param, 0: exact) propagated into the uncertainties of the free parameters; offset (n_off = 1)
+    # with the prior off0 and weight offw (n_pixel)
     npix = Rs.shape[0]
-    out = np.full((npix, 8 + 2 * k + n_em + x0.shape[0]), np.nan)
+    out = np.full((npix, 10 + 2 * k + n_em + x0.shape[0]), np.nan)
     for i in prange(npix):
         _fit_pixel(Rs[i], w[i], n_valid[i], x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em,
-                   k, deep_test, deep_margin, i560, fixed, xfix[i], sfix[i], out[i])
+                   k, n_off, off0[i], offw[i], deep_test, deep_margin, i560, fixed, xfix[i], sfix[i], out[i])
     return out
 
 
