@@ -227,6 +227,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
   (the results).
 
 ### Documentation
+- Retrieval page: offset of the reflectance (`offset`, `offset_prior`,
+  `offset_sd`).
 - Read the Docs: build on Ubuntu 24.04 with Python 3.12 and pip
   (`docs/requirements.txt`) instead of the deprecated `mambaforge-22.9`
   conda image; PDF and EPUB formats (HTMLZip is no longer offered);
