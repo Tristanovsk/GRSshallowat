@@ -237,6 +237,22 @@ class PixelInversion:
     :math:`(\chi^2_{deep} - \chi^2_{shallow}) / \max(\chi^2_{\nu, shallow}, 1) <
     2 (1 + n_{em}) + ` `deep_margin` gives an optically deep pixel, with the
     IOPs of the fit without bottom and no depth nor fractions.
+    **Fixed IOPs** (`fixed_iops`): some of the IOP parameters held at given
+    values instead of fitted, e.g. taken from the optically deep water around
+    a shallow area or from a joint fit of several dates. A multispectral
+    sensor needs it: with 3 IOPs, the depth and 2 fractions, the 5 bands of
+    Sentinel-2 below the water surface are not more than the 6 parameters. The
+    fixed IOPs do not count in the degrees of freedom (validity of a pixel,
+    reduced :math:`\chi^2`), and the fit without bottom (optically deep
+    test) fits the remaining free IOPs, if any. Their uncertainty
+    (`fixed_iops_sd`, standard deviation of :math:`\log_{10}`) is propagated
+    to first order into the uncertainties of the fitted parameters (depth,
+    fractions, free IOPs): with :math:`J_f`, :math:`J_t` the columns of the
+    Jacobian of the free and the fixed parameters,
+    :math:`C_f = (J_f^T J_f)^{-1} + S\,\mathrm{diag}(\sigma_t^2)\,S^T`,
+    :math:`S = -(J_f^T J_f)^{-1} J_f^T J_t`; their own standard deviation
+    is the one given (0 without `fixed_iops_sd`: the IOPs taken as exact).
+
     Uncertainties come from the Jacobian at the solution,
     :math:`(J^T J)^{-1}` with residuals normalized by :math:`\sigma`, so that
     they are meaningful only if :math:`\sigma` describes the error of
@@ -277,6 +293,18 @@ class PixelInversion:
         :mod:`GRSshallowat._lm`, ~20x faster; same solutions within the
         tolerances where the fit is well posed, possibly another of close
         minima elsewhere)
+    :param fixed_iops: IOPs held fixed, {name: value} with names of
+        :attr:`iop_names` ('chl' in mg m-3, 'ag440', 'bbp550', 'anap440' in
+        m-1); a value None is given per pixel (`iops` of :meth:`fit` and
+        :meth:`fit_many`, maps of :func:`invert_image`)
+    :param fixed_iops_sd: standard deviations of :math:`\log_{10}` of the
+        fixed IOPs, {name: value} (e.g. the `*_log10_sd` of the retrieval
+        that gave them); None or missing: 0, or given per pixel (`iops_sd`).
+        Capped at the standard deviation of a uniform distribution over the
+        bounds of the IOP, :math:`(\log_{10} b_{max} - \log_{10} b_{min}) /
+        \sqrt{12}` (1.15 for chl in 0.01-100): an IOP that the retrieval
+        giving it did not constrain (e.g. Chl-a over a bright shallow bottom)
+        can come with a meaningless standard deviation
     :param model_kw: arguments of :class:`GRSshallowat.model.ShallowWater`
         (level, model, Twater, salinity, ...)
     '''
@@ -286,7 +314,8 @@ class PixelInversion:
                  depth_bounds=(0.1, 30.), chl_bounds=(0.01, 100.),
                  ag440_bounds=(1e-3, 5.), bbp550_bounds=(1e-4, 1.), iop_init=(1., 0.1, 0.01), S_g=0.015, Y=1.,
                  species='Bricaud1995', nap=False, S_nap=0.0123, anap440_bounds=(1e-4, 5.), anap_init=0.01,
-                 jac='analytic', use_numba=None, solver='scipy', **model_kw):
+                 jac='analytic', use_numba=None, solver='scipy', fixed_iops=None, fixed_iops_sd=None,
+                 **model_kw):
         self.bands = bands
         self.model = ShallowWater(sza=sza, vza=vza, azi=azi, **model_kw)
         hr = bands.wl_hr
@@ -326,6 +355,29 @@ class PixelInversion:
         self.upper = np.concatenate([log([b[1] for b in bounds]), [depth_bounds[1]], self.mix.upper])
         self.x0 = np.concatenate([log(init), [np.nan], self.mix.x0])
         self.n_param = len(self.x0)
+        fixed_iops = dict(fixed_iops or {})
+        unknown = set(fixed_iops) - set(self.iop_names)
+        if unknown:
+            raise ValueError('fixed_iops: unknown IOP(s) {}, expected among {}'.format(sorted(unknown),
+                                                                                    list(self.iop_names)))
+        #: names of the fixed IOPs, in the order of iop_names
+        self.fixed_iops = tuple(n for n in self.iop_names if n in fixed_iops)
+        self.fixed = np.zeros(self.n_param, dtype=bool)
+        self.fixed[[self.iop_names.index(n) for n in self.fixed_iops]] = True
+        self._fixed_default = np.array([np.nan if fixed_iops[n] is None else self._log_iop(n, fixed_iops[n])
+                                        for n in self.fixed_iops], dtype=float)
+        fixed_iops_sd = dict(fixed_iops_sd or {})
+        unknown = set(fixed_iops_sd) - set(self.fixed_iops)
+        if unknown:
+            raise ValueError('fixed_iops_sd: {} not in fixed_iops'.format(sorted(unknown)))
+        self._fixed_sd_default = np.array([np.nan if fixed_iops_sd.get(n) is None else float(fixed_iops_sd[n])
+                                           for n in self.fixed_iops], dtype=float)
+        if np.any(self._fixed_sd_default < 0):
+            raise ValueError('fixed_iops_sd must be >= 0')
+        # cap of the standard deviations: that of a uniform distribution over the bounds of the IOP (log10)
+        self._fixed_sd_cap = (self.upper - self.lower)[self.fixed] / np.sqrt(12.)
+        #: number of fitted parameters (fixed IOPs excluded)
+        self.n_free = int(self.n_param - self.fixed.sum())
         self.i560 = int(np.abs(bands.center - 560.).argmin())
         if jac not in ('analytic', '2-point'):
             raise ValueError("jac must be 'analytic' or '2-point', got {!r}".format(jac))
@@ -344,6 +396,51 @@ class PixelInversion:
         self._Bs = np.array([zero, zero, self.bbp] + ([zero] if self.nap else []))
         self._no_bottom = np.zeros((0, len(hr)))
         self._zero = zero
+
+    @staticmethod
+    def _log_iop(name, value):
+        value = float(value)
+        if not value > 0:
+            raise ValueError('fixed_iops: {} must be > 0, got {}'.format(name, value))
+        return np.log10(value)
+
+    def _fixed_values(self, iops, n):
+        # log10 of the fixed IOPs (n, n_fixed): defaults, replaced by the values given per pixel (NaN: no fit)
+        nf = len(self.fixed_iops)
+        v = np.broadcast_to(self._fixed_default, (n, nf)).copy()
+        if iops is not None:
+            if isinstance(iops, dict):
+                iops = np.column_stack([np.broadcast_to(np.asarray(iops[k], dtype=float), (n,))
+                                        if k in iops else np.full(n, np.nan) for k in self.fixed_iops])
+            a = np.asarray(iops, dtype=float).reshape(n, nf) if nf else np.zeros((n, 0))
+            with np.errstate(divide='ignore', invalid='ignore'):
+                la = np.where(a > 0, np.log10(np.where(a > 0, a, 1.)), np.nan)
+            v = np.where(np.isfinite(a), la, v)
+        elif nf and not np.all(np.isfinite(self._fixed_default)):
+            missing = [k for k, d in zip(self.fixed_iops, self._fixed_default) if not np.isfinite(d)]
+            raise ValueError('fixed_iops {} have no default value: give `iops`'.format(missing))
+        return v
+
+    def _sfix(self, iops_sd, n):
+        # standard deviations of the fixed parameters (n, n_param), log10 for the IOPs: defaults, replaced by
+        # the finite values given per pixel; 0 where none (exact) and for the free parameters
+        nf = len(self.fixed_iops)
+        v = np.broadcast_to(self._fixed_sd_default, (n, nf)).copy()
+        if iops_sd is not None and nf:
+            if isinstance(iops_sd, dict):
+                iops_sd = np.column_stack([np.broadcast_to(np.asarray(iops_sd[k], dtype=float), (n,))
+                                           if k in iops_sd else np.full(n, np.nan) for k in self.fixed_iops])
+            a = np.asarray(iops_sd, dtype=float).reshape(n, nf)
+            v = np.where(np.isfinite(a) & (a >= 0), a, v)
+        x = np.zeros((n, self.n_param))
+        x[:, self.fixed] = np.minimum(np.nan_to_num(v, nan=0.), self._fixed_sd_cap)
+        return x
+
+    def _xfix(self, iops, n):
+        # values of the fixed parameters (n, n_param), NaN for the free ones
+        x = np.full((n, self.n_param), np.nan)
+        x[:, self.fixed] = self._fixed_values(iops, n)
+        return x
 
     def iops(self, x):
         chl, ag440, bbp550 = 10 ** np.asarray(x[:3])
@@ -403,9 +500,15 @@ class PixelInversion:
         sb = self.sigma_band if valid is None else self.sigma_band[valid]
         return np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel * np.abs(Rrs)) ** 2 + sb ** 2)
 
-    def fit(self, Rrs):
+    def fit(self, Rrs, iops=None, iops_sd=None):
         '''
         Fit one spectrum (on the bands, NaN for missing bands).
+
+        :param iops: values of the fixed IOPs for this spectrum (sequence in
+            the order of :attr:`fixed_iops`, or dict), replacing the values of
+            `fixed_iops`; NaN or missing: the default (none: status -3)
+        :param iops_sd: standard deviations of log10 of the fixed IOPs for
+            this spectrum, as `iops`, replacing those of `fixed_iops_sd`
 
         :return: dict with `chl`, `ag440`, `bbp550`, `depth`, `fractions`,
             `depth_sd` (m), `log10_sd` (of the three IOPs), `chi2` (reduced),
@@ -413,12 +516,22 @@ class PixelInversion:
             0; then no depth nor fractions, IOPs of the fit without bottom),
             `bottom_share` (share of the bottom in the subsurface reflectance
             at 560 nm), `nfev`, `status` (of scipy, negative if no valid fit)
-            and the fitted `Rrs`
+            and the fitted `Rrs`; status -1: not more valid bands than
+            fitted parameters, -3: a fixed IOP without value
         '''
         from scipy.optimize import least_squares
 
+        def one(v):
+            # values of one pixel, as for fit_many
+            if v is None:
+                return None
+            if isinstance(v, dict):
+                return {k: np.atleast_1d(np.asarray(u, dtype=float)) for k, u in v.items()}
+            return np.reshape(np.asarray(v, dtype=float), (1, -1))
+
+        iops, iops_sd = one(iops), one(iops_sd)
         if self.solver == 'lm':
-            out, x = self._fit_lm(np.atleast_2d(Rrs), parallel=False)
+            out, x = self._fit_lm(np.atleast_2d(Rrs), parallel=False, iops=iops, iops_sd=iops_sd)
             out = {k: v[0] for k, v in out.items()}
             if out['status'] >= 0:
                 x = x[0]
@@ -426,10 +539,14 @@ class PixelInversion:
             else:
                 out['Rrs'] = np.full(len(self.bands), np.nan)
             return out
+        xfix = self._xfix(iops, 1)[0]
+        if not np.all(np.isfinite(xfix[self.fixed])):
+            return self._empty(status=-3)
+        free = ~self.fixed
         Rrs = np.asarray(Rrs, dtype=float) / (1 + self.band_bias)
         valid = np.isfinite(Rrs)
         n_valid = int(valid.sum())
-        if n_valid <= self.n_param:
+        if n_valid <= self.n_free:
             return self._empty(status=-1)
         R = Rrs[valid]
         sig = self.sigma(R, valid)
@@ -439,28 +556,38 @@ class PixelInversion:
         analytic = self.jac == 'analytic'
         last = {}
 
-        def evaluate(x):
-            # model and Jacobian at x, computed once for the residual and the Jacobian of scipy
-            key = x.tobytes()
+        def full(xf):
+            # all the parameters from the free ones (xf of the fit with bottom, or of the IOPs only)
+            n = self.n_param if len(xf) == free.sum() else self.n_iop
+            x = xfix[:n].copy()
+            x[free[:n]] = xf
+            return x
+
+        def evaluate(xf):
+            # model and Jacobian at xf, computed once for the residual and the Jacobian of scipy
+            key = xf.tobytes() + bytes([len(xf)])
             if last.get('key') != key:
+                x = full(xf)
                 Rhr, Jhr = self.evaluate(x, jac=analytic)
-                last.update(key=key, res=Ms @ Rhr - Rs, jac=Ms @ Jhr if analytic else None)
+                last.update(key=key, res=Ms @ Rhr - Rs,
+                            jac=(Ms @ Jhr)[:, free[:len(x)]] if analytic else None)
             return last
 
-        def residual(x):
-            return evaluate(x)['res']
+        def residual(xf):
+            return evaluate(xf)['res']
 
-        def jacobian(x):
-            return evaluate(x)['jac']
+        def jacobian(xf):
+            return evaluate(xf)['jac']
 
         jac = jacobian if analytic else '2-point'
         best, nfev = None, 0
         for d0 in self.depth_starts:
             x0 = self.x0.copy()
             x0[self.i_depth] = d0
-            x0 = np.clip(x0, self.lower, self.upper)
+            x0 = np.clip(x0, self.lower, self.upper)[free]
             try:
-                res = least_squares(residual, x0, jac=jac, bounds=(self.lower, self.upper), x_scale='jac')
+                res = least_squares(residual, x0, jac=jac, bounds=(self.lower[free], self.upper[free]),
+                                    x_scale='jac')
             except (ValueError, np.linalg.LinAlgError):
                 continue
             nfev += res.nfev
@@ -468,39 +595,58 @@ class PixelInversion:
                 best = res
         if best is None:
             return self._empty(status=-2)
-        chi2 = 2 * best.cost / max(n_valid - self.n_param, 1)
+        chi2 = 2 * best.cost / max(n_valid - self.n_free, 1)
+        x_best = full(best.x)
+        k = self.n_iop
+        kf = free[:k]
         deep, chi2_deep = None, np.nan
         if self.deep_test:
             # x of the IOPs only: optically deep water (see evaluate)
             try:
-                k = self.n_iop
-                deep = least_squares(residual, best.x[:k], jac=jac, bounds=(self.lower[:k], self.upper[:k]),
-                                     x_scale='jac')
-                nfev += deep.nfev
-                chi2_deep = 2 * deep.cost / max(n_valid - k, 1)
+                if kf.any():
+                    deep = least_squares(residual, best.x[:kf.sum()], jac=jac,
+                                         bounds=(self.lower[:k][kf], self.upper[:k][kf]), x_scale='jac')
+                    nfev += deep.nfev
+                    deep_x, deep_cost, deep_jac, deep_status = full(deep.x), deep.cost, deep.jac, deep.status
+                else:
+                    # all the IOPs fixed: the water without bottom is not fitted, only evaluated
+                    r = Ms @ self.evaluate(xfix[:k])[0] - Rs
+                    deep_x, deep_cost, deep_jac, deep_status = xfix[:k].copy(), 0.5 * r @ r, np.zeros((len(r), 0)), 1
+                    nfev += 1
+                    deep = True
+                chi2_deep = 2 * deep_cost / max(n_valid - int(kf.sum()), 1)
             except (ValueError, np.linalg.LinAlgError):
                 deep = None
         n_bottom = self.n_param - self.n_iop
         is_deep = deep is not None and (
-            2 * (deep.cost - best.cost) / max(chi2, 1.) < 2 * n_bottom + self.deep_margin)
-        res = best if not is_deep else deep
-        J = res.jac
-        sd = np.sqrt(np.clip(np.diag(np.linalg.pinv(J.T @ J)), 0, None))
-        chl, ag440, bbp550 = 10 ** res.x[:3]
+            2 * (deep_cost - best.cost) / max(chi2, 1.) < 2 * n_bottom + self.deep_margin)
+        if is_deep:
+            x_res, J, status, fr = deep_x, deep_jac, deep_status, free[:k]
+        else:
+            x_res, J, status, fr = x_best, best.jac, best.status, free
+        sd = np.zeros(len(x_res))
+        if self.fixed.any():
+            # Jacobian of all the parameters at the solution (fixed included), uncertainties of the fixed
+            # IOPs propagated
+            Jall = Ms @ self.evaluate(x_res, jac=True)[1]
+            sd = _lm.sd_free_numpy(Jall, self.fixed[:len(x_res)], self._sfix(iops_sd, 1)[0][:len(x_res)])
+        elif J.shape[1]:
+            sd[fr] = np.sqrt(np.clip(np.diag(np.linalg.pinv(J.T @ J)), 0, None))
+        chl, ag440, bbp550 = 10 ** x_res[:3]
         out = {'chl': chl, 'ag440': ag440, 'bbp550': bbp550, 'log10_sd': sd[:self.n_iop], 'chi2': chi2,
-               'chi2_deep': chi2_deep, 'optically_deep': float(is_deep), 'nfev': nfev, 'status': res.status}
+               'chi2_deep': chi2_deep, 'optically_deep': float(is_deep), 'nfev': nfev, 'status': status}
         if is_deep:
             out.update({'depth': np.nan, 'fractions': np.full(self.mix.n_em, np.nan), 'depth_sd': np.nan,
-                        'bottom_share': 0., 'Rrs': self.forward(np.r_[res.x, np.inf])})
+                        'bottom_share': 0., 'Rrs': self.forward(np.r_[x_res, np.inf])})
         else:
-            x = best.x
+            x = x_best
             col, bot = self.components(x)
             i = self.i_depth
             out.update({'depth': x[i], 'fractions': self.mix.fractions(x[i + 1:]), 'depth_sd': sd[i],
                         'bottom_share': self.bands.integrate(bot / (col + bot))[self.i560],
                         'Rrs': self.forward(x)})
         if self.nap:
-            out['anap440'] = 10 ** res.x[3]
+            out['anap440'] = 10 ** x_res[3]
         return out
 
     def _empty(self, status):
@@ -514,19 +660,29 @@ class PixelInversion:
             out['anap440'] = np.nan
         return out
 
-    def fit_many(self, Rrs, parallel=False):
+    def fit_many(self, Rrs, parallel=False, iops=None, iops_sd=None):
         '''
         Fit spectra of shape (n_pixel, n_band).
 
         :param parallel: with ``solver='lm'``, fit the pixels in parallel
             threads (numba); they do not scale yet (allocations in the
             kernels): prefer the processes of :func:`invert_image`
+        :param iops: values of the fixed IOPs per pixel, (n_pixel,
+            n_fixed) in the order of :attr:`fixed_iops`, or dict of
+            (n_pixel,) arrays; NaN: the default of `fixed_iops` (none: status
+            -3)
+        :param iops_sd: standard deviations of log10 of the fixed IOPs per
+            pixel, as `iops`; NaN: the default of `fixed_iops_sd` (none: 0)
         :return: dict of arrays (n_pixel, ...) with the keys of :meth:`fit`
             except `Rrs`
         '''
+        Rrs = np.atleast_2d(Rrs)
         if self.solver == 'lm':
-            return self._fit_lm(np.atleast_2d(Rrs), parallel=parallel)[0]
-        fits = [self.fit(r) for r in np.atleast_2d(Rrs)]
+            return self._fit_lm(Rrs, parallel=parallel, iops=iops, iops_sd=iops_sd)[0]
+        n = len(Rrs)
+        v = 10 ** self._fixed_values(iops, n) if iops is not None else [None] * n
+        sd = self._sfix(iops_sd, n)[:, self.fixed] if iops_sd is not None else [None] * n
+        fits = [self.fit(r, iops=vi, iops_sd=si) for r, vi, si in zip(Rrs, v, sd)]
         return {k: np.array([f[k] for f in fits]) for k in fits[0] if k != 'Rrs'}
 
     def _weights(self, Rrs):
@@ -548,17 +704,22 @@ class PixelInversion:
                 float(m.gamma), float(m.mu_s), float(m.mu_v))
         return model, scal
 
-    def _fit_lm(self, Rrs, parallel):
+    def _fit_lm(self, Rrs, parallel, iops=None, iops_sd=None):
         # compiled fit of the spectra (n_pixel, n_band): dict of the results and fitted parameters
         Rs, w, valid = self._weights(Rrs)
         model, scal = self._model_arrays()
         x0 = np.clip(np.nan_to_num(self.x0, nan=self.depth_starts[0]), self.lower, self.upper)
+        xfix = np.ascontiguousarray(self._xfix(iops, len(Rs)))
+        sfix = np.ascontiguousarray(self._sfix(iops_sd, len(Rs)))
+        # the fixed parameters are not bounded (their values are given)
+        lower = np.where(self.fixed, -np.inf, self.lower)
+        upper = np.where(self.fixed, np.inf, self.upper)
         fit = _lm.fit_batch_parallel if parallel else _lm.fit_batch
         k, n_em = self.n_iop, self.mix.n_em
         out = fit(np.ascontiguousarray(Rs), np.ascontiguousarray(w), valid.sum(axis=1).astype(np.int64), x0,
-                  np.asarray(self.depth_starts, dtype=float), self.lower, self.upper, self.bands.matrix,
+                  np.asarray(self.depth_starts, dtype=float), lower, upper, self.bands.matrix,
                   self.bands.lo, self.bands.hi, model, scal, bool(self.mix.sum_to_one), n_em, k,
-                  bool(self.deep_test), float(self.deep_margin), self.i560)
+                  bool(self.deep_test), float(self.deep_margin), self.i560, self.fixed, xfix, sfix)
         res = {name: out[:, i] for i, name in enumerate(_lm.FIXED_COLUMNS)}
         nf = len(_lm.FIXED_COLUMNS)
         for i, name in enumerate(self.iop_names):
@@ -610,6 +771,8 @@ class MultiDateInversion:
             raise ImportError('MultiDateInversion needs numba (pip install GRSshallowat[fast])')
         inv = list(inversions)
         ref = inv[0]
+        if any(o.fixed.any() for o in inv):
+            raise NotImplementedError('fixed_iops is not supported by MultiDateInversion')
         for o in inv[1:]:
             same = (o.endmember_names == ref.endmember_names and o.iop_names == ref.iop_names
                     and o.mix.sum_to_one == ref.mix.sum_to_one and o.model.deep.model == ref.model.deep.model
@@ -730,13 +893,13 @@ def _worker_init(config):
 
 def _fit_chunk(task):
     # fit a chunk of pixels sharing a bin of the geometry; one PixelInversion per bin and per worker
-    geometry, Rrs = task
+    geometry, Rrs, iops, iops_sd = task
     cache = _WORKER.setdefault('inversions', {})
     if geometry not in cache:
         cfg = _WORKER['config']
         sza, vza, azi = geometry
         cache[geometry] = PixelInversion(cfg['bands'], cfg['endmembers'], sza=sza, vza=vza, azi=azi, **cfg['kw'])
-    return cache[geometry].fit_many(Rrs, parallel=False)
+    return cache[geometry].fit_many(Rrs, parallel=False, iops=iops, iops_sd=iops_sd)
 
 
 def _fit_chunk_multi(task):
@@ -840,7 +1003,12 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
         significant digits, half the memory and file size of float64)
     :param flag_kw: thresholds of the flags (arguments of
         :func:`GRSshallowat.flags.retrieval_flags`)
-    :param kw: arguments of :class:`PixelInversion`
+    :param kw: arguments of :class:`PixelInversion`; the values of
+        `fixed_iops` can also be maps: (y, x) arrays or ``DataArray``, or the
+        name of a variable of `ds` (e.g. IOPs interpolated from the optically
+        deep water around); a pixel where a map is NaN is not fitted
+        (status -3); the values of `fixed_iops_sd` (standard deviations of
+        log10, propagated into the uncertainties) likewise, NaN: 0
     :return: ``xarray.Dataset`` (y, x) with `depth`, `depth_sd`, `chl`,
         `ag440`, `bbp550` (and `anap440` if `nap`), their `*_log10_sd`, `fraction` (endmember, y, x),
         `chi2`, `chi2_deep`, `optically_deep`, `bottom_share`, `nfev`,
@@ -866,10 +1034,46 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
 
     chunks = _chunks(idx, np.column_stack([angle('sza'), angle('vza'), angle('azi')]), chunk_size)
 
+    # fixed IOPs: scalars go to PixelInversion, maps are gathered per pixel (NaN columns: the scalar values)
+    iop_names = PARAMS_IOP + (('anap440',) if kw.get('nap', False) else ())
+    fixed_in = dict(kw.pop('fixed_iops', None) or {})
+    fixed_names = [n for n in iop_names if n in fixed_in]
+    maps = {}
+    for n in fixed_names:
+        v = fixed_in[n]
+        if isinstance(v, str):
+            v = ds[v]
+        if isinstance(v, xr.DataArray):
+            v = v.transpose('y', 'x').values
+        if v is not None and np.ndim(v) > 0:
+            maps[n] = np.broadcast_to(np.asarray(v, dtype=float), (ny, nx)).reshape(-1)
+            fixed_in[n] = None
+    if fixed_names:
+        kw['fixed_iops'] = {n: fixed_in[n] for n in fixed_names}
+    sd_in = dict(kw.pop('fixed_iops_sd', None) or {})
+    sd_maps = {}
+    for n in list(sd_in):
+        v = sd_in[n]
+        if isinstance(v, str):
+            v = ds[v]
+        if isinstance(v, xr.DataArray):
+            v = v.transpose('y', 'x').values
+        if v is not None and np.ndim(v) > 0:
+            sd_maps[n] = np.broadcast_to(np.asarray(v, dtype=float), (ny, nx)).reshape(-1)
+            sd_in[n] = None
+    if sd_in:
+        kw['fixed_iops_sd'] = sd_in
+
     def task(chunk):
         geometry, pos = chunk
         iy, ix = np.unravel_index(pos, (ny, nx))
-        return geometry, np.asarray(cube[iy, ix], dtype=float)
+        iops = iops_sd = None
+        if maps:
+            iops = np.column_stack([maps[n][pos] if n in maps else np.full(len(pos), np.nan) for n in fixed_names])
+        if sd_maps:
+            iops_sd = np.column_stack([sd_maps[n][pos] if n in sd_maps else np.full(len(pos), np.nan)
+                                       for n in fixed_names])
+        return geometry, np.asarray(cube[iy, ix], dtype=float), iops, iops_sd
 
     config = {'bands': bands, 'endmembers': endmembers, 'kw': kw}
     names = [str(n) for n in endmembers['name'].values]
@@ -878,7 +1082,6 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     out = {k: np.full(npix, np.nan, dtype=dtype) for k in ('depth', 'depth_sd', 'chl', 'ag440', 'bbp550', 'chi2',
                                                          'chi2_deep', 'optically_deep', 'bottom_share', 'nfev',
                                                          'status')}
-    iop_names = PARAMS_IOP + (('anap440',) if kw.get('nap', False) else ())
     if 'anap440' in iop_names:
         out['anap440'] = np.full(npix, np.nan, dtype=dtype)
     out['log10_sd'] = np.full((npix, len(iop_names)), np.nan, dtype=dtype)
@@ -907,12 +1110,15 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
         'optically_deep': ('1', '1: the bottom does not improve the fit (Akaike test), no depth retrieved'),
         'bottom_share': ('1', 'share of the bottom in the subsurface reflectance at 560 nm'),
         'nfev': ('1', 'number of model evaluations'),
-        'status': ('1', 'status of scipy least_squares (negative: not fitted)'),
+        'status': ('1', 'status of the solver (negative: not fitted; -1: too few bands, -2: no valid fit, '
+                        '-3: a fixed IOP without value)'),
     }
     for k, (units, desc) in attrs.items():
         if k not in out:
             continue
         res[k] = (('y', 'x'), img(out[k]), {'units': units, 'description': desc})
+        if k in fixed_names:
+            res[k].attrs.update({'fixed_iop': 1, 'description': desc + ', fixed (not fitted)'})
     for i, p in enumerate(iop_names):
         res[p + '_log10_sd'] = (('y', 'x'), img(out['log10_sd'][:, i]),
                                 {'units': '1', 'description': 'standard deviation of log10 ' + p})
@@ -923,7 +1129,8 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
         res = res.assign_coords(spatial_ref=ds.spatial_ref)
     res.attrs.update({'sigma_abs': kw.get('sigma_abs', 3e-4), 'sigma_rel': kw.get('sigma_rel', 0.05),
                       'angle_step': angle_step, 'wl_min': float(bands.center.min()),
-                      'wl_max': float(bands.center.max()), 'solver': kw.get('solver', 'scipy')})
+                      'wl_max': float(bands.center.max()), 'solver': kw.get('solver', 'scipy'),
+                      'fixed_iops': ', '.join(fixed_names) if fixed_names else 'none'})
     bounds = flags.default_bounds(**kw)
     res.attrs.update({'bounds_' + p: list(b) for p, b in bounds.items()})
     if 'flags' in ds:

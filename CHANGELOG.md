@@ -6,6 +6,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-20
+
 ### Added
 - Deep water relationships of invRrs fitted on reflectances normalized by the
   downwelling irradiance, with an illumination term $(1 + c f_d)$:
@@ -72,6 +74,27 @@ and the project follows [Semantic Versioning](https://semver.org/).
   chi-square: depth poorly constrained), 3 pixels with a chi-square > 1 %
   higher (another local minimum). The default stays `solver='scipy'`.
   `fit_many(parallel=True)` fits in numba threads, which do not scale yet.
+- `PixelInversion(fixed_iops={name: value})`: IOPs held at given values
+  instead of fitted (`chl`, `ag440`, `bbp550`, `anap440`), with both solvers.
+  The fixed IOPs do not count in the degrees of freedom (validity of a pixel,
+  reduced chi-square), and the optically deep test fits the remaining free
+  IOPs (evaluated only if all are fixed). `fixed_iops_sd={name: sd}`
+  (standard deviation of log10; per pixel with `iops_sd`, or maps in
+  `invert_image`) is propagated to first order into the uncertainties of the
+  fitted parameters (depth, fractions, free IOPs):
+  C_f = (Jf^T Jf)^-1 + S diag(sd^2) S^T, S = -(Jf^T Jf)^-1 Jf^T Jt; the
+  `log10_sd` of a fixed IOP is its given sd (0 without: taken as exact),
+  capped at the sd of a uniform distribution over its bounds,
+  (log10 max - log10 min) / sqrt(12) (an IOP not constrained by the retrieval
+  that gave it can come with a meaningless sd). A value
+  `None` is given per pixel: `fit(Rrs, iops=...)`, `fit_many(Rrs, iops=...)`,
+  and in `invert_image` a (y, x) array, `DataArray` or the name of a variable
+  of the dataset as value of `fixed_iops`; status -3 (flag `fit_failed`)
+  where a fixed IOP has no value. The IOPs fixed carry the attribute
+  `fixed_iop` and never raise `<iop>_at_bound`; attribute `fixed_iops` of the
+  results. Needed for one Sentinel-2 spectrum: 5 bands below the surface
+  against 6 parameters with free IOPs. Not supported by `MultiDateInversion`
+  (NotImplementedError).
 - Bitmask flags of the retrieval, convention of GRS and GRSl2bgen (new module
   `shallowat.flags`): `invert_image` adds the `uint32` bit field
   `flags_shallowat` (`flag_names`, `flag_descriptions`; bits: nodata,
@@ -198,6 +221,11 @@ and the project follows [Semantic Versioning](https://semver.org/).
   (`docs/requirements.txt`) instead of the deprecated `mambaforge-22.9`
   conda image; PDF and EPUB formats (HTMLZip is no longer offered);
   minimum versions of Sphinx, sphinx-book-theme, myst-nb and myst-parser.
+- Retrieval page: fixed IOPs (`fixed_iops`, `fixed_iops_sd`) and the
+  first-order propagation of their uncertainty.
+- Documentation requirements: Sphinx >= 8.2, myst-nb >= 1.2, myst-parser >= 4.0
+  (built without warnings with Sphinx 9.1, myst-nb 1.4, myst-parser 5.2,
+  sphinx-book-theme 1.4).
 - Installation page and README: invRrs >= 1.4 (`git clone --branch v1.4.0`),
   with a note on the split of `invRrs.solver`. Model page: `DeepWater` and
   the invRrs forward model, and band integration of the monochromatic

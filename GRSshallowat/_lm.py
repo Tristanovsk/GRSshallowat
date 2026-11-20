@@ -22,6 +22,12 @@ tolerances (1e-8) and maximum number of evaluations (100 per parameter).
 It differs from the trust region reflective algorithm of scipy, so that the
 solutions are the same within the tolerances where the fit is well posed but
 can differ where the cost has several close minima.
+
+**Fixed parameters** (`fixed`, e.g. the IOPs fixed of
+:class:`~GRSshallowat.image.PixelInversion`): never in the active set, they
+keep their value of the start; they do not count in the degrees of freedom.
+Their standard deviation (`sfix`, 0 if exact) is propagated to first order
+into the covariance of the free parameters (:func:`_sd_free`).
 '''
 import numpy as np
 
@@ -106,10 +112,15 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k):
     return r, J
 
 
-def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k):
-    # bounded Levenberg-Marquardt: x, cost, J at x, nfev, status (-2: not finite at the start)
+def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, fixed):
+    # bounded Levenberg-Marquardt: x, cost, J at x, nfev, status (-2: not finite at the start);
+    # the parameters `fixed` keep their value of x0
     p = x0.shape[0]
-    max_nfev = 100 * p
+    n_free = 0
+    for j in range(p):
+        if not fixed[j]:
+            n_free += 1
+    max_nfev = 100 * max(n_free, 1)
     x = np.minimum(np.maximum(x0, lower), upper)
     r, J = _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k)
     nfev = 1
@@ -128,7 +139,7 @@ def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em,
         # active set: at a bound with the gradient pointing outwards
         free = np.ones(p, dtype=np.bool_)
         for j in range(p):
-            if (x[j] <= lower[j] and g[j] > 0) or (x[j] >= upper[j] and g[j] < 0):
+            if fixed[j] or (x[j] <= lower[j] and g[j] > 0) or (x[j] >= upper[j] and g[j] < 0):
                 free[j] = False
         rn = np.sqrt(2 * cost)
         gmax = 0.
@@ -140,6 +151,9 @@ def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em,
             break
         idx = np.flatnonzero(free)
         nf = idx.shape[0]
+        if nf == 0:
+            status = 1
+            break
         Af = np.empty((nf, nf))
         gf = np.empty(nf)
         dmax = d.max()
@@ -227,12 +241,55 @@ def _sd(J):
     return sd
 
 
+def _sd_free(J, fixed, sfix):
+    # standard deviations of the parameters, J (n_band, p) with the columns of all the parameters: for the
+    # free ones from C = (Jf^T Jf)^-1 + S diag(sfix^2) S^T, S = -(Jf^T Jf)^-1 Jf^T Jt (first-order
+    # propagation of the uncertainty sfix of the fixed parameters t); sfix for the fixed ones
+    p = J.shape[1]
+    sd = np.zeros(p)
+    free = np.flatnonzero(~fixed[:p])
+    fix = np.flatnonzero(fixed[:p])
+    for a in range(fix.shape[0]):
+        sd[fix[a]] = sfix[fix[a]]
+    nf = free.shape[0]
+    if nf == 0:
+        return sd
+    Jf = np.ascontiguousarray(J[:, free])
+    A = np.linalg.pinv(Jf.T @ Jf)
+    C = A.copy()
+    if fix.shape[0] > 0:
+        Jt = np.ascontiguousarray(J[:, fix])
+        S = -(A @ Jf.T) @ Jt
+        for b in range(fix.shape[0]):
+            v = sfix[fix[b]] ** 2
+            if v > 0:
+                for i in range(nf):
+                    for j in range(nf):
+                        C[i, j] += S[i, b] * S[j, b] * v
+    for a in range(nf):
+        sd[free[a]] = np.sqrt(max(C[a, a], 0.))
+    return sd
+
+
 def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k,
-               deep_test, deep_margin, i560, out):
-    # one pixel; out: FIXED_COLUMNS, IOPs (k), log10_sd (k), fractions (n_em), x (n_param)
+               deep_test, deep_margin, i560, fixed, xfix, sfix, out):
+    # one pixel; out: FIXED_COLUMNS, IOPs (k), log10_sd (k), fractions (n_em), x (n_param);
+    # fixed parameters at their values of xfix (status -3 if one is not finite), standard deviations sfix
     p = x0.shape[0]
     nfix = 8
-    if n_valid <= p:
+    x0 = x0.copy()
+    p_free, k_free = p, k
+    for j in range(p):
+        if fixed[j]:
+            if not np.isfinite(xfix[j]):
+                out[7] = -3.
+                out[6] = 0.
+                return
+            x0[j] = xfix[j]
+            p_free -= 1
+            if j < k:
+                k_free -= 1
+    if n_valid <= p_free:
         out[7] = -1.
         out[6] = 0.
         return
@@ -244,7 +301,8 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
     for d0 in starts:
         xs = x0.copy()
         xs[k] = d0
-        xr, cost, J, n, st = _lm(xs, lower, upper, False, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k)
+        xr, cost, J, n, st = _lm(xs, lower, upper, False, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k,
+                                 fixed)
         nfev += n
         if st >= 0 and cost < best_cost:
             best_x, best_cost, best_J, best_status = xr, cost, J, st
@@ -252,22 +310,22 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
         out[6] = nfev
         out[7] = -2.
         return
-    chi2 = 2 * best_cost / max(n_valid - p, 1)
+    chi2 = 2 * best_cost / max(n_valid - p_free, 1)
     chi2_deep = np.nan
     is_deep = False
     if deep_test:
         xd, cost_d, Jd, n, st_d = _lm(best_x[:k].copy(), lower[:k].copy(), upper[:k].copy(), True, Rs, w, M, lo,
-                                      hi, model, scal, sum_to_one, n_em, k)
+                                      hi, model, scal, sum_to_one, n_em, k, fixed[:k].copy())
         nfev += n
         if st_d >= 0:
-            chi2_deep = 2 * cost_d / max(n_valid - k, 1)
+            chi2_deep = 2 * cost_d / max(n_valid - k_free, 1)
             is_deep = 2 * (cost_d - best_cost) / max(chi2, 1.) < 2 * (p - k) + deep_margin
     out[2] = chi2
     out[3] = chi2_deep
     out[4] = 1. if is_deep else 0.
     out[6] = nfev
     if is_deep:
-        sd = _sd(Jd)
+        sd = _sd_free(Jd, fixed, sfix)
         x = xd
         out[0] = np.nan
         out[1] = np.nan
@@ -276,7 +334,7 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
         for i in range(n_em):
             out[nfix + 2 * k + i] = np.nan
     else:
-        sd = _sd(best_J)
+        sd = _sd_free(best_J, fixed, sfix)
         x = best_x
         out[0] = x[k]
         out[1] = sd[k]
@@ -297,12 +355,14 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
 
 
 def _fit_batch(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k,
-               deep_test, deep_margin, i560):
+               deep_test, deep_margin, i560, fixed, xfix, sfix):
+    # fixed (n_param): parameters held at their value of xfix (n_pixel, n_param), standard deviation sfix
+    # (n_pixel, n_param, 0: exact) propagated into the uncertainties of the free parameters
     npix = Rs.shape[0]
     out = np.full((npix, 8 + 2 * k + n_em + x0.shape[0]), np.nan)
     for i in prange(npix):
         _fit_pixel(Rs[i], w[i], n_valid[i], x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em,
-                   k, deep_test, deep_margin, i560, out[i])
+                   k, deep_test, deep_margin, i560, fixed, xfix[i], sfix[i], out[i])
     return out
 
 
@@ -316,6 +376,8 @@ if HAS_NUMBA:
     _lm = njit(cache=True)(_lm)
     _column_bottom = njit(cache=True)(_column_bottom)
     _sd = njit(cache=True)(_sd)
+    sd_free_numpy = _sd_free
+    _sd_free = njit(cache=True)(_sd_free)
     _fit_pixel = njit(cache=True)(_fit_pixel)
     #: fit of the pixels in one thread (e.g. in the processes of invert_image)
     fit_batch = njit(cache=True, nogil=True)(_fit_batch)
@@ -323,5 +385,6 @@ if HAS_NUMBA:
     fit_batch_parallel = njit(cache=True, nogil=True, parallel=True)(_fit_batch)
 else:  # pragma: no cover
     prange = range
+    sd_free_numpy = _sd_free
     _rrs = _shallow_rrs_loop
     fit_batch = fit_batch_parallel = None
