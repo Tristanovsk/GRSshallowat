@@ -172,3 +172,46 @@ dates and is of low confidence.
    # depths supported by each date
    bad = create_mask(res.flags_shallowat,
                      tomask=['nodata', 'optically_deep', 'high_chi2', 'weak_date'])
+
+Offset of the reflectance
+-------------------------
+
+The atmospheric and glint corrections often leave a residual over the water,
+nearly flat in wavelength (e.g. :math:`R_{rs}` of 1-2 :math:`10^{-3}`
+sr\ :sup:`-1` at 1000-1100 nm over deep water with EnMAP and PRISMA). Left in
+the spectrum, it is fitted as a bright bottom (false bottoms in deep water);
+subtracted beforehand, its error passes into the spectrum without
+uncertainty. With ``offset=True`` (``solver='lm'``), a flat term
+:math:`\delta` is added to the band-integrated :math:`R_{rs}` of the model
+and fitted with the IOPs (also in the fit without bottom):
+
+.. math::
+
+   R_{rs}^{mod}(\lambda_k) = \int R_{rs}(\lambda)\, w_k(\lambda)\, d\lambda + \delta
+
+Free, the offset trades with the bottom brightness. ``offset_sd`` gives it a
+Gaussian prior :math:`\mathcal{N}(\delta_0, \sigma_\delta)` centred on
+``offset_prior`` (e.g. the SWIR reflectance of the scene, smoothed), added as
+one residual :math:`(\delta - \delta_0)/\sigma_\delta` counted as an
+observation; without it, :math:`\delta` is bounded by ``offset_bounds``. The
+results hold ``offset`` and ``offset_sd``, and the fitted ``Rrs`` includes the
+offset.
+
+.. code-block:: python
+
+   from GRSshallowat.flags import create_mask
+   from GRSshallowat.image import invert_image, invert_image_multi
+
+   # prior: SWIR median of the scene, variable of the dataset (or a map)
+   res = invert_image(ds, endmembers, solver='lm', offset=True,
+                      offset_prior='Rrs_swir', offset_sd=5e-4)
+
+   # several dates: one offset per date (solver 'lm' implied)
+   res = invert_image_multi([enmap, prisma], endmembers, offset=True,
+                            date_kw=[dict(offset_prior='Rrs_swir', offset_sd=5e-4)] * 2)
+
+On the ACTIUM scenes (Arachtos delta), the offset with a prior of
+:math:`\pm 5\, 10^{-4}` sr\ :sup:`-1` on the SWIR median lowers the false
+bottoms in the clearly deep water from 30 % (PRISMA) and 23 % (EnMAP), with
+the SWIR baseline subtracted, to 7 %, with similar depths at the shallow
+stations; a free offset takes part of the bottom signal (depths too shallow).
