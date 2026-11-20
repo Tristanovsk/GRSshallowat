@@ -64,9 +64,38 @@ with the repeatability spectrum as their error budget.
   relative orbit R093. The dates of R136 (relative azimuth ~30 deg, near the specular direction)
   are glint-dominated (BRDFg ~0.12): tile cloud cover is not a usable date filter here.
 - S2 (GRS) is brighter than the hyperspectral fusion (hGRS) convolved to its bands, over the
-  clearly deep water: +30 % at 490 nm, +10 % at 560 nm, +44 % at 665 nm (+15, +5, +6 x 1e-4
-  sr-1). Atmospheric correction or a change of the water between the periods: to resolve before
-  any depth comparison.
+  clearly deep water: +30 % at 490 nm, +10 % at 560 nm, +44 % at 665 nm. **Investigated
+  (19 November 2026):** it comes from the reference, not from S2.
+  - Same day (S2C and EnMAP, 11 June, 50 min apart, 17 700 water pixels): S2 / EnMAP = 0.94,
+    0.92, 0.93, 0.90 at 492, 560, 665, 705 nm (r = 0.99 at 560 nm): S2 is 6-10 % darker, not
+    brighter. Only B1 (443 nm, 60 m) is high, +21 % here and +16 to +35 x 1e-4 sr-1 against every
+    hyperspectral scene: to de-weight or drop in the retrieval.
+  - The three hyperspectral scenes differ as much: over the same deep pixels EnMAP 10 June is
+    1.3-2x brighter than PRISMA 2 June and EnMAP 11 June (65 / 45 / 50 x 1e-4 sr-1 at 492 nm). The
+    fused median is pulled down by PRISMA, from which a flat SWIR baseline (glint residual,
+    1.8 x 1e-3 sr-1 here) is subtracted: S2 is 1.4-2.3x brighter than PRISMA one day apart, and
+    1.0-1.2x at 492-560 nm with the baseline added back (but 0.5-0.7x at 665-705 nm: the
+    residual is not flat).
+  - Both processors leave about 1e-3 sr-1 where the water is black (deep water, 11 June): S2
+    Rrs(865) 1.0-1.2 and Rrs(1610) 0.5-0.6 x 1e-3, EnMAP Rrs(1000-1100) 0.9-1.4 x 1e-3, uniform
+    with the distance to land (0.3 to 8 km): not adjacency, a scene-wide residual (glint, sky
+    reflection or aerosol). Only PRISMA is corrected for it in the study.
+  - Tested in `actium_fusion_s2.ipynb` (section 3b, flat NIR/SWIR baseline removed from every
+    sensor, 3x3 smoothing): it makes the agreement worse. Same day, S2 / EnMAP goes from 0.94,
+    0.92, 0.93, 0.90 (raw, nearly constant: a gain difference, not an offset) to 1.06, 1.00, 1.17,
+    1.14 at 492-705 nm, and the EnMAP red turns negative over the deep water: the residuals of the
+    sensors differ (EnMAP 1000-1100 nm ~1e-3, S2 1610 nm 0.1-0.3e-3 sr-1) and are not flat. Raw
+    PRISMA is within 4-18 % of S2C one day apart (492-665 nm); with the baseline removed, S2 is
+    1.4-1.8x brighter. **The flat baseline removed from PRISMA in `actium_fusion_hyper.ipynb` is
+    what makes PRISMA and the fused median too dark**: dropped (`PRISMA_GLINT_BASE = False`, 20
+    Nov 2026), no scene of either notebook is baseline-corrected now; the older caches are kept in
+    `data/actium/fusion*/old_prisma_glintbase/`.
+  - S2 retrievals now with `SWIR_BASELINE = False` and B1 down-weighted (`B1_SIGMA` 3e-3 sr-1).
+    Fused median with the hyperspectral IOPs (Arachtos): depth MdAD 0.09 m to the hyperspectral
+    depth (0.17 m before), 92 % same deep/shallow class, 0.2 % false bottoms, 6 shallow stations
+    retrieved (4 before), MdAE 0.29 m, 5 within 2u. The joint fit of the S2 dates loses with B1
+    down-weighted (1 530 medium-high pixels against 4 400, no station): B1 carried part of the
+    IOP information of the joint fit.
 - Joint fit of the 5 dates: no false bottom in the clearly deep water, depth within 0.24 m
   (median absolute difference) of the hyperspectral fusion where both are medium-high
   confidence, but 3x less shallow area (5.9 against 18.4 km2) and only 2 stations retrieved.
