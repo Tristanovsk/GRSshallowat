@@ -43,14 +43,24 @@ Optically deep water
 
 The remote sensing reflectance of optically deep water comes from
 `invRrs <https://github.com/Tristanovsk/invRrs>`__
-(:py:class:`GRSshallowat.model.DeepWater`): a saturating power law of the
-ratio of backscattering to absorption :math:`x = b_b/a`
-(``iop_var='bb_a'``, ``model='grow_pow'``)
+(:py:class:`GRSshallowat.model.DeepWater`). By default (``model='poly2_fd'``,
+since GRSshallowat 0.6), it is the relationship fitted on the reflectances
+normalized by the downwelling irradiance, a polynomial of
+:math:`u = b_b/(a+b_b)` times an illumination term:
 
 .. math::
    :label: rrs_deep
 
-   R_{rs}^{dp} = \frac{g_1\, x^{g_3}}{g_2 + x^{g_3}}
+   R_{rs}^{dp} = (g_1 u + g_2 u^2)\,(1 + c\, f_d)
+
+(see `Relationships normalized by the downwelling irradiance`_ below). The
+former default, the saturating power law of :math:`x = b_b/a` of the
+invRrs article (``model='grow_pow'``),
+:math:`R_{rs}^{dp} = g_1 x^{g_3}/(g_2 + x^{g_3})`, remains available: its
+simulations were normalized at the top of the atmosphere, so that its
+reflectance includes the atmospheric transmittance of the simulations, a
+spectral bias of about -12 % at 350 nm to +7 % in the red (invRrs 1.4.0).
+Use it only to reproduce results obtained before GRSshallowat 0.6.
 
 Its coefficients were fitted on OSOAA vector radiative transfer computations
 of the coupled atmosphere-surface-water system (polarization, rough sea
@@ -58,8 +68,10 @@ surface) for a wide range of turbidity, and are tabulated as a function of
 the sun zenith angle (0-80°), viewing zenith angle (0-62.4°) and relative
 azimuth (0-180°). They are interpolated at the geometry of the
 :py:class:`~GRSshallowat.model.ShallowWater` model, with the root mean square
-error of the fit (``model.deep.rmse``, about 2 × 10\ :sup:`-3` sr\ :sup:`-1`
-above the surface).
+error of the fit (``model.deep.rmse``, about 1.4 × 10\ :sup:`-3` sr\ :sup:`-1`
+above the surface for ``poly2_fd``, 1.7 × 10\ :sup:`-3` for ``grow_pow``;
+about 7 % in relative terms, 1.5 times more for strongly absorbing minerals,
+invRrs ``rmse_ln``).
 
 :py:class:`~GRSshallowat.model.DeepWater` derives from the forward model of
 invRrs (:py:class:`invRrs.forward.ForwardModel`, invRrs >= 1.4) and gives
@@ -87,7 +99,7 @@ zenith angles (see `Above-water reflectance`_).
 
 The relationship fitted **just below the surface** (level 0-, ``level=0``)
 gives :math:`r_{rs}^{dp}` directly. Its absolute fit error is larger (median
-4 × 10\ :sup:`-3` sr\ :sup:`-1` for ``grow_pow``), but only because the
+3 × 10\ :sup:`-3` sr\ :sup:`-1` for ``poly2_fd``, 4 × 10\ :sup:`-3` for ``grow_pow``), but only because the
 subsurface reflectance is about 1.9 times larger: the relative errors of both
 levels are similar (6-7 %). Against OSOAA, each level is unbiased where it
 was fitted. With the constant transfer of Lee et al. (2002), the other level
@@ -104,16 +116,18 @@ models for ``level=0``). See the research notebook
 .. code-block:: python
 
    model = sw.ShallowWater(sza=30, vza=10, azi=135)   # level=1 (0+), default
-   model.deep.B, model.deep.rmse                      # (g1, g2, g3), fit error (sr-1)
+   model.deep.B, model.deep.c, model.deep.rmse        # (g1, g2), illumination coefficient, fit error (sr-1)
    model.set_geometry(sza=45, vza=20, azi=90)         # new geometry, coefficients updated
 
-**Relationships normalized by the downwelling irradiance.** The
-simulations of the ``grow_pow`` relationship were normalized at the top of
+Relationships normalized by the downwelling irradiance
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The simulations of the ``grow_pow`` relationship were normalized at the top of
 the atmosphere (:math:`I/(\pi\mu_0)`), so that its reflectance includes
 the atmospheric transmittance of the simulations (0.73 at 350 nm, 0.95 at
-560 nm for :math:`\theta_s = 30°`). invRrs also provides relationships fitted
+560 nm for :math:`\theta_s = 30°`). The relationships fitted
 on the reflectances normalized by the downwelling irradiance
-(:math:`L_u(0^-)/E_d(0^-)` and :math:`L_w(0^+)/E_d(0^+)`), with an
+(:math:`L_u(0^-)/E_d(0^-)` and :math:`L_w(0^+)/E_d(0^+)`) are free of it, with an
 illumination term:
 
 .. math::
@@ -121,19 +135,24 @@ illumination term:
    R_{rs}^{dp} = F\,(1 + c\, f_d)
 
 with :math:`F = g_1 u + g_2 u^2`, :math:`u = b_b/(a+b_b)`
-(``model='poly2_fd'``) or :math:`F = g_1 x_k^{g_3}/(g_2 + x_k^{g_3})`,
-:math:`x_k = b_b/(a + 0.136\, a_{sed})` (``model='grow_pow_k_fd'``), and
+(``model='poly2_fd'``, default) or :math:`F = g_1 x_k^{g_3}/(g_2 + x_k^{g_3})`,
+:math:`x_k = b_b/(a + k\, a_{sed})`, :math:`k` = 0.145 (attribute ``k_sed`` of the
+invRrs table) (``model='grow_pow_k_fd'``), and
 :math:`f_d = 1 - E_{d,dir}/E_d` the diffuse fraction of the downwelling
 irradiance above the surface: the reflectance increases with the share of
 sky light. By default, :math:`f_d` is the table of invRrs for the atmosphere
 of the simulations (fine aerosol, AOT(550) = 0.1) at the sun zenith angle; a
-measured or modelled one can be given with ``fd``. These models need the
+measured or modelled one can be given with ``fd``. The table of
+coefficients is the one of invRrs fitted on five imaginary refractive
+indices of the mineral particles (invRrs after 1.4.0: :math:`c` about 20 %
+lower and :math:`k` = 0.145 instead of 0.136; deep water reflectance changed
+by -2 to +2 %). These models need the
 wavelengths of the IOPs (``xarray.DataArray`` with a ``wl`` coordinate, or
 the ``wl`` argument):
 
 .. code-block:: python
 
-   model = sw.ShallowWater(sza=30, vza=10, azi=135, model='poly2_fd')
+   model = sw.ShallowWater(sza=30, vza=10, azi=135)   # model='poly2_fd', default
    model.deep.B, model.deep.c                     # (g1, g2), illumination coefficient
    model.deep.diffuse_fraction([443, 560, 665])   # f_d of the invRrs table
    Rrs = model.Rrs(a, bb, rho, depth=2)           # a, bb: DataArrays with a wl coordinate

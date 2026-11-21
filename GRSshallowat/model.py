@@ -414,7 +414,7 @@ class DeepWater(ForwardModel):
     computations (polarization, rough sea surface), with coefficients
     interpolated at the observation geometry.
 
-    - ``model='grow_pow'`` (default): saturating power law of
+    - ``model='grow_pow'``: saturating power law of
       :math:`x = b_b/a` of the invRrs article,
 
       .. math::
@@ -424,8 +424,10 @@ class DeepWater(ForwardModel):
       its simulations were normalized at the top of the atmosphere
       (:math:`I/(\pi\mu_0)`), so that the reflectance includes the
       atmospheric transmittance of the simulations (0.73 at 350 nm, 0.95 at
-      560 nm for :math:`\theta_s = 30°`).
-    - ``model='poly2_fd'``: polynomial of :math:`u = b_b/(a+b_b)` fitted on
+      560 nm for :math:`\theta_s = 30°`), hence a spectral bias of about
+      -12 % at 350 nm to +7 % in the red (invRrs 1.4.0); kept for
+      reproducibility of results obtained before GRSshallowat 0.6.
+    - ``model='poly2_fd'`` (default): polynomial of :math:`u = b_b/(a+b_b)` fitted on
       the reflectances normalized by the downwelling irradiance
       (:math:`L_u(0^-)/E_d(0^-)`, :math:`L_w(0^+)/E_d(0^+)`), with an
       illumination term,
@@ -435,7 +437,7 @@ class DeepWater(ForwardModel):
           R_{rs}^{dp} = (g_1 u + g_2 u^2)\,(1 + c\, f_d);
 
     - ``model='grow_pow_k_fd'``: same, with the saturating power law of
-      :math:`x_k = b_b/(a + k\, a_{sed})` (:math:`k` = 0.136, `a_sed` the
+      :math:`x_k = b_b/(a + k\, a_{sed})` (:math:`k` = 0.145 in the current invRrs table, `a_sed` the
       absorption of the mineral particles, included in `a`, 0 by default):
       for the same total absorption, absorbing minerals lower the reflectance.
 
@@ -458,16 +460,16 @@ class DeepWater(ForwardModel):
     :param azi: relative azimuth angle between sun and viewing directions
         (deg), 0 to 180
     :param level: 1 for above water (0+, default), 0 for just below the surface (0-)
-    :param model: 'grow_pow' (default), 'poly2_fd' or 'grow_pow_k_fd'
+    :param model: 'poly2_fd' (default), 'grow_pow' or 'grow_pow_k_fd'
     :param fd: diffuse fraction of the downwelling irradiance (scalar or
         array on the wavelengths of the IOPs) for the models '\*_fd'; None:
         table of invRrs
     :param nw: water refractive index used to refract `vza` for ``level=0``
     '''
-    iop_var = 'bb_a'
-    model = 'grow_pow'
+    iop_var = 'bssa'
+    model = 'poly2_fd'
 
-    def __init__(self, sza=30., vza=0., azi=135., level=1, model='grow_pow', fd=None, nw=1.34):
+    def __init__(self, sza=30., vza=0., azi=135., level=1, model='poly2_fd', fd=None, nw=1.34):
         if level not in (0, 1):
             raise ValueError('level must be 0 (0-) or 1 (0+), got {!r}'.format(level))
         if model not in DEEP_MODELS:
@@ -592,7 +594,7 @@ class ShallowWater:
     :param azi: relative azimuth angle between sun and viewing directions (deg)
     :param level: level of the invRrs deep water relationship, 1 (0+) or 0 (0-)
     :param model: relationship of the deep water reflectance of invRrs,
-        'grow_pow' (default), 'poly2_fd' or 'grow_pow_k_fd' (see :class:`DeepWater`);
+        'poly2_fd' (default), 'grow_pow' or 'grow_pow_k_fd' (see :class:`DeepWater`);
         the models '\*_fd' need the wavelengths: IOPs as ``xarray.DataArray``
         with a `wl` coordinate, or the `wl` argument of the methods
     :param fd: diffuse fraction of the downwelling irradiance for the models
@@ -626,7 +628,7 @@ class ShallowWater:
     '''
 
     def __init__(self, sza=30., vza=0., azi=135., level=1, nw=None, Twater=20, salinity=35,
-                 eta=None, gamma=None, model='grow_pow', fd=None, transfer=None):
+                 eta=None, gamma=None, model='poly2_fd', fd=None, transfer=None):
         if nw is None:
             nw = float(WaterRefractiveIndex().n_harmel(np.array([550.]), temp_C=Twater,
                                                        salinity=salinity)[0])

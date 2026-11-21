@@ -25,7 +25,7 @@ def test_conversions_roundtrip():
 def test_deep_water_invRrs(iops):
     from invRrs.forward import load_lut, LUT_BB_A_FILE
     a, bb = iops
-    deep = sw.DeepWater(sza=30, vza=0, azi=0, level=1)
+    deep = sw.DeepWater(sza=30, vza=0, azi=0, level=1, model='grow_pow')
     # coefficients of the invRrs grow_pow relationship (bb/a) at a LUT node
     g = load_lut(LUT_BB_A_FILE).sel(level=1, model='grow_pow', sza=30, vza=0, azi=0).squeeze()
     x = (bb / a) ** float(g.g3)
@@ -93,7 +93,7 @@ def test_fit_depth_bottom(model, iops):
     a, bb = iops
     bottom = sw.load_bottom(wl=wl)
     em = bottom.reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri']).values
-    Rrs = model.Rrs(a.values, bb.values, 0.7 * em[0] + 0.3 * em[1], 3.)
+    Rrs = model.Rrs(a.values, bb.values, 0.7 * em[0] + 0.3 * em[1], 3., wl=wl)
     res = model.fit_depth_bottom(Rrs, a, bb, em)
     assert res['depth'] == pytest.approx(3., rel=1e-3)
     np.testing.assert_allclose(res['fractions'], [0.7, 0.3], atol=1e-3)
@@ -151,7 +151,7 @@ def test_fit_depth_bottom_sum_to_one(model, iops):
     bottom = sw.load_bottom(wl=wl)
     em = bottom.reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri', 'Brown mud']).values
     true_f = np.array([0.5, 0.2, 0.3])
-    Rrs = model.Rrs(a.values, bb.values, true_f @ em, 2.)
+    Rrs = model.Rrs(a.values, bb.values, true_f @ em, 2., wl=wl)
     res = model.fit_depth_bottom(Rrs, a, bb, em, sum_to_one=True)
     assert res['fractions'].sum() == pytest.approx(1.)
     assert res['depth'] == pytest.approx(2., rel=1e-3)
@@ -173,7 +173,7 @@ def test_fit_iops_depth_bottom(model, sum_to_one):
     em = bottom.reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri']).values
     true_f = np.array([0.6, 0.4])
     a, bb = sw.iop_model(wl, chl=2., ag440=0.2, bbp550=0.02, Twater=model.Twater, salinity=model.salinity)
-    Rrs = model.Rrs(a.values, bb.values, true_f @ em, 1.5)
+    Rrs = model.Rrs(a.values, bb.values, true_f @ em, 1.5, wl=wl)
     res = model.fit_iops_depth_bottom(Rrs, wl, em, sum_to_one=sum_to_one)
     assert res['chl'] == pytest.approx(2., rel=1e-2)
     assert res['ag440'] == pytest.approx(0.2, rel=1e-2)
@@ -200,7 +200,7 @@ def test_fit_depth_bottom_jacobian(model, iops, sum_to_one):
     a, bb = iops
     em = sw.load_bottom(wl=wl).reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri',
                                                      'Brown mud']).values
-    Rrs = model.Rrs(a.values, bb.values, np.array([0.5, 0.2, 0.3]) @ em, 2.) * (1 + 0.02 * np.sin(wl / 9))
+    Rrs = model.Rrs(a.values, bb.values, np.array([0.5, 0.2, 0.3]) @ em, 2., wl=wl) * (1 + 0.02 * np.sin(wl / 9))
     sigma = 1e-4 * (1 + wl / 800)
     res = model.fit_depth_bottom(Rrs, a, bb, em, sigma=sigma, sum_to_one=sum_to_one)
     mix = _BottomMixture(em, sum_to_one)
@@ -209,7 +209,7 @@ def test_fit_depth_bottom_jacobian(model, iops, sum_to_one):
     for k in range(x.size):
         h = np.zeros_like(x)
         h[k] = 1e-6
-        f = [model.Rrs(a.values, bb.values, mix.reflectance(y[1:]), y[0]) / sigma for y in (x + h, x - h)]
+        f = [model.Rrs(a.values, bb.values, mix.reflectance(y[1:]), y[0], wl=wl) / sigma for y in (x + h, x - h)]
         J_fd[:, k] = (f[0] - f[1]) / 2e-6
     np.testing.assert_allclose(res['result'].jac, J_fd, rtol=1e-5, atol=1e-6 * np.abs(J_fd).max())
 
@@ -219,7 +219,7 @@ def test_deep_water_rmse_interpolation():
     from invRrs.forward import load_lut, LUT_BB_A_FILE
     for level in (0, 1):
         rmse = load_lut(LUT_BB_A_FILE).sel(level=level).squeeze().rmse.sel(model='grow_pow')
-        deep = sw.DeepWater(level=level)
+        deep = sw.DeepWater(level=level, model='grow_pow')
         for sza, vza, azi in [(0, 0, 0), (33.3, 17.1, 97.), (80, 62.3, 180)]:
             deep.set_coef(sza=sza, vza=vza, azi=azi)
             # the coefficients of level 0 are tabulated against the viewing angle in water
@@ -230,11 +230,11 @@ def test_deep_water_rmse_interpolation():
 def test_deep_water_level0_refracted_vza():
     from invRrs.forward import load_lut, LUT_BB_A_FILE
     lut = load_lut(LUT_BB_A_FILE).sel(level=0, model='grow_pow').squeeze()
-    deep = sw.DeepWater(sza=30, vza=40, azi=90, level=0, nw=1.34)
+    deep = sw.DeepWater(sza=30, vza=40, azi=90, level=0, nw=1.34, model='grow_pow')
     g = lut[['g1', 'g2', 'g3']].interp(sza=30, vza=sw.theta_air2water(40, 1.34), azi=90)
     np.testing.assert_allclose(deep.B, [float(g.g1), float(g.g2), float(g.g3)], rtol=1e-12)
     # level 1: viewing angle in air
-    deep1 = sw.DeepWater(sza=30, vza=40, azi=90, level=1)
+    deep1 = sw.DeepWater(sza=30, vza=40, azi=90, level=1, model='grow_pow')
     g1 = load_lut(LUT_BB_A_FILE).sel(level=1, model='grow_pow').squeeze()[['g1']].interp(sza=30, vza=40, azi=90)
     assert deep1.B[0] == pytest.approx(float(g1.g1), rel=1e-12)
 
@@ -295,7 +295,9 @@ def test_deep_water_grow_pow_k_sediment(iops):
     a, bb = iops
     deep = sw.DeepWater(sza=30, vza=0, azi=0, model='grow_pow_k_fd')
     # x_k = bb / (a + k a_sed): for the same total absorption, absorbing minerals lower the reflectance
-    assert deep.k_sed == pytest.approx(0.136)
+    # k of the invRrs LUT (0.136 before the refit on 5 n_i of invRrs 3d987e7, 0.145 after)
+    assert deep.k_sed == pytest.approx(float(deep.lut_coef.attrs['k_sed']))
+    assert 0.1 < deep.k_sed < 0.2
     assert np.all(deep(a, bb, a_sed=0.5 * a) < deep(a, bb))
 
 
@@ -305,7 +307,7 @@ def test_shallow_water_ed_model(iops):
     rho = np.full(wl.shape, 0.3)
     np.testing.assert_allclose(m.Rrs(a, bb, rho, 1e4), m.Rrs_deep(a, bb), rtol=1e-10)
     # numpy IOPs with the wavelengths: same as the DataArray inputs
-    np.testing.assert_allclose(m.Rrs(a.values, bb.values, rho, 2., wl=wl), m.Rrs(a, bb, rho, 2.), rtol=1e-12)
+    np.testing.assert_allclose(m.Rrs(a.values, bb.values, rho, 2., wl=wl), m.Rrs(a, bb, rho, 2., wl=wl), rtol=1e-12)
     # fit of the depth and bottom on a simulated spectrum
     em = sw.load_bottom(wl=wl).reflectance.isel(name=[0, 5]).values
     Rrs = m.Rrs(a.values, bb.values, 0.7 * em[0] + 0.3 * em[1], 3., wl=wl)
@@ -398,8 +400,8 @@ def test_shallow_water_transfer_osoaa(iops):
     assert (m.eta, m.gamma) == pytest.approx(sw.transfer_coefficients(30., 10.))
     # fit with the analytic Jacobian of the transfer
     em = sw.load_bottom(wl=wl).reflectance.isel(name=[0, 5]).values
-    Rrs = m.Rrs(a.values, bb.values, 0.6 * em[0] + 0.4 * em[1], 4.)
-    res = m.fit_depth_bottom(Rrs, a.values, bb.values, em, sum_to_one=True)
+    Rrs = m.Rrs(a.values, bb.values, 0.6 * em[0] + 0.4 * em[1], 4., wl=wl)
+    res = m.fit_depth_bottom(Rrs, a.values, bb.values, em, sum_to_one=True, wl=wl)
     assert res['depth'] == pytest.approx(4., rel=1e-4)
     # default: OSOAA; constants with transfer='lee2002' or eta/gamma given
     d = sw.ShallowWater(sza=60, vza=45)
