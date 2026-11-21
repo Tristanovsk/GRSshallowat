@@ -572,3 +572,107 @@ def test_fixed_iops_sd_cap(endmembers):
     big, capped = inv.fit(R, iops_sd=[250., 0., 0.]), inv.fit(R, iops_sd=[cap, 0., 0.])
     assert big['log10_sd'][0] == pytest.approx(cap)
     assert big['depth_sd'] == pytest.approx(capped['depth_sd'], rel=1e-10)
+
+
+# ---------------------------------------------------------------- offset (residual of the atmospheric correction)
+@pytest.mark.parametrize('x', [np.r_[np.log10([1., 0.1, 0.01]), np.inf],
+                               np.r_[np.log10([1., 0.1, 0.01]), 2., 0.3, 0.5]])
+def test_offset_recovered(endmembers, x):
+    kw = dict(sza=20., vza=28., azi=134., solver='lm')
+    p = PixelInversion(Bands(CENTER, FWHM), endmembers, offset=True, **kw)
+    assert p.n_param == len(x) + (1 if np.isfinite(x[-1]) else 3) and p.i_depth == 4
+    ref = PixelInversion(Bands(CENTER, FWHM), endmembers, **kw)
+    R = ref.forward(x) + 1e-3
+    r = p.fit(R)
+    assert r['offset'] == pytest.approx(1e-3, abs=2e-5)
+    assert r['chl'] == pytest.approx(1., rel=0.05)
+    assert r['optically_deep'] == (0. if np.isfinite(x[3]) else 1.)
+    if np.isfinite(x[3]):
+        assert r['depth'] == pytest.approx(x[3], rel=0.01)
+    # the fitted spectrum includes the offset
+    np.testing.assert_allclose(r['Rrs'], R, atol=2e-5)
+    # without the offset fitted, the IOPs absorb it
+    assert ref.fit(R)['chl'] > 3.
+
+
+def test_offset_prior(endmembers):
+    kw = dict(sza=20., vza=28., azi=134., solver='lm', offset=True)
+    b = Bands(CENTER, FWHM)
+    x = np.r_[np.log10([1., 0.1, 0.01]), 2., 0.3, 0.5]
+    R = PixelInversion(b, endmembers, **kw).forward(np.r_[x[:3], 0., x[3:]])
+    # a narrow prior holds the offset at its value; per pixel, NaN: the default of the constructor
+    p = PixelInversion(b, endmembers, offset_prior=5e-4, offset_sd=1e-7, **kw)
+    assert p.fit(R)['offset'] == pytest.approx(5e-4, abs=1e-6)
+    out = p.fit_many(np.vstack([R, R]), offset_prior=np.array([np.nan, -5e-4]))
+    np.testing.assert_allclose(out['offset'], [5e-4, -5e-4], atol=1e-6)
+    np.testing.assert_allclose(out['offset_sd'], 1e-7, rtol=0.05)
+    # a wide prior leaves the data decide
+    q = PixelInversion(b, endmembers, offset_prior=5e-4, offset_sd=1., **kw)
+    assert q.fit(R)['offset'] == pytest.approx(0., abs=2e-5)
+    # results without the offset are unchanged and have no offset key
+    assert 'offset' not in PixelInversion(b, endmembers, sza=20., vza=28., azi=134., solver='lm').fit_many(R)
+
+
+def test_offset_errors(endmembers):
+    b = Bands(CENTER, FWHM)
+    with pytest.raises(NotImplementedError):
+        PixelInversion(b, endmembers, offset=True)                       # scipy
+    with pytest.raises(ValueError):
+        PixelInversion(b, endmembers, offset=True, solver='lm', offset_sd=0.)
+    from GRSshallowat.image import MultiDateInversion
+    with pytest.raises(ValueError):   # all the dates or none
+        MultiDateInversion([PixelInversion(b, endmembers, offset=True, solver='lm'),
+                            PixelInversion(b, endmembers, solver='lm')])
+
+
+def test_invert_image_offset_maps(endmembers):
+    kw = dict(sza=20., vza=28., azi=134.)
+    ref = PixelInversion(Bands(CENTER, FWHM), endmembers, **kw)
+    depth = np.array([[1., 2.], [3., np.inf]])
+    off = np.array([[0., 5e-4], [1e-3, 1.5e-3]])
+    R = np.empty((2, 2, len(CENTER)))
+    for (i, j), d in np.ndenumerate(depth):
+        R[i, j] = ref.forward(np.r_[np.log10([1., 0.1, 0.01]), d] if np.isinf(d) else
+                              np.r_[np.log10([1., 0.1, 0.01]), d, 0.3, 0.5]) + off[i, j]
+    ds = xr.Dataset({'Rrs': (('y', 'x', 'wl'), R), 'swir': (('y', 'x'), off), **kw},
+                    coords={'wl': CENTER, 'fwhm': ('wl', FWHM), 'y': [1., 0.], 'x': [0., 1.]})
+    out = invert_image(ds, endmembers, n_jobs=1, solver='lm', offset=True, offset_prior='swir', offset_sd=2e-4)
+    np.testing.assert_allclose(out.offset.values, off, atol=3e-5)
+    ok = np.isfinite(depth)
+    np.testing.assert_allclose(out.depth.values[ok], depth[ok], rtol=0.02)
+    assert out.optically_deep.values[1, 1] == 1
+    assert out.attrs['offset'] == 1 and out.attrs['offset_prior'] == 'map' and out.attrs['offset_sd'] == 2e-4
+    assert out.offset.attrs['units'] == 'sr-1'
+
+
+def test_multi_date_offset(endmembers):
+    from GRSshallowat.image import MultiDateInversion, invert_image_multi
+    b = Bands(CENTER, FWHM)
+    geo = [dict(sza=20., vza=28., azi=134.), dict(sza=22., vza=2., azi=80.)]
+    iops = [np.log10([1., 0.1, 0.01]), np.log10([3., 0.2, 0.02])]
+    off = [1.2e-3, 0.3e-3]
+    bottom = [2., 0.3, 0.5]
+    R = [PixelInversion(b, endmembers, **g).forward(np.r_[c, bottom]) + o for g, c, o in zip(geo, iops, off)]
+    inv = [PixelInversion(b, endmembers, solver='lm', offset=True, **g) for g in geo]
+    m = MultiDateInversion(inv)
+    assert m.n_block == 4 and len(m.x0) == 3 + 2 * 4
+    r = m.fit(R)
+    np.testing.assert_allclose(r['offset'], off, atol=3e-5)
+    assert r['depth'] == pytest.approx(2., rel=0.01) and r['optically_deep'] == 0
+    np.testing.assert_allclose(r['chl'], [1., 3.], rtol=0.05)
+    for Ri, Rf in zip(R, r['Rrs']):
+        np.testing.assert_allclose(Rf, Ri, atol=3e-5)
+    # priors per date: narrow ones hold the offsets
+    r = m.fit(R, offset_prior=[1e-3, 0.], offset_sd=[1e-7, 1e-7])
+    np.testing.assert_allclose(r['offset'], [1e-3, 0.], atol=1e-6)
+    # without the offset, same results as before the option (no offset key)
+    assert 'offset' not in MultiDateInversion([PixelInversion(b, endmembers, solver='lm', **g) for g in geo]).fit(R)
+    # image: prior maps of each date
+    ds = [xr.Dataset({'Rrs': (('y', 'x', 'wl'), np.broadcast_to(Ri, (1, 2, len(CENTER))).copy()),
+                      'swir': (('y', 'x'), np.full((1, 2), o)), **g},
+                     coords={'wl': CENTER, 'fwhm': ('wl', FWHM), 'y': [0.], 'x': [0., 1.]})
+          for Ri, o, g in zip(R, off, geo)]
+    out = invert_image_multi(ds, endmembers, n_jobs=1, offset=True, deep_margin=0.,
+                             date_kw=[dict(offset_prior='swir', offset_sd=2e-4)] * 2)
+    np.testing.assert_allclose(out.offset.values[:, 0, 0], off, atol=3e-5)
+    assert out.attrs['offset'] == 1 and out.offset.dims == ('date', 'y', 'x')

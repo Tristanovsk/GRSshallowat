@@ -9,6 +9,18 @@ and the project follows [Semantic Versioning](https://semver.org/).
 ## [0.5.0] - 2026-11-20
 
 ### Added
+- Spectrally flat offset of $R_{rs}$ fitted with the IOPs
+  (`PixelInversion(offset=True)`, `solver='lm'`): one parameter $\delta$
+  (sr-1) added to the band-integrated model, also in the fit without bottom,
+  for the residual of the atmospheric and glint corrections that the L2A
+  leaves over the water (ACTIUM: 1-1.5e-3 sr-1 at 1000-1100 nm over deep
+  water with EnMAP and PRISMA), instead of subtracting a baseline beforehand.
+  Optional Gaussian prior `offset_prior` ± `offset_sd` (e.g. the SWIR
+  $R_{rs}$), one more residual counted as an observation; free within
+  `offset_bounds` without it. Per pixel in `fit`/`fit_many` and as maps or
+  variable names in `invert_image`; results `offset` and `offset_sd`.
+  `MultiDateInversion` and `invert_image_multi`: one offset per date, priors
+  per date (`date_kw`). Without the option, the results are unchanged.
 - Deep water relationships of invRrs fitted on reflectances normalized by the
   downwelling irradiance, with an illumination term $(1 + c f_d)$:
   `DeepWater(model='poly2_fd')` (polynomial of $u = b_b/(a+b_b)$) and
@@ -217,6 +229,8 @@ and the project follows [Semantic Versioning](https://semver.org/).
   (the results).
 
 ### Documentation
+- Retrieval page: offset of the reflectance (`offset`, `offset_prior`,
+  `offset_sd`).
 - Read the Docs: build on Ubuntu 24.04 with Python 3.12 and pip
   (`docs/requirements.txt`) instead of the deprecated `mambaforge-22.9`
   conda image; PDF and EPUB formats (HTMLZip is no longer offered);
