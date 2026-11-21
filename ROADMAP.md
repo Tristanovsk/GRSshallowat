@@ -11,7 +11,7 @@ aqua3cs; section 3bis). The ACTIUM fusion study has its own plan:
 
 | WP | Done | Open |
 | --- | --- | --- |
-| WP0 inputs | EnMAP FWHM and angles from METADATA.XML; hGRS ≥ 1.2 water/cloud masks, `hgrs_version` checked across dates; ACTIUM reprocessed with hGRS e186d8d (17 Nov) | Reprocessing with hGRS **2.1.0** (EnMAP F0 fix) and S2 with GRS ≥ **3.1.1** (glint fix); PRISMA angle reader; measured Rrs uncertainty per band (WP0.3) |
+| WP0 inputs | EnMAP FWHM and angles from METADATA.XML; hGRS ≥ 1.2 water/cloud masks, `hgrs_version` checked across dates; ACTIUM reprocessed with hGRS e186d8d (17 Nov) | Reprocessing with hGRS **2.1.0** (running; EnMAP 10 June within 1.1 % of e186d8d) and S2 with GRS ≥ **3.1.1** (glint fix); PRISMA angle reader; measured Rrs uncertainty per band (WP0.3) |
 | WP1 image engine | `PixelInversion`, `invert_image` (geometry bins, forkserver workers), compiled LM solver (~20× scipy), Jacobian uncertainties scaled by max(χ²ν, 1), optically-deep test, bitmask flags, Gaussian band integration (irradiance-weighted option) | **Tabulated SRFs** (S2, Landsat); GRS L2A reader in the package; dask/`CompactGrid` interface for GRSl2bgen |
 | WP2 strategy | Multi-date joint fit (`invert_image_multi`, `weak_date`, tide per date); per-scene offset with prior; fixed IOPs with propagated uncertainty; NAP option; `poly2_fd` default; B98 a*phy; invRrs model error in σ | IOPs from the optically deep neighbours (S2 dates without hyperspectral); hierarchical time windows (bottom per season); multi-start on IOPs and fractions; Raman |
 | WP3 habitats | Akaike-weight bottom probability, habitat classes and kappa (notebooks) | Site libraries (Thau 2020, ACTIUM 2026) in `load_bottom`; third end-member; photo-quadrat labels |
@@ -24,7 +24,11 @@ aqua3cs; section 3bis). The ACTIUM fusion study has its own plan:
 1. **Reprocess the ACTIUM hyperspectral scenes with hGRS 2.1.0** (EnMAP 10
    and 11 June, PRISMA 2 June, EnMAP with `vnir_ramp`):
    `/data/satellite/hgrs_reprocessing/actium_v2.1.0`, code snapshot of the
-   tag `v2.1.0`, same script as the e186d8d run.
+   tag `v2.1.0`, same script as the e186d8d run. EnMAP 10 June done
+   (22 Nov): masks written, Rrs within 1.1 % of e186d8d, so the gulf
+   results should hold; the band offset remains to be explained (residual
+   of the aerosol correction over dark water, detector offsets: test
+   `vnir_ramp` and the soft non-negativity with CAMS prior).
 2. **Tabulated spectral responses** in `Bands` (`Bands.from_srf`,
    `load_srf`), with the S2A/S2B MSI and Landsat 8/9 OLI responses bundled,
    so that S2 is no longer integrated on Gaussians (B2 is 66 nm wide).
@@ -311,12 +315,14 @@ offset (`offset=True`). Still open:
 
 **Inputs to reprocess (WP0.5).**
 - **hGRS 2.1.0** (EnMAP, PRISMA): fixes a double convolution of the EnMAP
-  F0 (up to 2.7 % near the Fraunhofer lines, a spectrally structured Rrs
-  error and a probable cause of the "L2A band offset" of the ACTIUM v1.1.x
-  scenes), Gaussian widths √2 too wide, log-log LUT interpolation (~10 % →
+  F0 (up to 2.7 % near the Fraunhofer lines), Gaussian widths √2 too wide, log-log LUT interpolation (~10 % →
   ~1 % in the visible), Rayleigh pressure scaling; cloud mask where the 865
   and 940 nm OmniCloudMask runs agree (5 % instead of 9.6 % of the water
-  masked). Re-estimate `band_bias` / the offset afterwards. 1.2.0 vs 1.1.2:
+  masked). These fixes were already in the e186d8d run of 17 November,
+  which left the ACTIUM band offset unchanged; EnMAP 10 June with 2.1.0
+  differs from e186d8d by < 1.1 % (ratio 0.989-0.999 over water, largest
+  at 693-714 nm): the band offset is not explained by the F0 convolution.
+  1.2.0 vs 1.1.2:
   Rrs -6.8 % at 418 nm, -0.8 to -1.8 % at 459-577 nm.
 - **EnMAP over dark water (hGRS 2.x)**: AOT at its lower bound, VNIR TOA
   below the Rayleigh path beyond ~720 nm (up to 3.5e-3 at 890 nm), SWIR
