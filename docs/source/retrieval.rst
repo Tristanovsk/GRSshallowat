@@ -47,7 +47,7 @@ to 4 with two end-members), but degrades it when they are too bright.
    em = bottom.reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri']).values
 
    # Rrs: measured spectrum on wl (here simulated: 2 m, 70 % sand, 30 % seagrass)
-   Rrs = model.Rrs(a.values, bb.values, 0.7 * em[0] + 0.3 * em[1], 2.)
+   Rrs = model.Rrs(a, bb, 0.7 * em[0] + 0.3 * em[1], 2.)   # a, bb: DataArrays on wl
 
    fit = model.fit_depth_bottom(Rrs, a, bb, em, sigma=0.05 * Rrs + 2e-5)
    fit['depth'], fit['fractions'], fit['Rrs']
@@ -127,6 +127,30 @@ compiles the whole fit of a pixel, about 20 times faster than the default
           ds = open_hgrs_enmap('ENMAP01-____L2A-..._HGRS.nc')
           res = invert_image(ds, endmembers, solver='lm')
           res.to_netcdf('depth.nc')
+
+**Inputs of hGRS.** :func:`~GRSshallowat.image.open_hgrs_enmap` applies the
+masks of hGRS >= 1.2 (``water_mask``, ``cloud_mask``; ``masks=False`` keeps
+all the pixels) and keeps the attribute ``hgrs_version``.
+:func:`~GRSshallowat.image.invert_image_multi` warns when the dates were
+processed with different hGRS versions, whose reflectances differ (-7 % at
+418 nm from 1.1.2 to 1.2.0; hGRS 2.1.0 also fixed a double convolution of the
+EnMAP solar irradiance, up to 2.7 % near the Fraunhofer lines). Keep the
+default ``wl_range=(400, 750)``: it excludes the O\ :sub:`2`-A band
+(755-775 nm), where EnMAP is off by about +11 % at the top of the
+atmosphere (probable gain error of the 763.7 nm band) and PRISMA has a peak of
+4-6 × 10\ :sup:`-3` sr\ :sup:`-1` after hGRS 2.0. Above about 680 nm over
+dark water, EnMAP reflectances of hGRS 2.x may still be biased (VNIR below
+the Rayleigh path, VNIR/SWIR detector offset): down-weight these bands with
+``sigma_band`` or fit an ``offset``.
+
+**Band integration.** :class:`~GRSshallowat.image.Bands` integrates the
+model over Gaussian spectral responses. With ``Bands(center, fwhm,
+sza=...)`` (or ``irradiance=``), the integration is weighted by the
+downwelling irradiance, :math:`\int R_{rs} E_d S_k / \int E_d S_k`, as the
+band reflectance of a sensor and the band integration of invRrs are. The
+effect is small for the hyperspectral bands of EnMAP and PRISMA and up to
+about 1 % on the wide bands of Sentinel-2; pass the weighted bands to
+:func:`~GRSshallowat.image.invert_image` with ``bands=``.
 
 The quality of each pixel is written, as in GRS and GRSl2bgen, in the
 ``uint32`` bit field ``flags_shallowat`` (:mod:`GRSshallowat.flags`), with

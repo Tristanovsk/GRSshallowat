@@ -23,6 +23,7 @@ import re
 import xml.etree.ElementTree as ET
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+import warnings
 
 import numpy as np
 import xarray as xr
@@ -47,21 +48,49 @@ class Bands:
     shallow bottom (EnMAP, FWHM 6-9 nm): the model is integrated over the
     bands.
 
+    Optionally, the integration is weighted by the downwelling irradiance,
+    :math:`R_k = \int R\, E_d S_k\, d\lambda / \int E_d S_k\, d\lambda`, as
+    the band reflectance of a sensor is (and as in
+    :py:meth:`invRrs.forward.ForwardModel.band_integrate`): `irradiance` on
+    :attr:`wl_hr`, or `sza` for the spectrally smooth irradiance of invRrs
+    (:py:func:`invRrs.forward.smooth_downwelling_irradiance`, extraterrestrial
+    TSIS-1 irradiance smoothed over 10 nm times the Rayleigh transmittance).
+    The weighting matters for wide bands (Sentinel-2: up to 1 % at 490 nm in
+    invRrs), little for the 6-12 nm bands of EnMAP and PRISMA. Only
+    reflectances are integrated, never IOPs.
+
     :param center: central wavelengths of the bands (nm)
     :param fwhm: full widths at half maximum (nm)
     :param step: step of the fine grid (nm)
     :param n_sigma: truncation of the Gaussian responses (standard deviations)
+    :param sza: sun zenith angle (deg) of the irradiance weighting (smooth
+        irradiance of invRrs); None: no weighting unless `irradiance` is given
+    :param irradiance: downwelling irradiance on :attr:`wl_hr` (any unit),
+        or a function of the wavelength (nm); overrides `sza`
     '''
 
-    def __init__(self, center, fwhm, step=1., n_sigma=3.):
+    def __init__(self, center, fwhm, step=1., n_sigma=3., sza=None, irradiance=None):
         self.center = np.asarray(center, dtype=float)
         self.fwhm = np.broadcast_to(np.asarray(fwhm, dtype=float), self.center.shape).copy()
+        self.step, self.n_sigma, self.sza = step, n_sigma, sza
         s = self.fwhm * FWHM_TO_SIGMA
         lo = np.floor((self.center - n_sigma * s).min())
         hi = np.ceil((self.center + n_sigma * s).max())
         self.wl_hr = np.arange(lo, hi + step / 2, step)
         d = (self.wl_hr[None] - self.center[:, None]) / s[:, None]
         w = np.where(np.abs(d) <= n_sigma, np.exp(-0.5 * d ** 2), 0.)
+        if irradiance is None and sza is not None:
+            from invRrs.forward import smooth_downwelling_irradiance
+            irradiance = smooth_downwelling_irradiance(self.wl_hr, sza)
+        elif callable(irradiance):
+            irradiance = irradiance(self.wl_hr)
+        if irradiance is not None:
+            irradiance = np.asarray(irradiance, dtype=float)
+            if irradiance.shape != self.wl_hr.shape:
+                raise ValueError('irradiance must be given on wl_hr ({} values), got shape {}'.format(
+                    self.wl_hr.size, irradiance.shape))
+            w = w * irradiance[None]
+        self.irradiance = irradiance
         self.matrix = w / w.sum(axis=1, keepdims=True)
         # columns of the non-zero weights of each band (compiled band integration)
         nz = self.matrix > 0
@@ -82,7 +111,12 @@ class Bands:
         Bands nearest to the wavelengths `wl`.
         '''
         idx = np.abs(self.center[None] - np.atleast_1d(wl)[:, None]).argmin(axis=1)
-        return Bands(self.center[idx], self.fwhm[idx], step=np.diff(self.wl_hr[:2])[0])
+        b = Bands(self.center[idx], self.fwhm[idx], step=self.step, n_sigma=self.n_sigma, sza=self.sza)
+        if self.irradiance is not None and self.sza is None:
+            # same irradiance on the fine grid of the selected bands
+            b = Bands(b.center, b.fwhm, step=self.step, n_sigma=self.n_sigma,
+                      irradiance=np.interp(b.wl_hr, self.wl_hr, self.irradiance))
+        return b
 
 
 # ---------------------------------------------------------------------------
@@ -158,7 +192,7 @@ def find_enmap_metadata(l2a_file, product_name=None):
         product_name, l2a_file))
 
 
-def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None):
+def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None, masks=True):
     r'''
     Open an hGRS L2A product of EnMAP with what the retrieval needs.
 
@@ -172,9 +206,17 @@ def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None):
     :param metadata: METADATA.XML of the L1C product (searched if None)
     :param wl_range: (min, max) wavelengths kept (nm)
     :param bbox: (xmin, ymin, xmax, ymax) subset in the CRS of the product
+    :param masks: apply the masks of hGRS >= 1.2, `water_mask` (True on
+        water) and `cloud_mask` (True on clouds): `Rrs` set to NaN outside
+        the water or on clouds, so that :func:`invert_image` skips these
+        pixels. Products of hGRS 1.1.x have no mask (non-water pixels are
+        already NaN).
     :return: ``xarray.Dataset`` with `Rrs` (wl, y, x), the coordinate `fwhm`
         (wl) and `sza`, `vza`, `azi` (y, x; azi in the convention of invRrs,
-        :func:`relative_azimuth`)
+        :func:`relative_azimuth`), the masks of the product if any, and the
+        attributes of the L2A (among them `hgrs_version`: do not mix
+        versions in a multi-date retrieval, the reflectance of hGRS changed
+        between them, e.g. -7 % at 418 nm from 1.1.2 to 1.2.0)
     '''
     if metadata is None:
         metadata = find_enmap_metadata(l2a_file)
@@ -191,6 +233,16 @@ def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None):
          'azi': (('y', 'x'), azi, {'units': 'deg', 'description':
                                    'relative azimuth, 180 deg in the backscattering direction (invRrs)'})},
         coords={'fwhm': ('wl', fwhm, {'units': 'nm'})}, attrs=dict(ds.attrs))
+    mask_names = [k for k in ('water_mask', 'cloud_mask') if k in ds]
+    for k in mask_names:
+        out[k] = ds[k].astype(bool)
+    if masks and mask_names:
+        keep = xr.ones_like(out.sza, dtype=bool)
+        if 'water_mask' in out:
+            keep = keep & out.water_mask
+        if 'cloud_mask' in out:
+            keep = keep & ~out.cloud_mask
+        out['Rrs'] = out.Rrs.where(keep)
     if 'spatial_ref' in ds.coords:
         out = out.assign_coords(spatial_ref=ds.spatial_ref)
     out = out.sel(wl=slice(*wl_range))
@@ -1313,6 +1365,11 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
     for ds in datasets[1:]:
         if ds.sizes['y'] != ny or ds.sizes['x'] != nx or not (np.allclose(ds.x, ref.x) and np.allclose(ds.y, ref.y)):
             raise ValueError('the datasets must be on the same (y, x) grid')
+    versions = {ds.attrs['hgrs_version'] for ds in datasets if 'hgrs_version' in ds.attrs}
+    if len(versions) > 1:
+        warnings.warn('datasets processed with different hGRS versions {}: their reflectances differ '
+                      '(e.g. -7 % at 418 nm from 1.1.2 to 1.2.0); reprocess them with one version'.format(
+                          sorted(versions)), stacklevel=2)
     if bands is None:
         bands = [Bands(ds['wl'].values, ds['fwhm'].values) for ds in datasets]
     cubes = [np.asarray(ds['Rrs'].transpose('y', 'x', 'wl').values) for ds in datasets]

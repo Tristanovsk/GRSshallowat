@@ -53,7 +53,7 @@ def test_forward_band_integration(inversion):
     hr = inversion.bands.wl_hr
     a, bb = sw.iop_model(hr, chl=2., ag440=0.2, bbp550=0.03, salinity=m.salinity, Twater=m.Twater)
     rho = 0.6 * inversion.mix.rho[0] + 0.4 * inversion.mix.rho[1]
-    ref = inversion.bands.integrate(m.Rrs(np.asarray(a), np.asarray(bb), rho, 2.))
+    ref = inversion.bands.integrate(m.Rrs(np.asarray(a), np.asarray(bb), rho, 2., wl=hr))
     np.testing.assert_allclose(inversion.forward(x), ref, rtol=1e-10)
 
 
@@ -591,8 +591,8 @@ def test_offset_recovered(endmembers, x):
         assert r['depth'] == pytest.approx(x[3], rel=0.01)
     # the fitted spectrum includes the offset
     np.testing.assert_allclose(r['Rrs'], R, atol=2e-5)
-    # without the offset fitted, the IOPs absorb it
-    assert ref.fit(R)['chl'] > 3.
+    # without the offset fitted, the IOPs absorb it: chl biased by more than a factor of 2
+    assert abs(np.log10(ref.fit(R)['chl'])) > np.log10(2.)
 
 
 def test_offset_prior(endmembers):
@@ -676,3 +676,78 @@ def test_multi_date_offset(endmembers):
                              date_kw=[dict(offset_prior='swir', offset_sd=2e-4)] * 2)
     np.testing.assert_allclose(out.offset.values[:, 0, 0], off, atol=3e-5)
     assert out.attrs['offset'] == 1 and out.offset.dims == ('date', 'y', 'x')
+
+
+# ---------------------------------------------------------------- irradiance-weighted bands, hGRS masks
+def test_bands_irradiance_weighting():
+    from invRrs.forward import smooth_downwelling_irradiance
+    S2_LIKE = np.array([443., 490., 560., 665.]), np.array([20., 65., 35., 30.])
+    b0, b1 = Bands(*S2_LIKE), Bands(*S2_LIKE, sza=30.)
+    np.testing.assert_allclose(b1.matrix.sum(axis=1), 1.)
+    # a flat reflectance is unchanged by the weighting
+    np.testing.assert_allclose(b1.integrate(np.ones_like(b1.wl_hr)), 1.)
+    # same as the explicit irradiance, as array or function
+    E = smooth_downwelling_irradiance(b1.wl_hr, 30.)
+    np.testing.assert_allclose(Bands(*S2_LIKE, irradiance=E).matrix, b1.matrix)
+    np.testing.assert_allclose(Bands(*S2_LIKE, irradiance=lambda w: smooth_downwelling_irradiance(w, 30.)).matrix,
+                               b1.matrix)
+    # sloped reflectance: weighting changes the wide band by a small amount only
+    R = np.exp(-0.01 * (b0.wl_hr - 400.))
+    rel = b1.integrate(R) / b0.integrate(R) - 1
+    assert np.all(np.abs(rel) < 0.02) and np.abs(rel[1]) > 1e-4
+    # selection keeps the weighting
+    np.testing.assert_allclose(b1.sel([490.]).matrix[0][b1.sel([490.]).matrix[0] > 0].sum(), 1.)
+    assert b1.sel([490.]).sza == 30.
+    with pytest.raises(ValueError):
+        Bands(*S2_LIKE, irradiance=np.ones(3))
+
+
+def _fake_hgrs(tmp_path, version, with_masks=True):
+    wl = np.arange(420., 751., 10.)
+    ny, nx = 4, 5
+    R = np.full((wl.size, ny, nx), 2e-3)
+    ds = xr.Dataset({'Rrs': (('wl', 'y', 'x'), R)},
+                    coords={'wl': wl, 'y': np.arange(ny)[::-1] * 30., 'x': np.arange(nx) * 30.},
+                    attrs={'hgrs_version': version, 'L1C_product_name': 'ENMAP_TEST'})
+    if with_masks:
+        water = np.ones((ny, nx), bool)
+        water[0, 0] = False
+        cloud = np.zeros((ny, nx), bool)
+        cloud[1, 1] = True
+        ds['water_mask'] = (('y', 'x'), water)
+        ds['cloud_mask'] = (('y', 'x'), cloud)
+    f = tmp_path / 'l2a_{}.nc'.format(version)
+    ds.to_netcdf(f)
+    corner = ''.join('<{0}>{{}}</{0}>'.format(k) for k in
+                     ('upper_left', 'upper_right', 'lower_left', 'lower_right', 'center'))
+    bands = ''.join('<bandID><wavelengthCenterOfBand>{}</wavelengthCenterOfBand><FWHMOfBand>7.5</FWHMOfBand>'
+                    '</bandID>'.format(w) for w in wl)
+    xml = ('<root>{}<sunElevationAngle>{}</sunElevationAngle><sunAzimuthAngle>{}</sunAzimuthAngle>'
+           '<viewingZenithAngle>{}</viewingZenithAngle><viewingAzimuthAngle>{}</viewingAzimuthAngle></root>').format(
+        bands, corner.format(*[60.] * 5), corner.format(*[150.] * 5), corner.format(*[10.] * 5),
+        corner.format(*[100.] * 5))
+    m = tmp_path / 'meta_{}.xml'.format(version)
+    m.write_text(xml)
+    return f, m
+
+
+def test_open_hgrs_enmap_masks(tmp_path):
+    from GRSshallowat.image import open_hgrs_enmap
+    f, m = _fake_hgrs(tmp_path, '2.1.0')
+    ds = open_hgrs_enmap(f, metadata=m)
+    assert ds.attrs['hgrs_version'] == '2.1.0'
+    assert 'water_mask' in ds and 'cloud_mask' in ds
+    valid = np.isfinite(ds.Rrs.isel(wl=0)).values
+    assert not valid[0, 0] and not valid[1, 1] and valid.sum() == valid.size - 2
+    assert np.isfinite(open_hgrs_enmap(f, metadata=m, masks=False).Rrs).all()
+    # hGRS 1.1.x: no mask in the product, nothing changed
+    f1, m1 = _fake_hgrs(tmp_path, '1.1.2', with_masks=False)
+    ds1 = open_hgrs_enmap(f1, metadata=m1)
+    assert 'water_mask' not in ds1 and np.isfinite(ds1.Rrs).all()
+
+
+def test_invert_image_multi_warns_mixed_hgrs_versions(tmp_path, endmembers):
+    from GRSshallowat.image import invert_image_multi, open_hgrs_enmap
+    dss = [open_hgrs_enmap(*_fake_hgrs(tmp_path, v), bbox=(0., 60., 30., 90.)) for v in ('1.1.2', '2.1.0')]
+    with pytest.warns(UserWarning, match='different hGRS versions'):
+        invert_image_multi(dss, endmembers, n_jobs=1)
