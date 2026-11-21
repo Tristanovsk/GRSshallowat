@@ -1,6 +1,6 @@
 # Roadmap (draft): GRSshallowat on GRS / hGRS L2A images
 
-*Draft, 2026-11-15.*
+*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis).*
 
 ## Goal
 
@@ -257,6 +257,97 @@ synthetic tests of WP1.
    - a GRSshallowat tutorial "From L2A to bathymetry and habitats": an EnMAP
      ACTIUM scene, then S2;
    - a notebook validating on the ACTIUM stations.
+
+## 3bis. Upstream findings (survey of 2026-11-21)
+
+Survey of the commits of invRrs, hGRS, GRS, grstbx, GRSl2bgen,
+radcalnet_oc, aqua3cs, coxmunk and surface_sky_radiance_ratio since
+2026-10-25. Taken into GRSshallowat 0.6 (see CHANGELOG): `poly2_fd` as the
+default deep-water model; the refitted invRrs Ed table ($k$ = 0.145); hGRS
+masks and `hgrs_version`, with a warning when versions are mixed;
+irradiance-weighted band integration (`Bands(sza=...)`); the per-scene
+offset (`offset=True`). Still open:
+
+**Inputs to reprocess (WP0.5).**
+- **hGRS 2.1.0** (EnMAP, PRISMA): fixes a double convolution of the EnMAP
+  F0 (up to 2.7 % near the Fraunhofer lines, a spectrally structured Rrs
+  error and a probable cause of the "L2A band offset" of the ACTIUM v1.1.x
+  scenes), Gaussian widths √2 too wide, log-log LUT interpolation (~10 % →
+  ~1 % in the visible), Rayleigh pressure scaling; cloud mask where the 865
+  and 940 nm OmniCloudMask runs agree (5 % instead of 9.6 % of the water
+  masked). Re-estimate `band_bias` / the offset afterwards. 1.2.0 vs 1.1.2:
+  Rrs -6.8 % at 418 nm, -0.8 to -1.8 % at 459-577 nm.
+- **EnMAP over dark water (hGRS 2.x)**: AOT at its lower bound, VNIR TOA
+  below the Rayleigh path beyond ~720 nm (up to 3.5e-3 at 890 nm), SWIR
+  3e-3 to 1.3e-2 above the VNIR in the 975-990 nm overlap. Experimental,
+  off by default: `enmap_detector_offset`, `aerosol: nonnegativity: soft` +
+  `prior: cams` (Lucinda: 98 % → 4 % of the mega-pixels at the bound). Try on
+  ACTIUM; until then treat EnMAP > ~680 nm as biased (`sigma_band`).
+- **O2-A band**: EnMAP 763.7 nm off by +0.109 ± 0.023 at TOA (60/60
+  RadCalNet-OC matchups; probable gain 16 % low), PRISMA +4-6e-3 sr-1 peak
+  at 765 nm. Keep 684-700 and 755-775 nm out of the fits (default
+  `wl_range=(400, 750)`).
+- **GRS ≥ 3.1.1** (Sentinel-2, Landsat): only 0.89 of the S2 sunglint was
+  removed before 0d76249 (~2e-3 sr-1 left in the green), Landsat glint
+  divided twice; log-log Rayleigh interpolation. Probably the residual glint
+  of the ACTIUM S2 runs: reprocess before the S2 fusion. GRS flags: `neg_rrs`
+  moved from bit 18 to 23, clouds from OmniCloudMask (bits 11-13);
+  `flags.py` resolves bits by name, never hard-code them.
+
+**Uncertainty of Rrs (WP0.3).** Numbers now available for
+$\sigma = \sigma_{AC} + k R_{rs}$:
+- GRS S2 vs AERONET-OC AAOT (3.1.1, N = 503), RMSD 2.3 / 1.9 / 1.8 / 1.0e-3
+  sr-1 at 443 / 490 / 560 / 665 nm, bias -0.8e-3 at 560 nm; NIR noise-
+  dominated (r ≈ 0). HYPERNETS: slopes 0.64-0.82, bias -0.7 to -1.3e-3. →
+  $\sigma_{AC}$ floor 1-2e-3 in the visible for S2.
+- radcalnet_oc S2 TOA model gap per glint level and sza
+  (`data/auxdata/model_uncertainty_s2.csv`): 1.4e-3 / 2.8e-3 / 5-7e-3 at
+  865 nm without / moderate / high glint; at 443 nm 0.2 / 1.2 / 2.6e-3 for
+  sza < 40 / 40-55 / > 55°. Divide by about $\pi\, t\, T_{diff}$ for the
+  surface. Glint models `cm_iso_mix` (Cox-Munk + 5 % wide slopes) explain S2
+  glint beyond 25° of the specular direction: residual glint expected
+  there, absorbed by the offset or flagged.
+- invRrs: model error `rmse_ln` ≈ 7 % (1.5 × for absorbing minerals), to add
+  in quadrature for the water column term (not done yet: GRSshallowat reads
+  `rmse` only); invRrs recommends $\sigma = 0.05 R_{rs} + 2\times10^{-5}$
+  with the NIR offset removed.
+- GRSl2bgen `neg_rrs_low/medium/high/swir` thresholds (1e-4 / 5e-4 / 2e-3):
+  reuse for an "L2A suspect" flag near the shores (adjacency).
+
+**Spectral responses (WP1.3).** S2 SRFs: grstbx 2.8 `validation.band_srf`
+(from the `SRF` variable of the GRSdriver L1C) and `convolve_srf`; aqua3cs
+`data/srf/srf_multispectral.nc` (S2A/B/C, OLCI, OLI, Gaussian EnMAP/PACE).
+`Bands` takes only Gaussian responses for now: add tabulated SRFs, with
+the irradiance weighting (invRrs integrates Rrs computed on 1 nm, weighted
+by $E_d$: averaging the IOPs over the bands changed S2 Rrs by up to 1 % at
+490 nm and 12-15 % in B8).
+
+**Forward model and inversion (WP2).**
+- Chl-dependent $a^*_{phy}$ (Bricaud et al., 1998; invRrs
+  `set_phyto_absorption('B98')`): the Bricaud1995 $a^*$ used by
+  `iop_model` corresponds to Chl ≈ 17 and underestimates oligotrophic
+  absorption up to 12 times (elastic Rrs -15 to -30 % at 412-490 nm). Matters
+  for the clear waters of the Amvrakikos Gulf.
+- Raman scattering (invRrs `set_raman`): 20-30 % of Rrs in the green and red
+  for oligotrophic water, < 1 % in turbid water. Not in the Lee model; to
+  consider for clear shallow water.
+- Multi-start from a LUT of forward runs (invRrs `start_lut`): with one
+  start 19 % of the solutions end > 10 % above the best cost, 1 % with 2
+  more starts. Extend the depth starts of `PixelInversion` to the IOPs and
+  fractions.
+
+**Validation data (WP5).** None of the repositories processed the ACTIUM or
+Thau in situ data. aqua3cs now gives per-spectrum Rrs uncertainty (linear
+propagation within 1 % of Monte-Carlo) and a `SATELLITE_VALIDATION_MASK`
+(MAPD vs HYPERNETS 6.8 / 3.1 / 9.6 % at 443 / 560 / 665 nm with it):
+process the ACTIUM Optosky (17 stations) and Thau TriOS spectra with it.
+
+**Interfaces.** hGRS L2A: no angles, FWHM or uncertainty yet (keep
+`read_enmap_metadata`); `hgrs.Driver` deprecated for
+`hgrs.drivers.EnmapDriver` / `PrismaDriver`. GRSl2bgen: still no
+optically-shallow flag (`bathymetry` of `Zsd_Lee15` never passed); OWT
+variables renamed `owt_index_invRrsWT` / `owt_dist_invRrsWT` (5ea6d09).
+trishna_tbx `io.open_grs_l2a(level=...)` reads the GRS v3 Zarr pyramid.
 
 ## 4. Phasing (proposal)
 

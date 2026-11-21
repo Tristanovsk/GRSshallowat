@@ -6,8 +6,6 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.5.0] - 2026-11-20
-
 ### Added
 - Spectrally flat offset of $R_{rs}$ fitted with the IOPs
   (`PixelInversion(offset=True)`, `solver='lm'`): one parameter $\delta$
@@ -21,6 +19,44 @@ and the project follows [Semantic Versioning](https://semver.org/).
   variable names in `invert_image`; results `offset` and `offset_sd`.
   `MultiDateInversion` and `invert_image_multi`: one offset per date, priors
   per date (`date_kw`). Without the option, the results are unchanged.
+- Irradiance-weighted band integration: `Bands(center, fwhm, sza=...)`
+  weights the Gaussian responses by the smooth downwelling irradiance of
+  invRrs (`invRrs.forward.smooth_downwelling_irradiance`), or by
+  `irradiance=` (array on `wl_hr` or function of the wavelength), as the
+  band integration of invRrs ($\int R_{rs} E_d S / \int E_d S$). Off by
+  default; small for EnMAP/PRISMA, up to about 1 % on the wide bands of
+  Sentinel-2.
+- `open_hgrs_enmap(masks=True)`: the `water_mask` and `cloud_mask` of
+  hGRS >= 1.2 are read and applied (Rrs NaN outside the water and on
+  clouds); products of hGRS 1.1.x (no mask) are unchanged.
+  `invert_image_multi` warns when the dates come from different
+  `hgrs_version`.
+- ROADMAP section 3bis: findings of invRrs, hGRS, GRS, grstbx, GRSl2bgen,
+  radcalnet_oc and aqua3cs since 2026-10-25 (reprocessing needed, Rrs
+  uncertainty numbers, SRF sources, O2-A band, Chl-dependent $a^*_{phy}$,
+  Raman, validation data).
+
+### Changed
+- **Default deep-water model `poly2_fd`** (was `grow_pow`) in `DeepWater`
+  and `ShallowWater`: invRrs 1.4.0 documents that `grow_pow` includes the
+  atmospheric transmittance of its simulations (spectral bias of about -12 %
+  at 350 nm to +7 % in the red). Results change; pass `model='grow_pow'` to
+  reproduce earlier ones. The new default needs the wavelengths: IOPs as
+  `xarray.DataArray` with a `wl` coordinate, or the `wl` argument
+  (`PixelInversion`, `fit_iops_depth_bottom` and the image functions pass
+  their own).
+- invRrs (after 1.4.0, 3d987e7) refitted its Ed-normalized table on five
+  imaginary refractive indices of the minerals: $c$ about 20 % lower,
+  $k_{sed}$ 0.136 → 0.145, deep-water reflectance of `poly2_fd` /
+  `grow_pow_k_fd` changed by -2 to +2 %. GRSshallowat reads the table, so
+  only docs and tests changed.
+- Tests: `model='grow_pow'` pinned where they check its coefficients, `wl`
+  passed with numpy IOPs; the bias of the fit without offset is tested as a
+  factor on Chl rather than a direction.
+
+## [0.5.0] - 2026-11-20
+
+### Added
 - Deep water relationships of invRrs fitted on reflectances normalized by the
   downwelling irradiance, with an illumination term $(1 + c f_d)$:
   `DeepWater(model='poly2_fd')` (polynomial of $u = b_b/(a+b_b)$) and
