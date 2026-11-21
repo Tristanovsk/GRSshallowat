@@ -151,6 +151,30 @@ taken at ``chl_ref`` in :class:`~GRSshallowat.image.PixelInversion`.
 ``sigma_model='invRrs'`` adds the relative error of the deep water
 relationship (about 7 %) in quadrature to ``sigma_rel``.
 
+**Inputs of GRS (Sentinel-2, Landsat).** :func:`~GRSshallowat.image.open_grs_l2a`
+opens a GRS L2A (Zarr or netCDF) in the same layout: Rrs of B1-B5, the GRS
+``mask`` and an optional ``BRDFg`` threshold, angles in the invRrs
+convention, and ``Rrs_nir`` / ``Rrs_swir`` as offset priors. Use GRS >=
+3.1.1 (sunglint fix). The dataset carries ``srf_sensor``, so that
+:func:`~GRSshallowat.image.invert_image` integrates the model on the
+tabulated responses of the sensor (:func:`~GRSshallowat.image.load_srf`,
+:meth:`Bands.from_srf <GRSshallowat.image.Bands.from_srf>`) instead of
+Gaussians.
+
+.. code-block:: python
+
+   from GRSshallowat.image import invert_image, open_grs_l2a
+
+   s2 = open_grs_l2a('S2B_..._GRS.zarr', bbox=bbox, glint_max=0.02)
+   res = invert_image(s2, endmembers, solver='lm', fixed_iops=iops,
+                      offset=True, offset_prior='Rrs_swir', offset_sd=5e-4)
+
+**Several scenes, empirical uncertainty.** :mod:`GRSshallowat.fusion`
+harmonizes scenes to a common band set and computes per-pixel statistics of
+the fused reflectance; over the clearly deep water,
+:func:`~GRSshallowat.fusion.repeatability_sigma` gives the spread of the
+scenes per band, to pass as ``sigma_band``.
+
 **Band integration.** :class:`~GRSshallowat.image.Bands` integrates the
 model over Gaussian spectral responses. With ``Bands(center, fwhm,
 sza=...)`` (or ``irradiance=``), the integration is weighted by the

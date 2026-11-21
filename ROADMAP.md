@@ -1,6 +1,47 @@
 # Roadmap (draft): GRSshallowat on GRS / hGRS L2A images
 
-*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis).*
+*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0).*
+
+## 0. Status and next steps (2026-11-22)
+
+Where each work package stands, from the GRSshallowat history and the
+related repositories (invRrs, hGRS, GRS, grstbx, GRSl2bgen, radcalnet_oc,
+aqua3cs; section 3bis). The ACTIUM fusion study has its own plan:
+[`notebook/actium/ROADMAP_fusion.md`](notebook/actium/ROADMAP_fusion.md).
+
+| WP | Done | Open |
+| --- | --- | --- |
+| WP0 inputs | EnMAP FWHM and angles from METADATA.XML; hGRS ≥ 1.2 water/cloud masks, `hgrs_version` checked across dates; ACTIUM reprocessed with hGRS e186d8d (17 Nov) | Reprocessing with hGRS **2.1.0** (EnMAP F0 fix) and S2 with GRS ≥ **3.1.1** (glint fix); PRISMA angle reader; measured Rrs uncertainty per band (WP0.3) |
+| WP1 image engine | `PixelInversion`, `invert_image` (geometry bins, forkserver workers), compiled LM solver (~20× scipy), Jacobian uncertainties scaled by max(χ²ν, 1), optically-deep test, bitmask flags, Gaussian band integration (irradiance-weighted option) | **Tabulated SRFs** (S2, Landsat); GRS L2A reader in the package; dask/`CompactGrid` interface for GRSl2bgen |
+| WP2 strategy | Multi-date joint fit (`invert_image_multi`, `weak_date`, tide per date); per-scene offset with prior; fixed IOPs with propagated uncertainty; NAP option; `poly2_fd` default; B98 a*phy; invRrs model error in σ | IOPs from the optically deep neighbours (S2 dates without hyperspectral); hierarchical time windows (bottom per season); multi-start on IOPs and fractions; Raman |
+| WP3 habitats | Akaike-weight bottom probability, habitat classes and kappa (notebooks) | Site libraries (Thau 2020, ACTIUM 2026) in `load_bottom`; third end-member; photo-quadrat labels |
+| WP4 water quality | — | `optically_shallow` flag in GRSl2bgen |
+| WP5 validation | ACTIUM: 8/10 stations within 2u (EnMAP + PRISMA); S2 with fixed IOPs within 0.12-0.13 m of the hyperspectral depth; Thau TriOS IOPs | Rerun on hGRS 2.1.0 / GRS 3.1.1 inputs; in situ Rrs (Optosky, TriOS) through aqua3cs with uncertainty and validation mask |
+| WP6 operations | — | GRSl2bgen module, L3 composites, S2 archive 2016-2025 |
+
+**Next steps, in order** (the first four started 2026-11-22):
+
+1. **Reprocess the ACTIUM hyperspectral scenes with hGRS 2.1.0** (EnMAP 10
+   and 11 June, PRISMA 2 June, EnMAP with `vnir_ramp`):
+   `/data/satellite/hgrs_reprocessing/actium_v2.1.0`, code snapshot of the
+   tag `v2.1.0`, same script as the e186d8d run.
+2. **Tabulated spectral responses** in `Bands` (`Bands.from_srf`,
+   `load_srf`), with the S2A/S2B MSI and Landsat 8/9 OLI responses bundled,
+   so that S2 is no longer integrated on Gaussians (B2 is 66 nm wide).
+3. **GRS L2A reader in the package** (`open_grs_l2a`), from the notebook
+   reader of the fusion study: Rrs, angles in the invRrs convention, masks,
+   glint threshold, NIR/SWIR residual as offset prior.
+4. **Fusion helpers in the package** (`GRSshallowat.fusion`: band matrix,
+   harmonization, per-pixel statistics, repeatability), and the
+   repeatability spectrum as `sigma_band`.
+5. Rerun the gulf and fusion notebooks on the 2.1.0 scenes; S2 with GRS ≥
+   3.1.1; re-estimate band offsets; decide the reference product (joint fit
+   vs fused median).
+6. IOPs from the optically deep neighbours per date; then the S2 time
+   series (2016-2025) with seasonal windows.
+7. Site libraries (Thau, ACTIUM) and the habitat validation with the
+   photo-quadrats.
+8. `optically_shallow` flag in GRSl2bgen; then the L2B module.
 
 ## Goal
 
@@ -350,7 +391,7 @@ optically-shallow flag (`bathymetry` of `Zsd_Lee15` never passed); OWT
 variables renamed `owt_index_invRrsWT` / `owt_dist_invRrsWT` (5ea6d09).
 trishna_tbx `io.open_grs_l2a(level=...)` reads the GRS v3 Zarr pyramid.
 
-## 4. Phasing (proposal)
+## 4. Phasing (proposal, 2026-11-15; superseded by the next steps of section 0)
 
 | Phase | Period | Content | Milestone |
 | --- | --- | --- | --- |

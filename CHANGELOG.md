@@ -19,6 +19,22 @@ and the project follows [Semantic Versioning](https://semver.org/).
   variable names in `invert_image`; results `offset` and `offset_sd`.
   `MultiDateInversion` and `invert_image_multi`: one offset per date, priors
   per date (`date_kw`). Without the option, the results are unchanged.
+- Tabulated spectral responses: `load_srf(sensor)` (S2A/S2B MSI, Landsat
+  8/9 OLI, S3A/S3B OLCI, 1 nm; S2C uses S2A with a warning; table of aqua3cs
+  bundled as `data/srf_multispectral.nc`) and `Bands.from_srf(srf, bands)`,
+  with the irradiance weighting of `Bands`.
+- `open_grs_l2a`: GRS L2A of Sentinel-2 / Landsat (Zarr via grstbx, netCDF
+  or Dataset) in the layout of `open_hgrs_enmap` (Rrs B1-B5, mask, glint
+  threshold, angles in the invRrs convention, `Rrs_nir` / `Rrs_swir`
+  residuals, attribute `srf_sensor`); `grs_sensor`, `bands_of`.
+  `invert_image` and `invert_image_multi` now build their default bands with
+  `bands_of`: tabulated responses for datasets with `srf_sensor`, Gaussians
+  of `fwhm` otherwise (unchanged for the hyperspectral readers).
+- `GRSshallowat.fusion` (from the ACTIUM fusion notebooks): `band_matrix`,
+  `harmonize`, `common_bands`, `stack`, `fusion_stats`, `repeatability`,
+  `fused_input`, `outlier_scenes`, and `repeatability_sigma` (spread of the
+  scenes per band as `sigma_band`).
+- ROADMAP section 0: status of the work packages and next steps.
 - Chl-dependent phytoplankton absorption of Bricaud et al. (1998),
   `species='B98'`: `phyto_absorption(wl, 'B98', chl=...)`
   ($a^*_{phy} = A_\phi\,\mathrm{Chl}^{E_\phi-1}$, coefficients of

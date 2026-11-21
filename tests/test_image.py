@@ -769,3 +769,96 @@ def test_sigma_model_and_b98(endmembers):
     x = np.r_[np.log10([0.5, 0.05, 0.005]), 3., 0.6, 0.4]
     r = p.fit(p.forward(x))
     assert r['depth'] == pytest.approx(3., rel=0.02) and r['chl'] == pytest.approx(0.5, rel=0.05)
+
+
+# ---------------------------------------------------------------- tabulated responses, GRS L2A reader
+def test_bands_from_srf():
+    from GRSshallowat.image import load_srf
+    srf = load_srf('S2A')
+    b = Bands.from_srf(srf, bands=['B1', 'B2', 'B3', 'B4', 'B5'])
+    assert b.srf_names == ['B1', 'B2', 'B3', 'B4', 'B5']
+    np.testing.assert_allclose(b.matrix.sum(axis=1), 1.)
+    np.testing.assert_allclose(b.integrate(np.ones_like(b.wl_hr)), 1.)
+    np.testing.assert_allclose(b.center, srf.center.values[:5])
+    # B2 is the widest of B1-B5; equivalent widths in the expected range
+    assert b.fwhm.argmax() == 1 and 35. < b.fwhm[1] < 70.
+    # same bands selected by approximate centres; selection keeps the responses
+    b2 = Bands.from_srf(srf, bands=[443, 490, 560, 665, 705])
+    np.testing.assert_allclose(b2.matrix, b.matrix)
+    s = b.sel([560.])
+    assert s.srf_names == ['B3']
+    np.testing.assert_allclose(s.matrix[0], b.matrix[2])
+    # irradiance weighting
+    bw = Bands.from_srf(srf, bands=['B2'], sza=30.)
+    assert not np.allclose(bw.matrix, Bands.from_srf(srf, bands=['B2']).matrix)
+    with pytest.warns(UserWarning, match='Sentinel-2C'):
+        load_srf('S2C')
+    with pytest.raises(ValueError):
+        load_srf('S9')
+
+
+def test_grs_sensor():
+    from GRSshallowat.image import grs_sensor
+    assert grs_sensor({'satellite': 'S2B'}) == 'S2B'
+    assert grs_sensor({'platform': 'Sentinel-2C'}) == 'S2C'
+    assert grs_sensor({'satellite': 'LANDSAT_9'}) == 'L9'
+    assert grs_sensor({}) is None
+
+
+def _fake_grs(ny=3, nx=4):
+    wl = np.array([443., 490., 560., 665., 705., 740., 783., 842., 865., 1610., 2190.])
+    R = np.full((wl.size, ny, nx), 2e-3)
+    mask = np.zeros((ny, nx), int)
+    mask[0, 0] = 1
+    ds = xr.Dataset({'Rrs': (('wl', 'y', 'x'), R), 'mask': (('y', 'x'), mask),
+                     'sza': (('y', 'x'), np.full((ny, nx), 30.)), 'vza': (('y', 'x'), np.full((ny, nx), 5.)),
+                     'raa': (('y', 'x'), np.full((ny, nx), 90.)),
+                     'BRDFg': (('y', 'x'), np.full((ny, nx), 0.01)),
+                     'aot550': (('y', 'x'), np.full((ny, nx), 0.1))},
+                    coords={'wl': wl, 'y': np.arange(ny)[::-1] * 20., 'x': np.arange(nx) * 20.},
+                    attrs={'satellite': 'S2B'})
+    ds['vza'][1, 1] = np.nan
+    ds['BRDFg'][2, 3] = 0.2
+    return ds
+
+
+def test_open_grs_l2a():
+    from GRSshallowat.image import open_grs_l2a, bands_of
+    ds = open_grs_l2a(_fake_grs(), glint_max=0.05)
+    assert list(ds.wl.values) == [443., 490., 560., 665., 705.]
+    assert ds.attrs['srf_sensor'] == 'S2B'
+    assert np.isnan(ds.Rrs[0, 0, 0]) and np.isnan(ds.Rrs[0, 2, 3]) and np.isfinite(ds.Rrs[0, 1, 1])
+    assert np.isfinite(ds.vza).all() and 'Rrs_swir' in ds and 'Rrs_nir' in ds
+    assert float(ds.Rrs_swir[1, 1]) == pytest.approx(2e-3)
+    np.testing.assert_allclose(ds.azi, relative_azimuth(0., 90.))
+    b = bands_of(ds)
+    assert b.srf_names == ['B1', 'B2', 'B3', 'B4', 'B5']
+    # subset
+    sub = open_grs_l2a(_fake_grs(), bbox=(0., 0., 20., 20.))
+    assert sub.sizes['x'] == 2 and sub.sizes['y'] == 2
+    with pytest.raises(ValueError):
+        open_grs_l2a(_fake_grs().assign_attrs(satellite='unknown'))
+
+
+# ---------------------------------------------------------------- fusion
+def test_fusion_stats_and_repeatability():
+    from GRSshallowat import fusion
+    wl = np.array([450., 500., 550.])
+    rng = np.random.default_rng(0)
+    base = np.full((3, 4, 5), 3e-3)
+    scenes = {}
+    for k, off in zip(('a', 'b', 'c'), (0., 2e-4, -2e-4)):
+        scenes[k] = xr.Dataset({'Rrs': (('wl', 'y', 'x'), base + off + 1e-5 * rng.standard_normal(base.shape))},
+                               coords={'wl': wl, 'y': np.arange(4.), 'x': np.arange(5.)}).assign_coords(
+            fwhm=('wl', [8., 8., 8.]))
+    S = fusion.stack(scenes)
+    st = fusion.fusion_stats(S)
+    np.testing.assert_allclose(st.Rrs_median, 3e-3, atol=3e-5)
+    assert float(st.n_scenes.min()) == 3
+    sig = fusion.repeatability_sigma(st, np.ones((4, 5), bool))
+    np.testing.assert_allclose(sig, 2e-4, rtol=0.1)
+    # harmonization to broader bands keeps a flat spectrum
+    h = fusion.harmonize(scenes['a'], [500.], [20.])
+    np.testing.assert_allclose(h.Rrs.isel(wl=0), scenes['a'].Rrs.sel(wl=500.), atol=2e-4)
+    W = fusion.band_matrix(wl, [8., 8., 8.], wl, [8., 8., 8.])
+    np.testing.assert_allclose(W, np.eye(3))
