@@ -751,3 +751,21 @@ def test_invert_image_multi_warns_mixed_hgrs_versions(tmp_path, endmembers):
     dss = [open_hgrs_enmap(*_fake_hgrs(tmp_path, v), bbox=(0., 60., 30., 90.)) for v in ('1.1.2', '2.1.0')]
     with pytest.warns(UserWarning, match='different hGRS versions'):
         invert_image_multi(dss, endmembers, n_jobs=1)
+
+
+def test_sigma_model_and_b98(endmembers):
+    kw = dict(sza=20., vza=28., azi=134.)
+    p0 = PixelInversion(Bands(CENTER, FWHM), endmembers, **kw)
+    p1 = PixelInversion(Bands(CENTER, FWHM), endmembers, sigma_model='invRrs', **kw)
+    R = np.full(len(CENTER), 5e-3)
+    s0, s1 = p0.sigma(R), p1.sigma(R)
+    expect = np.sqrt(3e-4 ** 2 + (0.05 ** 2 + p1.model.deep.rmse_rel ** 2) * R ** 2)
+    np.testing.assert_allclose(s1, expect)
+    assert np.all(s1 > s0)
+    with pytest.raises(ValueError):
+        PixelInversion(Bands(CENTER, FWHM), endmembers, sigma_model='invRrs', model='grow_pow', **kw)
+    # B98 linearized at chl_ref: retrieval of a spectrum simulated with the same shape
+    p = PixelInversion(Bands(CENTER, FWHM), endmembers, species='B98', chl_ref=0.5, **kw)
+    x = np.r_[np.log10([0.5, 0.05, 0.005]), 3., 0.6, 0.4]
+    r = p.fit(p.forward(x))
+    assert r['depth'] == pytest.approx(3., rel=0.02) and r['chl'] == pytest.approx(0.5, rel=0.05)

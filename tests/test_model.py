@@ -420,3 +420,30 @@ def test_shallow_water_transfer_osoaa(iops):
         sw.ShallowWater(transfer='osoaa', eta=0.5)
     with pytest.raises(ValueError):
         sw.ShallowWater(transfer='hydrolight')
+
+
+def test_phyto_absorption_b98():
+    w = np.array([380., 440., 550., 675., 750.])
+    a1, a17 = sw.phyto_absorption(w, 'B98', chl=1.), sw.phyto_absorption(w, 'B98', chl=17.)
+    # Bricaud et al. (1998): a*(440) about 0.038 at Chl 1 and 0.013 at Chl 17 (package effect)
+    assert a1[1] == pytest.approx(0.038, rel=0.1) and a17[1] == pytest.approx(0.013, rel=0.15)
+    assert np.all(np.isfinite(a1)) and np.all(a1 > 0)
+    # iop_model: a_phy = A Chl^E
+    a, _ = sw.iop_model(w, chl=5., ag440=0., bbp550=0., species='B98')
+    aw, _ = sw.water_iops(w, a_nw=0., bb_p=0.)
+    np.testing.assert_allclose(a.values - aw.values, 5. * sw.phyto_absorption(w, 'B98', chl=5.), rtol=1e-9, atol=1e-12)
+
+
+def test_fit_iops_depth_bottom_b98(model):
+    em = sw.load_bottom(wl=wl).reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri']).values
+    a, bb = sw.iop_model(wl, chl=0.5, ag440=0.05, bbp550=0.005, species='B98', salinity=model.salinity,
+                         Twater=model.Twater)
+    Rrs = np.where(wl <= 750, model.Rrs(a, bb, 0.6 * em[0] + 0.4 * em[1], 3.), np.nan)
+    res = model.fit_iops_depth_bottom(Rrs, wl, em, species='B98', depth_init=5.)
+    assert res['depth'] == pytest.approx(3., rel=0.02)
+    assert res['chl'] == pytest.approx(0.5, rel=0.1)
+
+
+def test_deep_water_rmse_rel():
+    assert 0.03 < sw.DeepWater(model='poly2_fd').rmse_rel < 0.15
+    assert np.isnan(sw.DeepWater(model='grow_pow').rmse_rel)

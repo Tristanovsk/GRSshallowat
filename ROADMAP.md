@@ -307,9 +307,9 @@ $\sigma = \sigma_{AC} + k R_{rs}$:
   surface. Glint models `cm_iso_mix` (Cox-Munk + 5 % wide slopes) explain S2
   glint beyond 25° of the specular direction: residual glint expected
   there, absorbed by the offset or flagged.
-- invRrs: model error `rmse_ln` ≈ 7 % (1.5 × for absorbing minerals), to add
-  in quadrature for the water column term (not done yet: GRSshallowat reads
-  `rmse` only); invRrs recommends $\sigma = 0.05 R_{rs} + 2\times10^{-5}$
+- invRrs: model error `rmse_ln` ≈ 7 % (1.5 × for absorbing minerals): now
+  `PixelInversion(sigma_model='invRrs')`, applied to the whole Rrs (to
+  restrict to the water-column term later); invRrs recommends $\sigma = 0.05 R_{rs} + 2\times10^{-5}$
   with the NIR offset removed.
 - GRSl2bgen `neg_rrs_low/medium/high/swir` thresholds (1e-4 / 5e-4 / 2e-3):
   reuse for an "L2A suspect" flag near the shores (adjacency).
@@ -323,9 +323,10 @@ by $E_d$: averaging the IOPs over the bands changed S2 Rrs by up to 1 % at
 490 nm and 12-15 % in B8).
 
 **Forward model and inversion (WP2).**
-- Chl-dependent $a^*_{phy}$ (Bricaud et al., 1998; invRrs
-  `set_phyto_absorption('B98')`): the Bricaud1995 $a^*$ used by
-  `iop_model` corresponds to Chl ≈ 17 and underestimates oligotrophic
+- Chl-dependent $a^*_{phy}$ (Bricaud et al., 1998): now `species='B98'`
+  (exact in `fit_iops_depth_bottom`, at `chl_ref` in `PixelInversion`; a
+  Chl-dependent kernel is still to do). The Bricaud1995 $a^*$ (default)
+  corresponds to Chl ≈ 17 and underestimates oligotrophic
   absorption up to 12 times (elastic Rrs -15 to -30 % at 412-490 nm). Matters
   for the clear waters of the Amvrakikos Gulf.
 - Raman scattering (invRrs `set_raman`): 20-30 % of Rrs in the green and red

@@ -143,6 +143,14 @@ dark water, EnMAP reflectances of hGRS 2.x may still be biased (VNIR below
 the Rayleigh path, VNIR/SWIR detector offset): down-weight these bands with
 ``sigma_band`` or fit an ``offset``.
 
+**Phytoplankton absorption and model error.** The default
+:math:`a^*_{phy}` (Bricaud et al., 1995) corresponds to Chl about 17 mg
+m\ :sup:`-3`; for clear sites use ``species='B98'`` (Bricaud et al., 1998),
+exact in :meth:`~GRSshallowat.model.ShallowWater.fit_iops_depth_bottom` and
+taken at ``chl_ref`` in :class:`~GRSshallowat.image.PixelInversion`.
+``sigma_model='invRrs'`` adds the relative error of the deep water
+relationship (about 7 %) in quadrature to ``sigma_rel``.
+
 **Band integration.** :class:`~GRSshallowat.image.Bands` integrates the
 model over Gaussian spectral responses. With ``Bands(center, fwhm,
 sza=...)`` (or ``irradiance=``), the integration is weighted by the

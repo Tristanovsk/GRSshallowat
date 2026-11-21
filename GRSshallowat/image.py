@@ -337,9 +337,20 @@ class PixelInversion:
     :param sigma_band: additional uncertainty per band (sr-1, array on the
         bands), added in quadrature, e.g. to down-weight bands with
         systematic errors of the atmospheric correction
+    :param sigma_model: relative error of the forward model, added in
+        quadrature to `sigma_rel`: a number, or 'invRrs' for the error of the
+        deep water relationship at the geometry (`model.deep.rmse_rel`, rmse
+        of :math:`\ln R_{rs}`, about 0.07; models '\*_fd' only). Applied to
+        the whole :math:`R_{rs}`, it is conservative over a bright shallow
+        bottom, where the water column term is small. None: 0
     :param band_bias: relative bias per band of the L2A (array on the
         bands); the spectra are divided by ``1 + band_bias`` before the fit
     :param sum_to_one: constrain the bottom fractions to sum to one
+    :param species: phytoplankton absorption (:func:`GRSshallowat.model.phyto_absorption`);
+        'B98' (Bricaud et al., 1998) is evaluated at `chl_ref`, as the
+        model is linear in Chl here: a fixed shape that suits the expected
+        concentration of the site, unlike Bricaud1995 (Chl about 17)
+    :param chl_ref: Chl-a (mg m-3) of the 'B98' specific absorption
     :param depth_starts: initial depths (m)
     :param deep_test: test the optically deep water (fit without bottom)
     :param deep_margin: added to the Akaike penalty of the bottom
@@ -389,7 +400,7 @@ class PixelInversion:
                  sigma_band=None, band_bias=None, sum_to_one=False, depth_starts=(1., 8.), deep_test=True, deep_margin=0.,
                  depth_bounds=(0.1, 30.), chl_bounds=(0.01, 100.),
                  ag440_bounds=(1e-3, 5.), bbp550_bounds=(1e-4, 1.), iop_init=(1., 0.1, 0.01), S_g=0.015, Y=1.,
-                 species='Bricaud1995', nap=False, S_nap=0.0123, anap440_bounds=(1e-4, 5.), anap_init=0.01,
+                 species='Bricaud1995', chl_ref=1., sigma_model=None, nap=False, S_nap=0.0123, anap440_bounds=(1e-4, 5.), anap_init=0.01,
                  jac='analytic', use_numba=None, solver='scipy', fixed_iops=None, fixed_iops_sd=None,
                  offset=False, offset_prior=0., offset_sd=None, offset_bounds=(-5e-3, 5e-3), **model_kw):
         self.bands = bands
@@ -407,7 +418,8 @@ class PixelInversion:
         self.rho_pi = self.mix.rho / np.pi
         aw, bbw = _pure_water(hr, self.model.Twater, self.model.salinity)
         self.aw, self.bbw = np.asarray(aw, dtype=float), np.asarray(bbw, dtype=float)
-        self.aphy = np.asarray(phyto_absorption(hr, species), dtype=float)
+        self.aphy = np.asarray(phyto_absorption(hr, species, chl=chl_ref), dtype=float)
+        self.species, self.chl_ref = species, chl_ref
         self.ag = np.exp(-S_g * (hr - 440))
         self.bbp = (550 / hr) ** Y
         self.nap = bool(nap)
@@ -421,6 +433,12 @@ class PixelInversion:
             raise ValueError('IOP spectra not defined on {:g}-{:g} nm (bands with their responses)'.format(
                 hr[0], hr[-1]))
         self.sigma_abs, self.sigma_rel = sigma_abs, sigma_rel
+        if sigma_model == 'invRrs':
+            sigma_model = self.model.deep.rmse_rel
+            if not np.isfinite(sigma_model):
+                raise ValueError("sigma_model='invRrs' needs a deep water model '*_fd' (no rmse_ln for {!r}): "
+                                 "give a number".format(self.model.deep.model))
+        self.sigma_model = 0. if sigma_model is None else float(sigma_model)
         nb = len(bands)
         self.sigma_band = np.zeros(nb) if sigma_band is None else np.broadcast_to(sigma_band, (nb,)).astype(float)
         self.band_bias = np.zeros(nb) if band_bias is None else np.broadcast_to(band_bias, (nb,)).astype(float)
@@ -589,7 +607,7 @@ class PixelInversion:
 
     def sigma(self, Rrs, valid=None):
         sb = self.sigma_band if valid is None else self.sigma_band[valid]
-        return np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel * np.abs(Rrs)) ** 2 + sb ** 2)
+        return np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel ** 2 + self.sigma_model ** 2) * Rrs ** 2 + sb ** 2)
 
     def fit(self, Rrs, iops=None, iops_sd=None, offset_prior=None, offset_sd=None):
         '''
@@ -790,7 +808,7 @@ class PixelInversion:
         R = np.asarray(Rrs, dtype=float) / (1 + self.band_bias)
         valid = np.isfinite(R)
         sb = np.broadcast_to(self.sigma_band, R.shape)
-        sig = np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel * np.abs(R)) ** 2 + sb ** 2)
+        sig = np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel ** 2 + self.sigma_model ** 2) * R ** 2 + sb ** 2)
         return np.where(valid, R / sig, 0.), np.where(valid, 1 / sig, 0.), valid
 
     def _model_arrays(self):
@@ -1292,6 +1310,7 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     if 'spatial_ref' in ds.coords:
         res = res.assign_coords(spatial_ref=ds.spatial_ref)
     res.attrs.update({'sigma_abs': kw.get('sigma_abs', 3e-4), 'sigma_rel': kw.get('sigma_rel', 0.05),
+                      'sigma_model': str(kw.get('sigma_model', None)), 'species': str(kw.get('species', 'Bricaud1995')),
                       'angle_step': angle_step, 'wl_min': float(bands.center.min()),
                       'wl_max': float(bands.center.max()), 'solver': kw.get('solver', 'scipy'),
                       'fixed_iops': ', '.join(fixed_names) if fixed_names else 'none',

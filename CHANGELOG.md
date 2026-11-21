@@ -19,6 +19,19 @@ and the project follows [Semantic Versioning](https://semver.org/).
   variable names in `invert_image`; results `offset` and `offset_sd`.
   `MultiDateInversion` and `invert_image_multi`: one offset per date, priors
   per date (`date_kw`). Without the option, the results are unchanged.
+- Chl-dependent phytoplankton absorption of Bricaud et al. (1998),
+  `species='B98'`: `phyto_absorption(wl, 'B98', chl=...)`
+  ($a^*_{phy} = A_\phi\,\mathrm{Chl}^{E_\phi-1}$, coefficients of
+  `invRrs.forward.bricaud1998_aphy_coef`), exact in `iop_model` and
+  `fit_iops_depth_bottom`; in `PixelInversion` (model linear in Chl) the
+  shape is taken at `chl_ref` (default 1 mg m-3). Bricaud1995, still the
+  default, corresponds to Chl about 17 and underestimates oligotrophic
+  absorption up to an order of magnitude.
+- Model error in the weights: `PixelInversion(sigma_model=...)`, a relative
+  error added in quadrature to `sigma_rel`; `'invRrs'` takes the error of
+  the deep water relationship at the geometry (`DeepWater.rmse_rel`, rmse of
+  $\ln R_{rs}$, about 0.07, models `*_fd` only). Conservative over a bright
+  shallow bottom. Off by default.
 - Irradiance-weighted band integration: `Bands(center, fwhm, sza=...)`
   weights the Gaussian responses by the smooth downwelling irradiance of
   invRrs (`invRrs.forward.smooth_downwelling_irradiance`), or by
