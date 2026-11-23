@@ -270,17 +270,47 @@ def _aphy_star(species):
     return data().load_iop_phyto(species)[0]
 
 
-def phyto_absorption(wl, species='Bricaud1995'):
+def _b98_coefficients(wl):
+    # A_phi, E_phi of Bricaud et al. (1998) on `wl`; outside 400-700 nm, shape of Bricaud1995 scaled to the
+    # B98 value at the edge, with the exponent of the edge (as invRrs.forward.ForwardModel.set_phyto_absorption)
+    from invRrs.forward import bricaud1998_aphy_coef
+    w98, A98, E98 = bricaud1998_aphy_coef()
+    A, E = np.interp(wl, w98, A98), np.interp(wl, w98, E98)
+    pkg = _aphy_star('Bricaud1995').interp(wl=wl).values
+    for edge, out in ((0, wl < w98[0]), (-1, wl > w98[-1])):
+        if out.any():
+            ref = float(_aphy_star('Bricaud1995').interp(wl=w98[edge]))
+            A[out] = A98[edge] * pkg[out] / ref
+            E[out] = E98[edge]
+    return A, E
+
+
+def phyto_absorption(wl, species='Bricaud1995', chl=1.):
     r'''
     Chl-a specific absorption coefficient of phytoplankton
-    :math:`a^*_{phy}(\lambda)` (m2 mg-1) of invRrs
-    (:py:meth:`invRrs.utils.data.load_iop_phyto`), interpolated at `wl`.
+    :math:`a^*_{phy}(\lambda)` (m2 mg-1), interpolated at `wl`:
+
+    - a dataset of invRrs (:py:meth:`invRrs.utils.data.load_iop_phyto`),
+      e.g. 'Bricaud1995' (default) or 'Ciotti2002_Sf03', independent of Chl;
+      Bricaud1995 (mean of samples of Chl 18-41 mg m-3) underestimates the
+      absorption of oligotrophic phytoplankton up to an order of magnitude
+      (package effect);
+    - 'B98': Bricaud et al. (1998), :math:`a_{phy} = A_\phi(\lambda)\,
+      \mathrm{Chl}^{E_\phi(\lambda)}`, i.e. :math:`a^*_{phy} = A_\phi\,
+      \mathrm{Chl}^{E_\phi - 1}` at the concentration `chl`
+      (:math:`a^*_{phy}(440)` = 0.038 m2 mg-1 at Chl = 1, 0.013 at Chl =
+      17), coefficients of :py:func:`invRrs.forward.bricaud1998_aphy_coef`
+      (400-700 nm; outside, the shape of Bricaud1995 scaled at the edge).
 
     :param wl: wavelength (nm), 350 to 800
-    :param species: dataset of invRrs, e.g. 'Bricaud1995' or 'Ciotti2002_Sf03'
+    :param species: dataset of invRrs or 'B98'
+    :param chl: Chl-a concentration (mg m-3) of the 'B98' law
     :return: numpy array on `wl`
     '''
     wl = np.asarray(wl, dtype=float)
+    if species == 'B98':
+        A, E = _b98_coefficients(wl)
+        return A * max(float(chl), 1e-6) ** (E - 1)
     return _aphy_star(species).interp(wl=wl).values
 
 
@@ -302,13 +332,14 @@ def iop_model(wl, chl=1., ag440=0.1, bbp550=0.01, S_g=0.015, Y=1., species='Bric
     :param bbp550: particulate backscattering at 550 nm (m-1)
     :param S_g: spectral slope of the CDOM and detritus absorption (nm-1)
     :param Y: spectral slope of the particulate backscattering
-    :param species: phytoplankton absorption dataset (:func:`phyto_absorption`)
+    :param species: phytoplankton absorption dataset (:func:`phyto_absorption`;
+        'B98': Chl-dependent law of Bricaud et al., 1998)
     :param Twater: water temperature (deg C)
     :param salinity: salinity (PSU)
     :return: a, bb (xarray.DataArray on `wl`, m-1)
     '''
     wl = np.asarray(wl, dtype=float)
-    a_nw = chl * phyto_absorption(wl, species) + ag440 * np.exp(-S_g * (wl - 440))
+    a_nw = chl * phyto_absorption(wl, species, chl=chl) + ag440 * np.exp(-S_g * (wl - 440))
     bb_p = bbp550 * (550 / wl) ** Y
     return water_iops(wl, a_nw=a_nw, bb_p=bb_p, Twater=Twater, salinity=salinity)
 
@@ -414,7 +445,7 @@ class DeepWater(ForwardModel):
     computations (polarization, rough sea surface), with coefficients
     interpolated at the observation geometry.
 
-    - ``model='grow_pow'`` (default): saturating power law of
+    - ``model='grow_pow'``: saturating power law of
       :math:`x = b_b/a` of the invRrs article,
 
       .. math::
@@ -424,8 +455,10 @@ class DeepWater(ForwardModel):
       its simulations were normalized at the top of the atmosphere
       (:math:`I/(\pi\mu_0)`), so that the reflectance includes the
       atmospheric transmittance of the simulations (0.73 at 350 nm, 0.95 at
-      560 nm for :math:`\theta_s = 30°`).
-    - ``model='poly2_fd'``: polynomial of :math:`u = b_b/(a+b_b)` fitted on
+      560 nm for :math:`\theta_s = 30°`), hence a spectral bias of about
+      -12 % at 350 nm to +7 % in the red (invRrs 1.4.0); kept for
+      reproducibility of results obtained before GRSshallowat 0.6.
+    - ``model='poly2_fd'`` (default): polynomial of :math:`u = b_b/(a+b_b)` fitted on
       the reflectances normalized by the downwelling irradiance
       (:math:`L_u(0^-)/E_d(0^-)`, :math:`L_w(0^+)/E_d(0^+)`), with an
       illumination term,
@@ -435,7 +468,7 @@ class DeepWater(ForwardModel):
           R_{rs}^{dp} = (g_1 u + g_2 u^2)\,(1 + c\, f_d);
 
     - ``model='grow_pow_k_fd'``: same, with the saturating power law of
-      :math:`x_k = b_b/(a + k\, a_{sed})` (:math:`k` = 0.136, `a_sed` the
+      :math:`x_k = b_b/(a + k\, a_{sed})` (:math:`k` = 0.145 in the current invRrs table, `a_sed` the
       absorption of the mineral particles, included in `a`, 0 by default):
       for the same total absorption, absorbing minerals lower the reflectance.
 
@@ -458,16 +491,16 @@ class DeepWater(ForwardModel):
     :param azi: relative azimuth angle between sun and viewing directions
         (deg), 0 to 180
     :param level: 1 for above water (0+, default), 0 for just below the surface (0-)
-    :param model: 'grow_pow' (default), 'poly2_fd' or 'grow_pow_k_fd'
+    :param model: 'poly2_fd' (default), 'grow_pow' or 'grow_pow_k_fd'
     :param fd: diffuse fraction of the downwelling irradiance (scalar or
         array on the wavelengths of the IOPs) for the models '\*_fd'; None:
         table of invRrs
     :param nw: water refractive index used to refract `vza` for ``level=0``
     '''
-    iop_var = 'bb_a'
-    model = 'grow_pow'
+    iop_var = 'bssa'
+    model = 'poly2_fd'
 
-    def __init__(self, sza=30., vza=0., azi=135., level=1, model='grow_pow', fd=None, nw=1.34):
+    def __init__(self, sza=30., vza=0., azi=135., level=1, model='poly2_fd', fd=None, nw=1.34):
         if level not in (0, 1):
             raise ValueError('level must be 0 (0-) or 1 (0+), got {!r}'.format(level))
         if model not in DEEP_MODELS:
@@ -488,7 +521,8 @@ class DeepWater(ForwardModel):
         '''
         Interpolate the coefficients of the relationship (`B`, and `c` for
         the models '\\*_fd') and the root mean square error of the fit
-        (`rmse`, sr-1) at the geometry.
+        (`rmse`, sr-1; `rmse_rel`, rmse of :math:`\\ln R_{rs}`, about 0.07,
+        models '\\*_fd' only, NaN for 'grow_pow') at the geometry.
         '''
         vza_lut = theta_air2water(vza, self.nw) if self.level == 0 else vza
         out = self._interp([sza, vza_lut, azi])[0]
@@ -496,6 +530,7 @@ class DeepWater(ForwardModel):
             raise ValueError('geometry outside the invRrs look-up table: sza={}, vza={}, azi={} '
                              '(sza 0-80, vza 0-62.4, azi 0-180 deg)'.format(sza, vza, azi))
         coef, self.rmse = out[:-1], float(out[-1])
+        self._vza_lut = vza_lut
         if self.uses_fd:
             coef, self.c = coef[:-1], float(coef[-1])
         else:
@@ -503,6 +538,17 @@ class DeepWater(ForwardModel):
         # numpy coefficients so that the relationships keep the coordinates of their input
         self.B = coef
         self.sza, self.vza, self.azi = sza, vza, azi
+
+    @property
+    def rmse_rel(self):
+        '''
+        Relative error of the relationship at the geometry (rmse of
+        :math:`\\ln R_{rs}`, about 0.07), tabulated for the models '\\*_fd'
+        only; NaN for 'grow_pow'.
+        '''
+        if 'rmse_ln' not in self.lut_coef:
+            return np.nan
+        return float(self.lut_coef.rmse_ln.interp(sza=self.sza, vza=self._vza_lut, azi=self.azi))
 
     def diffuse_fraction(self, wl):
         r'''
@@ -592,7 +638,7 @@ class ShallowWater:
     :param azi: relative azimuth angle between sun and viewing directions (deg)
     :param level: level of the invRrs deep water relationship, 1 (0+) or 0 (0-)
     :param model: relationship of the deep water reflectance of invRrs,
-        'grow_pow' (default), 'poly2_fd' or 'grow_pow_k_fd' (see :class:`DeepWater`);
+        'poly2_fd' (default), 'grow_pow' or 'grow_pow_k_fd' (see :class:`DeepWater`);
         the models '\*_fd' need the wavelengths: IOPs as ``xarray.DataArray``
         with a `wl` coordinate, or the `wl` argument of the methods
     :param fd: diffuse fraction of the downwelling irradiance for the models
@@ -626,7 +672,7 @@ class ShallowWater:
     '''
 
     def __init__(self, sza=30., vza=0., azi=135., level=1, nw=None, Twater=20, salinity=35,
-                 eta=None, gamma=None, model='grow_pow', fd=None, transfer=None):
+                 eta=None, gamma=None, model='poly2_fd', fd=None, transfer=None):
         if nw is None:
             nw = float(WaterRefractiveIndex().n_harmel(np.array([550.]), temp_C=Twater,
                                                        salinity=salinity)[0])
@@ -855,7 +901,8 @@ class ShallowWater:
         :param depth_bounds: (min, max) depth (m)
         :param S_g: spectral slope of the CDOM and detritus absorption (nm-1)
         :param Y: spectral slope of the particulate backscattering
-        :param species: phytoplankton absorption dataset (:func:`phyto_absorption`)
+        :param species: phytoplankton absorption dataset (:func:`phyto_absorption`);
+            'B98': Chl-dependent law of Bricaud et al. (1998), exact in the fit
         :param sigma: uncertainty of `Rrs` to weight the residuals (scalar or array)
         :param sum_to_one: constrain the bottom fractions to sum to one
         :return: dict with `chl`, `ag440`, `bbp550`, `depth`, `fractions`, the
@@ -871,13 +918,16 @@ class ShallowWater:
         aw, bbw = _pure_water(wl, self.Twater, self.salinity)
         aw, bbw = np.asarray(aw, dtype=float), np.asarray(bbw, dtype=float)
         aphy = phyto_absorption(wl, species)
+        if species == 'B98':
+            A98, E98 = _b98_coefficients(wl)
         ag = np.exp(-S_g * (wl - 440))
         bbp = (550 / wl) ** Y
         valid = np.isfinite(Rrs) & np.isfinite(aw) & np.isfinite(aphy) & np.all(np.isfinite(mix.rho), axis=0)
 
         def iops(x):
             chl, ag440, bbp550 = 10 ** x[:3]
-            return aw + chl * aphy + ag440 * ag, bbw + bbp550 * bbp
+            a_phy = A98 * chl ** E98 if species == 'B98' else chl * aphy
+            return aw + a_phy + ag440 * ag, bbw + bbp550 * bbp
 
         def model(x):
             a, bb = iops(x)

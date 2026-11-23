@@ -1,6 +1,51 @@
 # Roadmap (draft): GRSshallowat on GRS / hGRS L2A images
 
-*Draft, 2026-11-15.*
+*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0).*
+
+## 0. Status and next steps (2026-11-22)
+
+Where each work package stands, from the GRSshallowat history and the
+related repositories (invRrs, hGRS, GRS, grstbx, GRSl2bgen, radcalnet_oc,
+aqua3cs; section 3bis). The ACTIUM fusion study has its own plan:
+[`notebook/actium/ROADMAP_fusion.md`](notebook/actium/ROADMAP_fusion.md).
+
+| WP | Done | Open |
+| --- | --- | --- |
+| WP0 inputs | EnMAP FWHM and angles from METADATA.XML; hGRS ≥ 1.2 water/cloud masks, `hgrs_version` checked across dates; ACTIUM reprocessed with hGRS e186d8d (17 Nov) | Reprocessing with hGRS **2.1.0** (running; EnMAP 10 June within 1.1 % of e186d8d) and S2 with GRS ≥ **3.1.1** (glint fix); PRISMA angle reader; measured Rrs uncertainty per band (WP0.3) |
+| WP1 image engine | `PixelInversion`, `invert_image` (geometry bins, forkserver workers), compiled LM solver (~20× scipy), Jacobian uncertainties scaled by max(χ²ν, 1), optically-deep test, bitmask flags, Gaussian band integration (irradiance-weighted option) | **Tabulated SRFs** (S2, Landsat); GRS L2A reader in the package; dask/`CompactGrid` interface for GRSl2bgen |
+| WP2 strategy | Multi-date joint fit (`invert_image_multi`, `weak_date`, tide per date); per-scene offset with prior; fixed IOPs with propagated uncertainty; NAP option; `poly2_fd` default; B98 a*phy; invRrs model error in σ | IOPs from the optically deep neighbours (S2 dates without hyperspectral); hierarchical time windows (bottom per season); multi-start on IOPs and fractions; Raman |
+| WP3 habitats | Akaike-weight bottom probability, habitat classes and kappa (notebooks) | Site libraries (Thau 2020, ACTIUM 2026) in `load_bottom`; third end-member; photo-quadrat labels |
+| WP4 water quality | — | `optically_shallow` flag in GRSl2bgen |
+| WP5 validation | ACTIUM: 8/10 stations within 2u (EnMAP + PRISMA); S2 with fixed IOPs within 0.12-0.13 m of the hyperspectral depth; Thau TriOS IOPs | Rerun on hGRS 2.1.0 / GRS 3.1.1 inputs; ACTIUM Optosky Rrs processed by aqua3cs (22 Nov, `/data/insitu/actium/field_trip/Rrs/optosky/aqua3cs/`, band Rrs for S2A/S2B/EnMAP with uncertainty 6-9 %): with a shallow-water term in the 3C fit (depth from the station sheet, Moreton Bay sand + seagrass), 4 shallow stations pass its validation mask (AW2, AW5, KE6, KE7; 3C/field 0.92/0.96/0.91 at 443/560/665 nm), 7 of 13 shallow spectra with the Chl-dependent a*phy of Bricaud et al. (1998) and Chl >= 0.05 (the lower bound alone changes nothing: Chl is unconstrained over the bright bottom); Optosky IDs matched by time where the GPS fix repeats (ID12 = DW1, ID13 = unnamed 4.2 m sand station, ID14 = KE7, ID5 = AW3; ID10, 20, 24 without station); TS/SL depths taken from the gulf best estimate and fitted within ±u by aqua3cs (TS 0.26-0.98 m from the Optosky spectra vs 0.56-0.73 ± 0.3-0.5 m from EnMAP + PRISMA: consistent; fit RMS 12-17 % → 2-6 % in the lagoon); TriOS (Thau) still to do |
+| WP6 operations | — | GRSl2bgen module, L3 composites, S2 archive 2016-2025 |
+
+**Next steps, in order** (the first four started 2026-11-22):
+
+1. **Reprocess the ACTIUM hyperspectral scenes with hGRS 2.1.0** (EnMAP 10
+   and 11 June, PRISMA 2 June, EnMAP with `vnir_ramp`):
+   `/data/satellite/hgrs_reprocessing/actium_v2.1.0`, code snapshot of the
+   tag `v2.1.0`, same script as the e186d8d run. EnMAP 10 June done
+   (22 Nov): masks written, Rrs within 1.1 % of e186d8d, so the gulf
+   results should hold; the band offset remains to be explained (residual
+   of the aerosol correction over dark water, detector offsets: test
+   `vnir_ramp` and the soft non-negativity with CAMS prior).
+2. **Tabulated spectral responses** in `Bands` (`Bands.from_srf`,
+   `load_srf`), with the S2A/S2B MSI and Landsat 8/9 OLI responses bundled,
+   so that S2 is no longer integrated on Gaussians (B2 is 66 nm wide).
+3. **GRS L2A reader in the package** (`open_grs_l2a`), from the notebook
+   reader of the fusion study: Rrs, angles in the invRrs convention, masks,
+   glint threshold, NIR/SWIR residual as offset prior.
+4. **Fusion helpers in the package** (`GRSshallowat.fusion`: band matrix,
+   harmonization, per-pixel statistics, repeatability), and the
+   repeatability spectrum as `sigma_band`.
+5. Rerun the gulf and fusion notebooks on the 2.1.0 scenes; S2 with GRS ≥
+   3.1.1; re-estimate band offsets; decide the reference product (joint fit
+   vs fused median).
+6. IOPs from the optically deep neighbours per date; then the S2 time
+   series (2016-2025) with seasonal windows.
+7. Site libraries (Thau, ACTIUM) and the habitat validation with the
+   photo-quadrats.
+8. `optically_shallow` flag in GRSl2bgen; then the L2B module.
 
 ## Goal
 
@@ -258,7 +303,101 @@ synthetic tests of WP1.
      ACTIUM scene, then S2;
    - a notebook validating on the ACTIUM stations.
 
-## 4. Phasing (proposal)
+## 3bis. Upstream findings (survey of 2026-11-21)
+
+Survey of the commits of invRrs, hGRS, GRS, grstbx, GRSl2bgen,
+radcalnet_oc, aqua3cs, coxmunk and surface_sky_radiance_ratio since
+2026-10-25. Taken into GRSshallowat 0.6 (see CHANGELOG): `poly2_fd` as the
+default deep-water model; the refitted invRrs Ed table ($k$ = 0.145); hGRS
+masks and `hgrs_version`, with a warning when versions are mixed;
+irradiance-weighted band integration (`Bands(sza=...)`); the per-scene
+offset (`offset=True`). Still open:
+
+**Inputs to reprocess (WP0.5).**
+- **hGRS 2.1.0** (EnMAP, PRISMA): fixes a double convolution of the EnMAP
+  F0 (up to 2.7 % near the Fraunhofer lines), Gaussian widths √2 too wide, log-log LUT interpolation (~10 % →
+  ~1 % in the visible), Rayleigh pressure scaling; cloud mask where the 865
+  and 940 nm OmniCloudMask runs agree (5 % instead of 9.6 % of the water
+  masked). These fixes were already in the e186d8d run of 17 November,
+  which left the ACTIUM band offset unchanged; EnMAP 10 June with 2.1.0
+  differs from e186d8d by < 1.1 % (ratio 0.989-0.999 over water, largest
+  at 693-714 nm): the band offset is not explained by the F0 convolution.
+  1.2.0 vs 1.1.2:
+  Rrs -6.8 % at 418 nm, -0.8 to -1.8 % at 459-577 nm.
+- **EnMAP over dark water (hGRS 2.x)**: AOT at its lower bound, VNIR TOA
+  below the Rayleigh path beyond ~720 nm (up to 3.5e-3 at 890 nm), SWIR
+  3e-3 to 1.3e-2 above the VNIR in the 975-990 nm overlap. Experimental,
+  off by default: `enmap_detector_offset`, `aerosol: nonnegativity: soft` +
+  `prior: cams` (Lucinda: 98 % → 4 % of the mega-pixels at the bound). Try on
+  ACTIUM; until then treat EnMAP > ~680 nm as biased (`sigma_band`).
+- **O2-A band**: EnMAP 763.7 nm off by +0.109 ± 0.023 at TOA (60/60
+  RadCalNet-OC matchups; probable gain 16 % low), PRISMA +4-6e-3 sr-1 peak
+  at 765 nm. Keep 684-700 and 755-775 nm out of the fits (default
+  `wl_range=(400, 750)`).
+- **GRS ≥ 3.1.1** (Sentinel-2, Landsat): only 0.89 of the S2 sunglint was
+  removed before 0d76249 (~2e-3 sr-1 left in the green), Landsat glint
+  divided twice; log-log Rayleigh interpolation. Probably the residual glint
+  of the ACTIUM S2 runs: reprocess before the S2 fusion. GRS flags: `neg_rrs`
+  moved from bit 18 to 23, clouds from OmniCloudMask (bits 11-13);
+  `flags.py` resolves bits by name, never hard-code them.
+
+**Uncertainty of Rrs (WP0.3).** Numbers now available for
+$\sigma = \sigma_{AC} + k R_{rs}$:
+- GRS S2 vs AERONET-OC AAOT (3.1.1, N = 503), RMSD 2.3 / 1.9 / 1.8 / 1.0e-3
+  sr-1 at 443 / 490 / 560 / 665 nm, bias -0.8e-3 at 560 nm; NIR noise-
+  dominated (r ≈ 0). HYPERNETS: slopes 0.64-0.82, bias -0.7 to -1.3e-3. →
+  $\sigma_{AC}$ floor 1-2e-3 in the visible for S2.
+- radcalnet_oc S2 TOA model gap per glint level and sza
+  (`data/auxdata/model_uncertainty_s2.csv`): 1.4e-3 / 2.8e-3 / 5-7e-3 at
+  865 nm without / moderate / high glint; at 443 nm 0.2 / 1.2 / 2.6e-3 for
+  sza < 40 / 40-55 / > 55°. Divide by about $\pi\, t\, T_{diff}$ for the
+  surface. Glint models `cm_iso_mix` (Cox-Munk + 5 % wide slopes) explain S2
+  glint beyond 25° of the specular direction: residual glint expected
+  there, absorbed by the offset or flagged.
+- invRrs: model error `rmse_ln` ≈ 7 % (1.5 × for absorbing minerals): now
+  `PixelInversion(sigma_model='invRrs')`, applied to the whole Rrs (to
+  restrict to the water-column term later); invRrs recommends $\sigma = 0.05 R_{rs} + 2\times10^{-5}$
+  with the NIR offset removed.
+- GRSl2bgen `neg_rrs_low/medium/high/swir` thresholds (1e-4 / 5e-4 / 2e-3):
+  reuse for an "L2A suspect" flag near the shores (adjacency).
+
+**Spectral responses (WP1.3).** S2 SRFs: grstbx 2.8 `validation.band_srf`
+(from the `SRF` variable of the GRSdriver L1C) and `convolve_srf`; aqua3cs
+`data/srf/srf_multispectral.nc` (S2A/B/C, OLCI, OLI, Gaussian EnMAP/PACE).
+`Bands` takes only Gaussian responses for now: add tabulated SRFs, with
+the irradiance weighting (invRrs integrates Rrs computed on 1 nm, weighted
+by $E_d$: averaging the IOPs over the bands changed S2 Rrs by up to 1 % at
+490 nm and 12-15 % in B8).
+
+**Forward model and inversion (WP2).**
+- Chl-dependent $a^*_{phy}$ (Bricaud et al., 1998): now `species='B98'`
+  (exact in `fit_iops_depth_bottom`, at `chl_ref` in `PixelInversion`; a
+  Chl-dependent kernel is still to do). The Bricaud1995 $a^*$ (default)
+  corresponds to Chl ≈ 17 and underestimates oligotrophic
+  absorption up to 12 times (elastic Rrs -15 to -30 % at 412-490 nm). Matters
+  for the clear waters of the Amvrakikos Gulf.
+- Raman scattering (invRrs `set_raman`): 20-30 % of Rrs in the green and red
+  for oligotrophic water, < 1 % in turbid water. Not in the Lee model; to
+  consider for clear shallow water.
+- Multi-start from a LUT of forward runs (invRrs `start_lut`): with one
+  start 19 % of the solutions end > 10 % above the best cost, 1 % with 2
+  more starts. Extend the depth starts of `PixelInversion` to the IOPs and
+  fractions.
+
+**Validation data (WP5).** None of the repositories processed the ACTIUM or
+Thau in situ data. aqua3cs now gives per-spectrum Rrs uncertainty (linear
+propagation within 1 % of Monte-Carlo) and a `SATELLITE_VALIDATION_MASK`
+(MAPD vs HYPERNETS 6.8 / 3.1 / 9.6 % at 443 / 560 / 665 nm with it):
+process the ACTIUM Optosky (17 stations) and Thau TriOS spectra with it.
+
+**Interfaces.** hGRS L2A: no angles, FWHM or uncertainty yet (keep
+`read_enmap_metadata`); `hgrs.Driver` deprecated for
+`hgrs.drivers.EnmapDriver` / `PrismaDriver`. GRSl2bgen: still no
+optically-shallow flag (`bathymetry` of `Zsd_Lee15` never passed); OWT
+variables renamed `owt_index_invRrsWT` / `owt_dist_invRrsWT` (5ea6d09).
+trishna_tbx `io.open_grs_l2a(level=...)` reads the GRS v3 Zarr pyramid.
+
+## 4. Phasing (proposal, 2026-11-15; superseded by the next steps of section 0)
 
 | Phase | Period | Content | Milestone |
 | --- | --- | --- | --- |

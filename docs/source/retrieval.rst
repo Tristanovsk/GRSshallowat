@@ -47,7 +47,7 @@ to 4 with two end-members), but degrades it when they are too bright.
    em = bottom.reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri']).values
 
    # Rrs: measured spectrum on wl (here simulated: 2 m, 70 % sand, 30 % seagrass)
-   Rrs = model.Rrs(a.values, bb.values, 0.7 * em[0] + 0.3 * em[1], 2.)
+   Rrs = model.Rrs(a, bb, 0.7 * em[0] + 0.3 * em[1], 2.)   # a, bb: DataArrays on wl
 
    fit = model.fit_depth_bottom(Rrs, a, bb, em, sigma=0.05 * Rrs + 2e-5)
    fit['depth'], fit['fractions'], fit['Rrs']
@@ -127,6 +127,62 @@ compiles the whole fit of a pixel, about 20 times faster than the default
           ds = open_hgrs_enmap('ENMAP01-____L2A-..._HGRS.nc')
           res = invert_image(ds, endmembers, solver='lm')
           res.to_netcdf('depth.nc')
+
+**Inputs of hGRS.** :func:`~GRSshallowat.image.open_hgrs_enmap` applies the
+masks of hGRS >= 1.2 (``water_mask``, ``cloud_mask``; ``masks=False`` keeps
+all the pixels) and keeps the attribute ``hgrs_version``.
+:func:`~GRSshallowat.image.invert_image_multi` warns when the dates were
+processed with different hGRS versions, whose reflectances differ (-7 % at
+418 nm from 1.1.2 to 1.2.0; hGRS 2.1.0 also fixed a double convolution of the
+EnMAP solar irradiance, up to 2.7 % near the Fraunhofer lines). Keep the
+default ``wl_range=(400, 750)``: it excludes the O\ :sub:`2`-A band
+(755-775 nm), where EnMAP is off by about +11 % at the top of the
+atmosphere (probable gain error of the 763.7 nm band) and PRISMA has a peak of
+4-6 × 10\ :sup:`-3` sr\ :sup:`-1` after hGRS 2.0. Above about 680 nm over
+dark water, EnMAP reflectances of hGRS 2.x may still be biased (VNIR below
+the Rayleigh path, VNIR/SWIR detector offset): down-weight these bands with
+``sigma_band`` or fit an ``offset``.
+
+**Phytoplankton absorption and model error.** The default
+:math:`a^*_{phy}` (Bricaud et al., 1995) corresponds to Chl about 17 mg
+m\ :sup:`-3`; for clear sites use ``species='B98'`` (Bricaud et al., 1998),
+exact in :meth:`~GRSshallowat.model.ShallowWater.fit_iops_depth_bottom` and
+taken at ``chl_ref`` in :class:`~GRSshallowat.image.PixelInversion`.
+``sigma_model='invRrs'`` adds the relative error of the deep water
+relationship (about 7 %) in quadrature to ``sigma_rel``.
+
+**Inputs of GRS (Sentinel-2, Landsat).** :func:`~GRSshallowat.image.open_grs_l2a`
+opens a GRS L2A (Zarr or netCDF) in the same layout: Rrs of B1-B5, the GRS
+``mask`` and an optional ``BRDFg`` threshold, angles in the invRrs
+convention, and ``Rrs_nir`` / ``Rrs_swir`` as offset priors. Use GRS >=
+3.1.1 (sunglint fix). The dataset carries ``srf_sensor``, so that
+:func:`~GRSshallowat.image.invert_image` integrates the model on the
+tabulated responses of the sensor (:func:`~GRSshallowat.image.load_srf`,
+:meth:`Bands.from_srf <GRSshallowat.image.Bands.from_srf>`) instead of
+Gaussians.
+
+.. code-block:: python
+
+   from GRSshallowat.image import invert_image, open_grs_l2a
+
+   s2 = open_grs_l2a('S2B_..._GRS.zarr', bbox=bbox, glint_max=0.02)
+   res = invert_image(s2, endmembers, solver='lm', fixed_iops=iops,
+                      offset=True, offset_prior='Rrs_swir', offset_sd=5e-4)
+
+**Several scenes, empirical uncertainty.** :mod:`GRSshallowat.fusion`
+harmonizes scenes to a common band set and computes per-pixel statistics of
+the fused reflectance; over the clearly deep water,
+:func:`~GRSshallowat.fusion.repeatability_sigma` gives the spread of the
+scenes per band, to pass as ``sigma_band``.
+
+**Band integration.** :class:`~GRSshallowat.image.Bands` integrates the
+model over Gaussian spectral responses. With ``Bands(center, fwhm,
+sza=...)`` (or ``irradiance=``), the integration is weighted by the
+downwelling irradiance, :math:`\int R_{rs} E_d S_k / \int E_d S_k`, as the
+band reflectance of a sensor and the band integration of invRrs are. The
+effect is small for the hyperspectral bands of EnMAP and PRISMA and up to
+about 1 % on the wide bands of Sentinel-2; pass the weighted bands to
+:func:`~GRSshallowat.image.invert_image` with ``bands=``.
 
 The quality of each pixel is written, as in GRS and GRSl2bgen, in the
 ``uint32`` bit field ``flags_shallowat`` (:mod:`GRSshallowat.flags`), with

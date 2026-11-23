@@ -21,6 +21,73 @@ and the project follows [Semantic Versioning](https://semver.org/).
   variable names in `invert_image`; results `offset` and `offset_sd`.
   `MultiDateInversion` and `invert_image_multi`: one offset per date, priors
   per date (`date_kw`). Without the option, the results are unchanged.
+- Tabulated spectral responses: `load_srf(sensor)` (S2A/S2B MSI, Landsat
+  8/9 OLI, S3A/S3B OLCI, 1 nm; S2C uses S2A with a warning; table of aqua3cs
+  bundled as `data/srf_multispectral.nc`) and `Bands.from_srf(srf, bands)`,
+  with the irradiance weighting of `Bands`.
+- `open_grs_l2a`: GRS L2A of Sentinel-2 / Landsat (Zarr via grstbx, netCDF
+  or Dataset) in the layout of `open_hgrs_enmap` (Rrs B1-B5, mask, glint
+  threshold, angles in the invRrs convention, `Rrs_nir` / `Rrs_swir`
+  residuals, attribute `srf_sensor`); `grs_sensor`, `bands_of`.
+  `invert_image` and `invert_image_multi` now build their default bands with
+  `bands_of`: tabulated responses for datasets with `srf_sensor`, Gaussians
+  of `fwhm` otherwise (unchanged for the hyperspectral readers).
+- `GRSshallowat.fusion` (from the ACTIUM fusion notebooks): `band_matrix`,
+  `harmonize`, `common_bands`, `stack`, `fusion_stats`, `repeatability`,
+  `fused_input`, `outlier_scenes`, and `repeatability_sigma` (spread of the
+  scenes per band as `sigma_band`).
+- ROADMAP section 0: status of the work packages and next steps.
+- Chl-dependent phytoplankton absorption of Bricaud et al. (1998),
+  `species='B98'`: `phyto_absorption(wl, 'B98', chl=...)`
+  ($a^*_{phy} = A_\phi\,\mathrm{Chl}^{E_\phi-1}$, coefficients of
+  `invRrs.forward.bricaud1998_aphy_coef`), exact in `iop_model` and
+  `fit_iops_depth_bottom`; in `PixelInversion` (model linear in Chl) the
+  shape is taken at `chl_ref` (default 1 mg m-3). Bricaud1995, still the
+  default, corresponds to Chl about 17 and underestimates oligotrophic
+  absorption up to an order of magnitude.
+- Model error in the weights: `PixelInversion(sigma_model=...)`, a relative
+  error added in quadrature to `sigma_rel`; `'invRrs'` takes the error of
+  the deep water relationship at the geometry (`DeepWater.rmse_rel`, rmse of
+  $\ln R_{rs}$, about 0.07, models `*_fd` only). Conservative over a bright
+  shallow bottom. Off by default.
+- Irradiance-weighted band integration: `Bands(center, fwhm, sza=...)`
+  weights the Gaussian responses by the smooth downwelling irradiance of
+  invRrs (`invRrs.forward.smooth_downwelling_irradiance`), or by
+  `irradiance=` (array on `wl_hr` or function of the wavelength), as the
+  band integration of invRrs ($\int R_{rs} E_d S / \int E_d S$). Off by
+  default; small for EnMAP/PRISMA, up to about 1 % on the wide bands of
+  Sentinel-2.
+- `open_hgrs_enmap(masks=True)`: the `water_mask` and `cloud_mask` of
+  hGRS >= 1.2 are read and applied (Rrs NaN outside the water and on
+  clouds); products of hGRS 1.1.x (no mask) are unchanged.
+  `invert_image_multi` warns when the dates come from different
+  `hgrs_version`.
+- ROADMAP section 3bis: findings of invRrs, hGRS, GRS, grstbx, GRSl2bgen,
+  radcalnet_oc and aqua3cs since 2026-10-25 (reprocessing needed, Rrs
+  uncertainty numbers, SRF sources, O2-A band, Chl-dependent $a^*_{phy}$,
+  Raman, validation data).
+
+### Changed
+- **Default deep-water model `poly2_fd`** (was `grow_pow`) in `DeepWater`
+  and `ShallowWater`: invRrs 1.4.0 documents that `grow_pow` includes the
+  atmospheric transmittance of its simulations (spectral bias of about -12 %
+  at 350 nm to +7 % in the red). Results change; pass `model='grow_pow'` to
+  reproduce earlier ones. The new default needs the wavelengths: IOPs as
+  `xarray.DataArray` with a `wl` coordinate, or the `wl` argument
+  (`PixelInversion`, `fit_iops_depth_bottom` and the image functions pass
+  their own).
+- invRrs (after 1.4.0, 3d987e7) refitted its Ed-normalized table on five
+  imaginary refractive indices of the minerals: $c$ about 20 % lower,
+  $k_{sed}$ 0.136 → 0.145, deep-water reflectance of `poly2_fd` /
+  `grow_pow_k_fd` changed by -2 to +2 %. GRSshallowat reads the table, so
+  only docs and tests changed.
+- Tests: `model='grow_pow'` pinned where they check its coefficients, `wl`
+  passed with numpy IOPs; the bias of the fit without offset is tested as a
+  factor on Chl rather than a direction.
+
+## [0.5.0] - 2026-11-20
+
+### Added
 - Deep water relationships of invRrs fitted on reflectances normalized by the
   downwelling irradiance, with an illumination term $(1 + c f_d)$:
   `DeepWater(model='poly2_fd')` (polynomial of $u = b_b/(a+b_b)$) and

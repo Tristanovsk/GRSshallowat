@@ -15,4 +15,5 @@ The pure water optical properties are provided by
    GRSshallowat.model
    GRSshallowat.bottom
    GRSshallowat.image
+   GRSshallowat.fusion
    GRSshallowat.flags

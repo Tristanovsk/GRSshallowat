@@ -53,7 +53,7 @@ def test_forward_band_integration(inversion):
     hr = inversion.bands.wl_hr
     a, bb = sw.iop_model(hr, chl=2., ag440=0.2, bbp550=0.03, salinity=m.salinity, Twater=m.Twater)
     rho = 0.6 * inversion.mix.rho[0] + 0.4 * inversion.mix.rho[1]
-    ref = inversion.bands.integrate(m.Rrs(np.asarray(a), np.asarray(bb), rho, 2.))
+    ref = inversion.bands.integrate(m.Rrs(np.asarray(a), np.asarray(bb), rho, 2., wl=hr))
     np.testing.assert_allclose(inversion.forward(x), ref, rtol=1e-10)
 
 
@@ -591,8 +591,8 @@ def test_offset_recovered(endmembers, x):
         assert r['depth'] == pytest.approx(x[3], rel=0.01)
     # the fitted spectrum includes the offset
     np.testing.assert_allclose(r['Rrs'], R, atol=2e-5)
-    # without the offset fitted, the IOPs absorb it
-    assert ref.fit(R)['chl'] > 3.
+    # without the offset fitted, the IOPs absorb it: chl biased by more than a factor of 2
+    assert abs(np.log10(ref.fit(R)['chl'])) > np.log10(2.)
 
 
 def test_offset_prior(endmembers):
@@ -676,3 +676,189 @@ def test_multi_date_offset(endmembers):
                              date_kw=[dict(offset_prior='swir', offset_sd=2e-4)] * 2)
     np.testing.assert_allclose(out.offset.values[:, 0, 0], off, atol=3e-5)
     assert out.attrs['offset'] == 1 and out.offset.dims == ('date', 'y', 'x')
+
+
+# ---------------------------------------------------------------- irradiance-weighted bands, hGRS masks
+def test_bands_irradiance_weighting():
+    from invRrs.forward import smooth_downwelling_irradiance
+    S2_LIKE = np.array([443., 490., 560., 665.]), np.array([20., 65., 35., 30.])
+    b0, b1 = Bands(*S2_LIKE), Bands(*S2_LIKE, sza=30.)
+    np.testing.assert_allclose(b1.matrix.sum(axis=1), 1.)
+    # a flat reflectance is unchanged by the weighting
+    np.testing.assert_allclose(b1.integrate(np.ones_like(b1.wl_hr)), 1.)
+    # same as the explicit irradiance, as array or function
+    E = smooth_downwelling_irradiance(b1.wl_hr, 30.)
+    np.testing.assert_allclose(Bands(*S2_LIKE, irradiance=E).matrix, b1.matrix)
+    np.testing.assert_allclose(Bands(*S2_LIKE, irradiance=lambda w: smooth_downwelling_irradiance(w, 30.)).matrix,
+                               b1.matrix)
+    # sloped reflectance: weighting changes the wide band by a small amount only
+    R = np.exp(-0.01 * (b0.wl_hr - 400.))
+    rel = b1.integrate(R) / b0.integrate(R) - 1
+    assert np.all(np.abs(rel) < 0.02) and np.abs(rel[1]) > 1e-4
+    # selection keeps the weighting
+    np.testing.assert_allclose(b1.sel([490.]).matrix[0][b1.sel([490.]).matrix[0] > 0].sum(), 1.)
+    assert b1.sel([490.]).sza == 30.
+    with pytest.raises(ValueError):
+        Bands(*S2_LIKE, irradiance=np.ones(3))
+
+
+def _fake_hgrs(tmp_path, version, with_masks=True):
+    wl = np.arange(420., 751., 10.)
+    ny, nx = 4, 5
+    R = np.full((wl.size, ny, nx), 2e-3)
+    ds = xr.Dataset({'Rrs': (('wl', 'y', 'x'), R)},
+                    coords={'wl': wl, 'y': np.arange(ny)[::-1] * 30., 'x': np.arange(nx) * 30.},
+                    attrs={'hgrs_version': version, 'L1C_product_name': 'ENMAP_TEST'})
+    if with_masks:
+        water = np.ones((ny, nx), bool)
+        water[0, 0] = False
+        cloud = np.zeros((ny, nx), bool)
+        cloud[1, 1] = True
+        ds['water_mask'] = (('y', 'x'), water)
+        ds['cloud_mask'] = (('y', 'x'), cloud)
+    f = tmp_path / 'l2a_{}.nc'.format(version)
+    ds.to_netcdf(f)
+    corner = ''.join('<{0}>{{}}</{0}>'.format(k) for k in
+                     ('upper_left', 'upper_right', 'lower_left', 'lower_right', 'center'))
+    bands = ''.join('<bandID><wavelengthCenterOfBand>{}</wavelengthCenterOfBand><FWHMOfBand>7.5</FWHMOfBand>'
+                    '</bandID>'.format(w) for w in wl)
+    xml = ('<root>{}<sunElevationAngle>{}</sunElevationAngle><sunAzimuthAngle>{}</sunAzimuthAngle>'
+           '<viewingZenithAngle>{}</viewingZenithAngle><viewingAzimuthAngle>{}</viewingAzimuthAngle></root>').format(
+        bands, corner.format(*[60.] * 5), corner.format(*[150.] * 5), corner.format(*[10.] * 5),
+        corner.format(*[100.] * 5))
+    m = tmp_path / 'meta_{}.xml'.format(version)
+    m.write_text(xml)
+    return f, m
+
+
+def test_open_hgrs_enmap_masks(tmp_path):
+    from GRSshallowat.image import open_hgrs_enmap
+    f, m = _fake_hgrs(tmp_path, '2.1.0')
+    ds = open_hgrs_enmap(f, metadata=m)
+    assert ds.attrs['hgrs_version'] == '2.1.0'
+    assert 'water_mask' in ds and 'cloud_mask' in ds
+    valid = np.isfinite(ds.Rrs.isel(wl=0)).values
+    assert not valid[0, 0] and not valid[1, 1] and valid.sum() == valid.size - 2
+    assert np.isfinite(open_hgrs_enmap(f, metadata=m, masks=False).Rrs).all()
+    # hGRS 1.1.x: no mask in the product, nothing changed
+    f1, m1 = _fake_hgrs(tmp_path, '1.1.2', with_masks=False)
+    ds1 = open_hgrs_enmap(f1, metadata=m1)
+    assert 'water_mask' not in ds1 and np.isfinite(ds1.Rrs).all()
+
+
+def test_invert_image_multi_warns_mixed_hgrs_versions(tmp_path, endmembers):
+    from GRSshallowat.image import invert_image_multi, open_hgrs_enmap
+    dss = [open_hgrs_enmap(*_fake_hgrs(tmp_path, v), bbox=(0., 60., 30., 90.)) for v in ('1.1.2', '2.1.0')]
+    with pytest.warns(UserWarning, match='different hGRS versions'):
+        invert_image_multi(dss, endmembers, n_jobs=1)
+
+
+def test_sigma_model_and_b98(endmembers):
+    kw = dict(sza=20., vza=28., azi=134.)
+    p0 = PixelInversion(Bands(CENTER, FWHM), endmembers, **kw)
+    p1 = PixelInversion(Bands(CENTER, FWHM), endmembers, sigma_model='invRrs', **kw)
+    R = np.full(len(CENTER), 5e-3)
+    s0, s1 = p0.sigma(R), p1.sigma(R)
+    expect = np.sqrt(3e-4 ** 2 + (0.05 ** 2 + p1.model.deep.rmse_rel ** 2) * R ** 2)
+    np.testing.assert_allclose(s1, expect)
+    assert np.all(s1 > s0)
+    with pytest.raises(ValueError):
+        PixelInversion(Bands(CENTER, FWHM), endmembers, sigma_model='invRrs', model='grow_pow', **kw)
+    # B98 linearized at chl_ref: retrieval of a spectrum simulated with the same shape
+    p = PixelInversion(Bands(CENTER, FWHM), endmembers, species='B98', chl_ref=0.5, **kw)
+    x = np.r_[np.log10([0.5, 0.05, 0.005]), 3., 0.6, 0.4]
+    r = p.fit(p.forward(x))
+    assert r['depth'] == pytest.approx(3., rel=0.02) and r['chl'] == pytest.approx(0.5, rel=0.05)
+
+
+# ---------------------------------------------------------------- tabulated responses, GRS L2A reader
+def test_bands_from_srf():
+    from GRSshallowat.image import load_srf
+    srf = load_srf('S2A')
+    b = Bands.from_srf(srf, bands=['B1', 'B2', 'B3', 'B4', 'B5'])
+    assert b.srf_names == ['B1', 'B2', 'B3', 'B4', 'B5']
+    np.testing.assert_allclose(b.matrix.sum(axis=1), 1.)
+    np.testing.assert_allclose(b.integrate(np.ones_like(b.wl_hr)), 1.)
+    np.testing.assert_allclose(b.center, srf.center.values[:5])
+    # B2 is the widest of B1-B5; equivalent widths in the expected range
+    assert b.fwhm.argmax() == 1 and 35. < b.fwhm[1] < 70.
+    # same bands selected by approximate centres; selection keeps the responses
+    b2 = Bands.from_srf(srf, bands=[443, 490, 560, 665, 705])
+    np.testing.assert_allclose(b2.matrix, b.matrix)
+    s = b.sel([560.])
+    assert s.srf_names == ['B3']
+    np.testing.assert_allclose(s.matrix[0], b.matrix[2])
+    # irradiance weighting
+    bw = Bands.from_srf(srf, bands=['B2'], sza=30.)
+    assert not np.allclose(bw.matrix, Bands.from_srf(srf, bands=['B2']).matrix)
+    with pytest.warns(UserWarning, match='Sentinel-2C'):
+        load_srf('S2C')
+    with pytest.raises(ValueError):
+        load_srf('S9')
+
+
+def test_grs_sensor():
+    from GRSshallowat.image import grs_sensor
+    assert grs_sensor({'satellite': 'S2B'}) == 'S2B'
+    assert grs_sensor({'platform': 'Sentinel-2C'}) == 'S2C'
+    assert grs_sensor({'satellite': 'LANDSAT_9'}) == 'L9'
+    assert grs_sensor({}) is None
+
+
+def _fake_grs(ny=3, nx=4):
+    wl = np.array([443., 490., 560., 665., 705., 740., 783., 842., 865., 1610., 2190.])
+    R = np.full((wl.size, ny, nx), 2e-3)
+    mask = np.zeros((ny, nx), int)
+    mask[0, 0] = 1
+    ds = xr.Dataset({'Rrs': (('wl', 'y', 'x'), R), 'mask': (('y', 'x'), mask),
+                     'sza': (('y', 'x'), np.full((ny, nx), 30.)), 'vza': (('y', 'x'), np.full((ny, nx), 5.)),
+                     'raa': (('y', 'x'), np.full((ny, nx), 90.)),
+                     'BRDFg': (('y', 'x'), np.full((ny, nx), 0.01)),
+                     'aot550': (('y', 'x'), np.full((ny, nx), 0.1))},
+                    coords={'wl': wl, 'y': np.arange(ny)[::-1] * 20., 'x': np.arange(nx) * 20.},
+                    attrs={'satellite': 'S2B'})
+    ds['vza'][1, 1] = np.nan
+    ds['BRDFg'][2, 3] = 0.2
+    return ds
+
+
+def test_open_grs_l2a():
+    from GRSshallowat.image import open_grs_l2a, bands_of
+    ds = open_grs_l2a(_fake_grs(), glint_max=0.05)
+    assert list(ds.wl.values) == [443., 490., 560., 665., 705.]
+    assert ds.attrs['srf_sensor'] == 'S2B'
+    assert np.isnan(ds.Rrs[0, 0, 0]) and np.isnan(ds.Rrs[0, 2, 3]) and np.isfinite(ds.Rrs[0, 1, 1])
+    assert np.isfinite(ds.vza).all() and 'Rrs_swir' in ds and 'Rrs_nir' in ds
+    assert float(ds.Rrs_swir[1, 1]) == pytest.approx(2e-3)
+    np.testing.assert_allclose(ds.azi, relative_azimuth(0., 90.))
+    b = bands_of(ds)
+    assert b.srf_names == ['B1', 'B2', 'B3', 'B4', 'B5']
+    # subset
+    sub = open_grs_l2a(_fake_grs(), bbox=(0., 0., 20., 20.))
+    assert sub.sizes['x'] == 2 and sub.sizes['y'] == 2
+    with pytest.raises(ValueError):
+        open_grs_l2a(_fake_grs().assign_attrs(satellite='unknown'))
+
+
+# ---------------------------------------------------------------- fusion
+def test_fusion_stats_and_repeatability():
+    from GRSshallowat import fusion
+    wl = np.array([450., 500., 550.])
+    rng = np.random.default_rng(0)
+    base = np.full((3, 4, 5), 3e-3)
+    scenes = {}
+    for k, off in zip(('a', 'b', 'c'), (0., 2e-4, -2e-4)):
+        scenes[k] = xr.Dataset({'Rrs': (('wl', 'y', 'x'), base + off + 1e-5 * rng.standard_normal(base.shape))},
+                               coords={'wl': wl, 'y': np.arange(4.), 'x': np.arange(5.)}).assign_coords(
+            fwhm=('wl', [8., 8., 8.]))
+    S = fusion.stack(scenes)
+    st = fusion.fusion_stats(S)
+    np.testing.assert_allclose(st.Rrs_median, 3e-3, atol=3e-5)
+    assert float(st.n_scenes.min()) == 3
+    sig = fusion.repeatability_sigma(st, np.ones((4, 5), bool))
+    np.testing.assert_allclose(sig, 2e-4, rtol=0.1)
+    # harmonization to broader bands keeps a flat spectrum
+    h = fusion.harmonize(scenes['a'], [500.], [20.])
+    np.testing.assert_allclose(h.Rrs.isel(wl=0), scenes['a'].Rrs.sel(wl=500.), atol=2e-4)
+    W = fusion.band_matrix(wl, [8., 8., 8.], wl, [8., 8., 8.])
+    np.testing.assert_allclose(W, np.eye(3))

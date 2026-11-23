@@ -23,6 +23,7 @@ import re
 import xml.etree.ElementTree as ET
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+import warnings
 
 import numpy as np
 import xarray as xr
@@ -47,26 +48,105 @@ class Bands:
     shallow bottom (EnMAP, FWHM 6-9 nm): the model is integrated over the
     bands.
 
+    Optionally, the integration is weighted by the downwelling irradiance,
+    :math:`R_k = \int R\, E_d S_k\, d\lambda / \int E_d S_k\, d\lambda`, as
+    the band reflectance of a sensor is (and as in
+    :py:meth:`invRrs.forward.ForwardModel.band_integrate`): `irradiance` on
+    :attr:`wl_hr`, or `sza` for the spectrally smooth irradiance of invRrs
+    (:py:func:`invRrs.forward.smooth_downwelling_irradiance`, extraterrestrial
+    TSIS-1 irradiance smoothed over 10 nm times the Rayleigh transmittance).
+    The weighting matters for wide bands (Sentinel-2: up to 1 % at 490 nm in
+    invRrs), little for the 6-12 nm bands of EnMAP and PRISMA. Only
+    reflectances are integrated, never IOPs.
+
     :param center: central wavelengths of the bands (nm)
     :param fwhm: full widths at half maximum (nm)
     :param step: step of the fine grid (nm)
     :param n_sigma: truncation of the Gaussian responses (standard deviations)
+    :param sza: sun zenith angle (deg) of the irradiance weighting (smooth
+        irradiance of invRrs); None: no weighting unless `irradiance` is given
+    :param irradiance: downwelling irradiance on :attr:`wl_hr` (any unit),
+        or a function of the wavelength (nm); overrides `sza`
     '''
 
-    def __init__(self, center, fwhm, step=1., n_sigma=3.):
+    def __init__(self, center, fwhm, step=1., n_sigma=3., sza=None, irradiance=None):
         self.center = np.asarray(center, dtype=float)
         self.fwhm = np.broadcast_to(np.asarray(fwhm, dtype=float), self.center.shape).copy()
+        self.step, self.n_sigma, self.sza = step, n_sigma, sza
         s = self.fwhm * FWHM_TO_SIGMA
         lo = np.floor((self.center - n_sigma * s).min())
         hi = np.ceil((self.center + n_sigma * s).max())
         self.wl_hr = np.arange(lo, hi + step / 2, step)
         d = (self.wl_hr[None] - self.center[:, None]) / s[:, None]
         w = np.where(np.abs(d) <= n_sigma, np.exp(-0.5 * d ** 2), 0.)
+        self.srf_names = None
+        self._set_matrix(w, sza, irradiance)
+
+    def _set_matrix(self, w, sza, irradiance):
+        # band weights on wl_hr from the responses `w` (band, wl_hr), optionally weighted by the irradiance
+        self._response = w
+        if irradiance is None and sza is not None:
+            from invRrs.forward import smooth_downwelling_irradiance
+            irradiance = smooth_downwelling_irradiance(self.wl_hr, sza)
+        elif callable(irradiance):
+            irradiance = irradiance(self.wl_hr)
+        if irradiance is not None:
+            irradiance = np.asarray(irradiance, dtype=float)
+            if irradiance.shape != self.wl_hr.shape:
+                raise ValueError('irradiance must be given on wl_hr ({} values), got shape {}'.format(
+                    self.wl_hr.size, irradiance.shape))
+            w = w * irradiance[None]
+        self.irradiance = irradiance
         self.matrix = w / w.sum(axis=1, keepdims=True)
         # columns of the non-zero weights of each band (compiled band integration)
         nz = self.matrix > 0
         self.lo = nz.argmax(axis=1)
         self.hi = nz.shape[1] - nz[:, ::-1].argmax(axis=1)
+
+    @classmethod
+    def from_srf(cls, srf, bands=None, step=1., threshold=1e-3, sza=None, irradiance=None):
+        r'''
+        Bands from tabulated relative spectral responses (multispectral
+        sensors: the responses of Sentinel-2 and Landsat are far from
+        Gaussian, B2 of MSI is 66 nm wide).
+
+        :param srf: ``xarray.DataArray`` (band, wl) of the responses, e.g.
+            :func:`load_srf`; a coordinate `center` (band) gives the band
+            centres, else the response-weighted mean wavelength is used
+        :param bands: names (coordinate `band`) or approximate centres (nm)
+            of the bands kept, in the order of the spectra; None: all
+        :param step: step of the fine grid (nm)
+        :param threshold: responses below `threshold` x their maximum are
+            set to zero (support of the band)
+        :param sza, irradiance: irradiance weighting, as in :class:`Bands`
+        '''
+        srf = srf.transpose('band', 'wl')
+        if bands is not None:
+            idx = []
+            for b in bands:
+                if isinstance(b, str):
+                    idx.append(int(np.flatnonzero(srf['band'].values.astype(str) == b)[0]))
+                else:
+                    c = srf['center'].values if 'center' in srf.coords else (srf.wl * srf).sum('wl') / srf.sum('wl')
+                    idx.append(int(np.abs(np.asarray(c, float) - float(b)).argmin()))
+            srf = srf.isel(band=idx)
+        r = np.clip(np.nan_to_num(srf.values.astype(float)), 0., None)
+        r = np.where(r >= threshold * r.max(axis=1, keepdims=True), r, 0.)
+        wl = srf.wl.values.astype(float)
+        support = wl[(r > 0).any(axis=0)]
+        self = cls.__new__(cls)
+        self.step, self.n_sigma, self.sza = step, None, sza
+        self.wl_hr = np.arange(np.floor(support.min()), np.ceil(support.max()) + step / 2, step)
+        w = np.array([np.interp(self.wl_hr, wl, ri, left=0., right=0.) for ri in r])
+        if 'center' in srf.coords:
+            self.center = srf['center'].values.astype(float)
+        else:
+            self.center = (w * self.wl_hr).sum(axis=1) / w.sum(axis=1)
+        #: equivalent width (nm): integral of the response over its maximum
+        self.fwhm = w.sum(axis=1) * step / w.max(axis=1)
+        self.srf_names = [str(n) for n in srf['band'].values]
+        self._set_matrix(w, sza, irradiance)
+        return self
 
     def __len__(self):
         return len(self.center)
@@ -82,7 +162,54 @@ class Bands:
         Bands nearest to the wavelengths `wl`.
         '''
         idx = np.abs(self.center[None] - np.atleast_1d(wl)[:, None]).argmin(axis=1)
-        return Bands(self.center[idx], self.fwhm[idx], step=np.diff(self.wl_hr[:2])[0])
+        if self.srf_names is not None:
+            # tabulated responses: same fine grid, rows of the selected bands
+            b = Bands.__new__(Bands)
+            b.step, b.n_sigma, b.sza, b.wl_hr = self.step, None, self.sza, self.wl_hr
+            b.center, b.fwhm = self.center[idx], self.fwhm[idx]
+            b.srf_names = [self.srf_names[i] for i in idx]
+            b._set_matrix(self._response[idx], None, self.irradiance)
+            return b
+        b = Bands(self.center[idx], self.fwhm[idx], step=self.step, n_sigma=self.n_sigma, sza=self.sza)
+        if self.irradiance is not None and self.sza is None:
+            # same irradiance on the fine grid of the selected bands
+            b = Bands(b.center, b.fwhm, step=self.step, n_sigma=self.n_sigma,
+                      irradiance=np.interp(b.wl_hr, self.wl_hr, self.irradiance))
+        return b
+
+
+#: sensors of the bundled response table (data/srf_multispectral.nc) and their names in it
+SRF_SENSORS = {'S2A': 'S2A_MSI', 'S2B': 'S2B_MSI', 'S2C': 'S2A_MSI', 'L8': 'L8_OLI', 'L9': 'L9_OLI',
+               'S3A': 'S3A_OLCI', 'S3B': 'S3B_OLCI'}
+
+
+def load_srf(sensor):
+    '''
+    Relative spectral responses of the bands of a multispectral sensor,
+    340-1000 nm every 1 nm, normalized to a maximum of 1: Sentinel-2A/2B MSI
+    (ESA, COPE-GSEG-EOPG-TN-15-0007), Landsat 8 OLI and 9 OLI-2 (USGS Ball
+    RSR), Sentinel-3A/3B OLCI (6SV); table of aqua3cs
+    (``scripts/make_srf_table.py``). Sentinel-2C is not in the ESA table:
+    the responses of S2A are used, with a warning.
+
+    :param sensor: 'S2A', 'S2B', 'S2C', 'L8', 'L9', 'S3A' or 'S3B'
+    :return: ``xarray.DataArray`` (band, wl) with the coordinates `band`
+        (band names) and `center` (nm), for :meth:`Bands.from_srf`
+    '''
+    if sensor not in SRF_SENSORS:
+        raise ValueError('sensor must be one of {}, got {!r}'.format(list(SRF_SENSORS), sensor))
+    if sensor == 'S2C':
+        warnings.warn('no spectral responses of Sentinel-2C in the table: those of Sentinel-2A are used',
+                      stacklevel=2)
+    key = SRF_SENSORS[sensor]
+    with xr.open_dataset(Path(__file__).parent / 'data' / 'srf_multispectral.nc') as ds:
+        dim = 'band_' + key
+        out = xr.DataArray(ds['rsr_' + key].values, dims=('band', 'wl'),
+                           coords={'band': [str(n) for n in ds['name_' + key].values],
+                                   'center': ('band', ds['centre_' + key].values.astype(float)),
+                                   'wl': ds.wl.values}, name='srf')
+        out.attrs.update({'sensor': sensor, 'source': 'aqua3cs srf_multispectral.nc ({})'.format(dim)})
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -158,7 +285,7 @@ def find_enmap_metadata(l2a_file, product_name=None):
         product_name, l2a_file))
 
 
-def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None):
+def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None, masks=True):
     r'''
     Open an hGRS L2A product of EnMAP with what the retrieval needs.
 
@@ -172,9 +299,17 @@ def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None):
     :param metadata: METADATA.XML of the L1C product (searched if None)
     :param wl_range: (min, max) wavelengths kept (nm)
     :param bbox: (xmin, ymin, xmax, ymax) subset in the CRS of the product
+    :param masks: apply the masks of hGRS >= 1.2, `water_mask` (True on
+        water) and `cloud_mask` (True on clouds): `Rrs` set to NaN outside
+        the water or on clouds, so that :func:`invert_image` skips these
+        pixels. Products of hGRS 1.1.x have no mask (non-water pixels are
+        already NaN).
     :return: ``xarray.Dataset`` with `Rrs` (wl, y, x), the coordinate `fwhm`
         (wl) and `sza`, `vza`, `azi` (y, x; azi in the convention of invRrs,
-        :func:`relative_azimuth`)
+        :func:`relative_azimuth`), the masks of the product if any, and the
+        attributes of the L2A (among them `hgrs_version`: do not mix
+        versions in a multi-date retrieval, the reflectance of hGRS changed
+        between them, e.g. -7 % at 418 nm from 1.1.2 to 1.2.0)
     '''
     if metadata is None:
         metadata = find_enmap_metadata(l2a_file)
@@ -191,6 +326,16 @@ def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None):
          'azi': (('y', 'x'), azi, {'units': 'deg', 'description':
                                    'relative azimuth, 180 deg in the backscattering direction (invRrs)'})},
         coords={'fwhm': ('wl', fwhm, {'units': 'nm'})}, attrs=dict(ds.attrs))
+    mask_names = [k for k in ('water_mask', 'cloud_mask') if k in ds]
+    for k in mask_names:
+        out[k] = ds[k].astype(bool)
+    if masks and mask_names:
+        keep = xr.ones_like(out.sza, dtype=bool)
+        if 'water_mask' in out:
+            keep = keep & out.water_mask
+        if 'cloud_mask' in out:
+            keep = keep & ~out.cloud_mask
+        out['Rrs'] = out.Rrs.where(keep)
     if 'spatial_ref' in ds.coords:
         out = out.assign_coords(spatial_ref=ds.spatial_ref)
     out = out.sel(wl=slice(*wl_range))
@@ -200,6 +345,124 @@ def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None):
         out = out.sel(x=slice(xmin, xmax), y=ysl)
     out.attrs['metadata'] = str(metadata)
     return out
+
+
+# ---------------------------------------------------------------------------
+# GRS (Sentinel-2, Landsat)
+
+#: bands of the GRS L2A of Sentinel-2 that reach the bottom (nm): B1-B5
+S2_SHALLOW_BANDS = (443, 490, 560, 665, 705)
+
+
+def grs_sensor(attrs):
+    '''
+    Sensor of a GRS product for :func:`load_srf` ('S2A', 'S2B', 'S2C',
+    'L8', 'L9') from its attributes (`satellite`, `platform`, `mission`,
+    `sensor`), e.g. 'S2B', 'Sentinel-2B', 'LANDSAT_9'; None if not found.
+    '''
+    for key in ('satellite', 'platform', 'mission', 'sensor'):
+        v = str(attrs.get(key, '')).upper().replace('-', '').replace('_', '').replace(' ', '')
+        m = re.search(r'(?:S|SENTINEL)2([ABC])', v)
+        if m:
+            return 'S2' + m.group(1)
+        m = re.search(r'(?:L|LANDSAT)([89])', v)
+        if m:
+            return 'L' + m.group(1)
+    return None
+
+
+def open_grs_l2a(source, bbox=None, bands=S2_SHALLOW_BANDS, level=0, glint_max=None, nir=865., swir=1610.,
+                 sensor=None):
+    r'''
+    Open a GRS L2A product (Sentinel-2, Landsat) with what the retrieval
+    needs, in the same layout as :func:`open_hgrs_enmap`.
+
+    - `Rrs` (wl, y, x) of `bands`, NaN where the GRS `mask` is not 0 (land,
+      cloud, shadow, ...) or where `BRDFg` > `glint_max`;
+    - `sza`, `vza` and `azi` (y, x; `azi` in the invRrs convention from the
+      GRS `raa`, :func:`relative_azimuth`), NaN filled with the scene mean;
+    - `Rrs_nir`, `Rrs_swir`: Rrs at `nir` and `swir` nm (None: not read),
+      masked as `Rrs`, the residual of the correction over black water, e.g.
+      for `offset_prior` of :class:`PixelInversion`;
+    - `BRDFg` and `aot550` if present; the coordinate `fwhm` (equivalent
+      width of the tabulated responses) and the attribute `srf_sensor`, with
+      which :func:`invert_image` integrates the model on the responses of
+      :func:`load_srf` instead of Gaussians.
+
+    Use GRS >= 3.1.1 for Sentinel-2: earlier versions removed only 0.89 of
+    the sunglint (about 2e-3 sr-1 left in the green).
+
+    :param source: path of the product (Zarr store, local or s3://, read
+        with :py:func:`grstbx.driver.open_zarr_image`; or netCDF) or an
+        ``xarray.Dataset`` already open
+    :param bbox: (xmin, ymin, xmax, ymax) subset in the CRS of the product
+    :param bands: nominal wavelengths (nm) of the bands kept
+    :param level: pyramid level of a Zarr store (0: full resolution)
+    :param glint_max: maximum `BRDFg`; None: no threshold
+    :param nir, swir: wavelengths (nm) of the residual variables, or None
+    :param sensor: sensor of the responses (:func:`load_srf`); None: from
+        the attributes (:func:`grs_sensor`)
+    :return: ``xarray.Dataset``
+    '''
+    if isinstance(source, xr.Dataset):
+        ds = source
+    elif str(source).rstrip('/').endswith('.zarr') or str(source).startswith('s3://'):
+        from grstbx.driver import open_zarr_image
+        ds = open_zarr_image(source, level=level)
+    else:
+        ds = xr.open_dataset(source)
+    if bbox is not None:
+        xmin, ymin, xmax, ymax = bbox
+        ysl = slice(ymax, ymin) if ds.y[0] > ds.y[-1] else slice(ymin, ymax)
+        ds = ds.sel(x=slice(xmin, xmax), y=ysl)
+    extra = [w for w in (nir, swir) if w is not None]
+    names = [v for v in ('Rrs', 'mask', 'sza', 'vza', 'raa', 'BRDFg', 'aot550') if v in ds]
+    ds = ds[names].sel(wl=list(bands) + extra, method='nearest').load()
+    ok = ds['mask'] == 0 if 'mask' in ds else xr.ones_like(ds.sza, dtype=bool)
+    if glint_max is not None and 'BRDFg' in ds:
+        ok = ok & (ds.BRDFg <= glint_max)
+
+    def fill(v):
+        # angles NaN outside the swath or on no-data
+        return v.fillna(float(v.mean()))
+
+    out = xr.Dataset({'Rrs': ds.Rrs.isel(wl=slice(0, len(bands))).where(ok),
+                      'sza': fill(ds.sza), 'vza': fill(ds.vza),
+                      'azi': (('y', 'x'), relative_azimuth(0., fill(ds.raa).values),
+                              {'units': 'deg', 'description':
+                               'relative azimuth, 180 deg in the backscattering direction (invRrs)'})},
+                     attrs=dict(ds.attrs))
+    for name, i in (('Rrs_nir', nir), ('Rrs_swir', swir)):
+        if i is not None:
+            out[name] = ds.Rrs.isel(wl=len(bands) + extra.index(i), drop=True).where(ok)
+    for v in ('BRDFg', 'aot550'):
+        if v in ds:
+            out[v] = ds[v]
+    sensor = sensor or grs_sensor(ds.attrs)
+    if sensor is None:
+        raise ValueError('sensor of the product not found in its attributes: give `sensor`')
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        b = Bands.from_srf(load_srf(sensor), bands=list(bands))
+    out = out.assign_coords(wl=np.asarray(bands, dtype=float),
+                            fwhm=('wl', b.fwhm, {'units': 'nm', 'description': 'equivalent width of the response'}))
+    out = out.drop_vars([c for c in out.coords if c not in ('wl', 'x', 'y', 'fwhm', 'spatial_ref')])
+    out.attrs['srf_sensor'] = sensor
+    return out
+
+
+def bands_of(ds):
+    '''
+    :class:`Bands` of a dataset of the readers: the tabulated responses of
+    its `srf_sensor` (:func:`open_grs_l2a`) if any, else Gaussians of its
+    `fwhm` (hyperspectral sensors).
+    '''
+    sensor = ds.attrs.get('srf_sensor')
+    if sensor:
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            return Bands.from_srf(load_srf(sensor), bands=ds['wl'].values)
+    return Bands(ds['wl'].values, ds['fwhm'].values)
 
 
 # ---------------------------------------------------------------------------
@@ -285,9 +548,20 @@ class PixelInversion:
     :param sigma_band: additional uncertainty per band (sr-1, array on the
         bands), added in quadrature, e.g. to down-weight bands with
         systematic errors of the atmospheric correction
+    :param sigma_model: relative error of the forward model, added in
+        quadrature to `sigma_rel`: a number, or 'invRrs' for the error of the
+        deep water relationship at the geometry (`model.deep.rmse_rel`, rmse
+        of :math:`\ln R_{rs}`, about 0.07; models '\*_fd' only). Applied to
+        the whole :math:`R_{rs}`, it is conservative over a bright shallow
+        bottom, where the water column term is small. None: 0
     :param band_bias: relative bias per band of the L2A (array on the
         bands); the spectra are divided by ``1 + band_bias`` before the fit
     :param sum_to_one: constrain the bottom fractions to sum to one
+    :param species: phytoplankton absorption (:func:`GRSshallowat.model.phyto_absorption`);
+        'B98' (Bricaud et al., 1998) is evaluated at `chl_ref`, as the
+        model is linear in Chl here: a fixed shape that suits the expected
+        concentration of the site, unlike Bricaud1995 (Chl about 17)
+    :param chl_ref: Chl-a (mg m-3) of the 'B98' specific absorption
     :param depth_starts: initial depths (m)
     :param deep_test: test the optically deep water (fit without bottom)
     :param deep_margin: added to the Akaike penalty of the bottom
@@ -337,7 +611,7 @@ class PixelInversion:
                  sigma_band=None, band_bias=None, sum_to_one=False, depth_starts=(1., 8.), deep_test=True, deep_margin=0.,
                  depth_bounds=(0.1, 30.), chl_bounds=(0.01, 100.),
                  ag440_bounds=(1e-3, 5.), bbp550_bounds=(1e-4, 1.), iop_init=(1., 0.1, 0.01), S_g=0.015, Y=1.,
-                 species='Bricaud1995', nap=False, S_nap=0.0123, anap440_bounds=(1e-4, 5.), anap_init=0.01,
+                 species='Bricaud1995', chl_ref=1., sigma_model=None, nap=False, S_nap=0.0123, anap440_bounds=(1e-4, 5.), anap_init=0.01,
                  jac='analytic', use_numba=None, solver='scipy', fixed_iops=None, fixed_iops_sd=None,
                  offset=False, offset_prior=0., offset_sd=None, offset_bounds=(-5e-3, 5e-3), **model_kw):
         self.bands = bands
@@ -355,7 +629,8 @@ class PixelInversion:
         self.rho_pi = self.mix.rho / np.pi
         aw, bbw = _pure_water(hr, self.model.Twater, self.model.salinity)
         self.aw, self.bbw = np.asarray(aw, dtype=float), np.asarray(bbw, dtype=float)
-        self.aphy = np.asarray(phyto_absorption(hr, species), dtype=float)
+        self.aphy = np.asarray(phyto_absorption(hr, species, chl=chl_ref), dtype=float)
+        self.species, self.chl_ref = species, chl_ref
         self.ag = np.exp(-S_g * (hr - 440))
         self.bbp = (550 / hr) ** Y
         self.nap = bool(nap)
@@ -369,6 +644,12 @@ class PixelInversion:
             raise ValueError('IOP spectra not defined on {:g}-{:g} nm (bands with their responses)'.format(
                 hr[0], hr[-1]))
         self.sigma_abs, self.sigma_rel = sigma_abs, sigma_rel
+        if sigma_model == 'invRrs':
+            sigma_model = self.model.deep.rmse_rel
+            if not np.isfinite(sigma_model):
+                raise ValueError("sigma_model='invRrs' needs a deep water model '*_fd' (no rmse_ln for {!r}): "
+                                 "give a number".format(self.model.deep.model))
+        self.sigma_model = 0. if sigma_model is None else float(sigma_model)
         nb = len(bands)
         self.sigma_band = np.zeros(nb) if sigma_band is None else np.broadcast_to(sigma_band, (nb,)).astype(float)
         self.band_bias = np.zeros(nb) if band_bias is None else np.broadcast_to(band_bias, (nb,)).astype(float)
@@ -537,7 +818,7 @@ class PixelInversion:
 
     def sigma(self, Rrs, valid=None):
         sb = self.sigma_band if valid is None else self.sigma_band[valid]
-        return np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel * np.abs(Rrs)) ** 2 + sb ** 2)
+        return np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel ** 2 + self.sigma_model ** 2) * Rrs ** 2 + sb ** 2)
 
     def fit(self, Rrs, iops=None, iops_sd=None, offset_prior=None, offset_sd=None):
         '''
@@ -738,7 +1019,7 @@ class PixelInversion:
         R = np.asarray(Rrs, dtype=float) / (1 + self.band_bias)
         valid = np.isfinite(R)
         sb = np.broadcast_to(self.sigma_band, R.shape)
-        sig = np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel * np.abs(R)) ** 2 + sb ** 2)
+        sig = np.sqrt(self.sigma_abs ** 2 + (self.sigma_rel ** 2 + self.sigma_model ** 2) * R ** 2 + sb ** 2)
         return np.where(valid, R / sig, 0.), np.where(valid, 1 / sig, 0.), valid
 
     def _model_arrays(self):
@@ -1084,7 +1365,7 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
         `azi` (y, x) or scalars (e.g. :func:`open_hgrs_enmap`); the pixels with
         NaN at all bands are skipped
     :param endmembers: bottom reflectances, ``xarray.DataArray`` (name, wl)
-    :param bands: :class:`Bands`; default from the coordinate `fwhm` of `ds`
+    :param bands: :class:`Bands`; default :func:`bands_of` (tabulated responses of the `srf_sensor` of `ds`, else Gaussians of its `fwhm`)
     :param n_jobs: number of processes (default: number of CPUs; 1: no
         subprocess). They are started with ``forkserver``: in a script, call
         this function under ``if __name__ == '__main__':``
@@ -1114,7 +1395,7 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     # (y, x, wl) view of the reflectance (no copy for data in memory); spectra gathered per chunk
     cube = np.asarray(ds['Rrs'].transpose('y', 'x', 'wl').values)
     if bands is None:
-        bands = Bands(ds['wl'].values, ds['fwhm'].values)
+        bands = bands_of(ds)
     ny, nx = ds.sizes['y'], ds.sizes['x']
     water = np.zeros((ny, nx), dtype=bool)
     for i in range(cube.shape[-1]):
@@ -1240,6 +1521,7 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     if 'spatial_ref' in ds.coords:
         res = res.assign_coords(spatial_ref=ds.spatial_ref)
     res.attrs.update({'sigma_abs': kw.get('sigma_abs', 3e-4), 'sigma_rel': kw.get('sigma_rel', 0.05),
+                      'sigma_model': str(kw.get('sigma_model', None)), 'species': str(kw.get('species', 'Bricaud1995')),
                       'angle_step': angle_step, 'wl_min': float(bands.center.min()),
                       'wl_max': float(bands.center.max()), 'solver': kw.get('solver', 'scipy'),
                       'fixed_iops': ', '.join(fixed_names) if fixed_names else 'none',
@@ -1276,8 +1558,8 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
     :param endmembers: bottom reflectances, ``xarray.DataArray`` (name, wl)
     :param names: names of the dates (coordinate `date` of the results)
     :param tide: tide of each date (m), added to the common depth
-    :param bands: :class:`Bands` of each date (default from the coordinate
-        `fwhm` of each dataset)
+    :param bands: :class:`Bands` of each date (default :func:`bands_of`
+        each dataset)
     :param date_kw: arguments of :class:`PixelInversion` of each date (list of
         dicts), e.g. ``sigma_band`` or ``band_bias``; with ``offset=True``,
         `offset_prior` and `offset_sd` of a date can be maps or the name of a
@@ -1313,8 +1595,13 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
     for ds in datasets[1:]:
         if ds.sizes['y'] != ny or ds.sizes['x'] != nx or not (np.allclose(ds.x, ref.x) and np.allclose(ds.y, ref.y)):
             raise ValueError('the datasets must be on the same (y, x) grid')
+    versions = {ds.attrs['hgrs_version'] for ds in datasets if 'hgrs_version' in ds.attrs}
+    if len(versions) > 1:
+        warnings.warn('datasets processed with different hGRS versions {}: their reflectances differ '
+                      '(e.g. -7 % at 418 nm from 1.1.2 to 1.2.0); reprocess them with one version'.format(
+                          sorted(versions)), stacklevel=2)
     if bands is None:
-        bands = [Bands(ds['wl'].values, ds['fwhm'].values) for ds in datasets]
+        bands = [bands_of(ds) for ds in datasets]
     cubes = [np.asarray(ds['Rrs'].transpose('y', 'x', 'wl').values) for ds in datasets]
     water = np.zeros((ny, nx), dtype=bool)
     for cube in cubes:

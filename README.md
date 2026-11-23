@@ -20,13 +20,15 @@ pure seawater and the refractive index of water.
 - **Semi-analytical shallow water model** of Lee et al. (1998, 1999): water
   column and bottom contributions, with the path elongation factors of the
   upwelling photons and refracted sun and viewing angles.
-- **Optically deep water reflectance from invRrs**: relationship of $b_b/a$
-  fitted on vector radiative transfer computations (rough surface,
-  polarization), interpolated at the sun and viewing geometry, with its fit
-  error; used above the surface (0+), or below (0-) if needed. Optionally,
-  the relationships normalized by the downwelling irradiance with an
-  illumination term (diffuse fraction of the irradiance), `model='poly2_fd'`
-  or `'grow_pow_k_fd'`.
+- **Optically deep water reflectance from invRrs**: relationships fitted on
+  vector radiative transfer computations (rough surface, polarization),
+  normalized by the downwelling irradiance with an illumination term
+  (diffuse fraction of the irradiance), `model='poly2_fd'` (default) or
+  `'grow_pow_k_fd'` (absorbing minerals); interpolated at the sun and viewing
+  geometry, with their fit error; used above the surface (0+), or below (0-)
+  if needed. The former relationship of $b_b/a$ (`model='grow_pow'`, which
+  includes the atmospheric transmittance of its simulations) is kept for
+  reproducibility.
 - **Pure seawater IOPs** corrected for temperature and salinity, from invRrs.
 - **Bottom reflectance library**: 24 spectra of sand, mud, seagrass,
   macro-algae and cyanobacteria (Moreton Bay, PANGAEA 864310), spectrally
