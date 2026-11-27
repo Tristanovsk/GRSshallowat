@@ -621,10 +621,25 @@ Columns 5-6: std(depth) over the scaled `depth_sd` (1 = calibrated).
   candidate for the ACTIUM product: the residual false bottoms (0.6 % and
   AW1) are all in the `low` class. AW5 (2.3 m, "optically deep sandy
   bottom") stays at 0.21 m.
-- **Next:** `invert_image_multi`: `deep_margin` 0 by default when the dates
-  have `band_corr` (24 only for the unwhitened fit); the confidence classes
-  of `joint_best` were set with `u_sys` (0.3 m + 0.2 H) on the unwhitened
-  `depth_sd`: check them on the stations with B; AW1: inspect the spectra
+- **Confidence classes recalibrated on B (2026-11-27,** scratchpad
+  `band_corr/calib.py`). `deep_margin` 0 by default with `band_corr` (done).
+  Random part: retrievals of single dates with the B settings, spread of
+  (H1 - H2) / sqrt(sd1² + sd2²) on 4000 pixels: 0.26 (EnMAP 06-10 vs 06-11),
+  0.53-0.64 (EnMAP vs PRISMA) against 1.3-1.65 unwhitened: the whitened
+  `depth_sd` is conservative (EnMAP σ about twice too large, errors shared by
+  the two EnMAP dates). Shared part from the stations: with `depth_sd` only
+  6/10 within 2u, consistent errors per site (AW -0.55 to -0.65 m, AR +0.4 to
+  +0.66 m); `u_sys` (0.3 m, 20 %) of `joint_best` kept: 9/10 (0.2 m: 7/10;
+  0.4 m: no `high` left; the 20 % term is not constrained by stations of
+  0.2-2.1 m). `chi2_max` 3 kept (whitened χ²ν median 0.84, 1.7 % > 3).
+  `weak_date`: all the false bottoms of the clearly deep water are flagged
+  (min gain over the dates: median -3, p99 0.2), but with the threshold of 6
+  also 5/10 shallow stations (gains 2.5-4.8): `date_gain_min` 2 by default
+  with `band_corr`. Result (B, margin 0, gain 2): high / medium / low 66 /
+  61 / 33 km² (gain 6: 60 / 45 / 55), shallow stations 4 high, 6 medium,
+  9/10 within 2u, false bottoms 0.6 % all `low`, AW1 `low`, DW1 deep.
+  `retrieval_joint3_B0.nc` reflagged with 2.
+- **Next:** AW1: inspect the spectra
   of the three dates; the lagoon (53 % shallow with B): accept as partly
   unresolved on these dates; lower `sigma_rel` for
   EnMAP until χ²ν ≈ 1; run the joint 3-scene fit with `offset=True` and
