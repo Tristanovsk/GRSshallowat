@@ -35,6 +35,15 @@ and the project follows [Semantic Versioning](https://semver.org/).
   and $\sqrt{\tau}$ recovers at most a factor 1.4 (ROADMAP 3ter): use
   `band_corr`. Not supported by `MultiDateInversion` (raises).
 
+### Changed
+- `invert_image_multi`: `deep_margin` defaults to 0 when a date has `band_corr`
+  (in `kw` or `date_kw`), 24 otherwise as before. The margin of 24 compensated the
+  false bottoms of the unwhitened joint fit; on top of the whitening it rejects real
+  bottoms (ACTIUM, PRISMA + EnMAP 06-10 + 06-11 with an offset per date and
+  `band_corr` (20, 0.9): margin 24, 4/10 shallow stations and 15.5 % of the water
+  with a bottom; margin 0, 10/10, MdAD 0.60 m, 27.8 %, false bottoms in the clearly
+  deep water 0.6 %, all of low confidence). An explicit `deep_margin` is kept.
+
 ## [0.5.0] - 2026-11-20
 
 ### Added

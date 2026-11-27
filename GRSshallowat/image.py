@@ -1720,12 +1720,17 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
     :param n_jobs, angle_step, chunk_size, progress, dtype, flag_kw: as
         :func:`invert_image`
     :param kw: arguments of :class:`PixelInversion` shared by the dates;
-        `deep_margin` 24 by default (0 for :class:`PixelInversion`): the
-        errors of the model common to the dates are absorbed by the shared
+        `deep_margin` 24 by default when no date has `band_corr` (0 for
+        :class:`PixelInversion`): with independent errors, the errors of the
+        model and of the L2A common to the dates are absorbed by the shared
         bottom, and the joint fit with the Akaike test alone finds a bottom
         in most of the optically deep water (ACTIUM, EnMAP and PRISMA: 62 %
         of the clearly deep water with margin 0, 7 % with 24, 12 % for the
-        pixels shallow in both separate retrievals)
+        pixels shallow in both separate retrievals). 0 by default when a date
+        has `band_corr` (in `kw` or `date_kw`): the whitened fit no longer
+        takes these errors for a bottom, and the margin rejects real ones
+        (ACTIUM, offset per date and `band_corr` (20, 0.9): margin 0, 0.6 %
+        false bottoms and 10/10 shallow stations; margin 24, 0 % and 4/10)
     :return: ``xarray.Dataset`` with, on (y, x): `depth`, `depth_sd`,
         `fraction` (endmember, y, x), `chi2` (joint), `chi2_deep`,
         `optically_deep`, `nfev`, `status`, `n_dates`, and on (date, y, x):
@@ -1735,11 +1740,13 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
         the number of parameters shared by the dates)
     '''
     D = len(datasets)
-    kw.setdefault('deep_margin', 24.)
     if kw.get('offset'):
         kw.setdefault('solver', 'lm')   # the joint fit is always the compiled LM; the dates must accept the offset
     names = [str(n) for n in names] if names is not None else ['date{}'.format(d) for d in range(D)]
     date_kw = [dict(d) for d in date_kw] if date_kw is not None else [{} for _ in range(D)]
+    # Akaike margin of the bottom: 24 for independent errors, 0 for the whitened fit (see kw)
+    whitened = any({**kw, **dkw}.get('band_corr') is not None for dkw in date_kw)
+    kw.setdefault('deep_margin', 0. if whitened else 24.)
     ref = datasets[0]
     ny, nx = ref.sizes['y'], ref.sizes['x']
     for ds in datasets[1:]:
