@@ -411,6 +411,15 @@ def joint_best(o, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25)
     barely sees the bottom) is classed `low` with u = sqrt(u^2 + H^2 / 4), as
     a pixel shallow in one retrieval only in `combine`.
 
+    Checked on the whitened joint fit (PRISMA + EnMAP 06-10 + 06-11, offset per
+    date, `band_corr` (20, 0.9), `deep_margin` 0, `date_gain_min` 2; 2026-11-27):
+    the Jacobian sd alone is conservative for the random part (spread of the
+    depth differences between independent dates 0.26-0.64 of the expected one),
+    but the stations need the shared term: u_sys (0.3 m, 20 %) puts 9/10
+    shallow stations within 2u (0.2 m: 7/10; 0.4 m: no `high` class left), and
+    all the false bottoms of the clearly deep water (0.6 %) are `low` through
+    `weak_date`.
+
     :return: xr.Dataset with `depth`, `depth_u` (m), `confidence` (0-3,
         CONFIDENCE_LABELS), `weak_date` (0/1)
     '''

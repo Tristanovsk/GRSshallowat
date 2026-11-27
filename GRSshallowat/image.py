@@ -1730,7 +1730,14 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
         has `band_corr` (in `kw` or `date_kw`): the whitened fit no longer
         takes these errors for a bottom, and the margin rejects real ones
         (ACTIUM, offset per date and `band_corr` (20, 0.9): margin 0, 0.6 %
-        false bottoms and 10/10 shallow stations; margin 24, 0 % and 4/10)
+        false bottoms and 10/10 shallow stations; margin 24, 0 % and 4/10).
+        The threshold of the flag `weak_date` (attribute `date_gain_min`) is
+        likewise 2 when a date has `band_corr`, twice the number of shared
+        parameters otherwise: with the whitened fit the false bottoms of the
+        clearly deep water gain at most 0.2 on their weakest date (99th
+        percentile, ACTIUM) and are all flagged with 2, while the threshold of
+        6 also flagged half of the real bottoms (stations of 0.7-1.7 m at
+        gains of 2.5-4.8); `flag_kw` overrides it
     :return: ``xarray.Dataset`` with, on (y, x): `depth`, `depth_sd`,
         `fraction` (endmember, y, x), `chi2` (joint), `chi2_deep`,
         `optically_deep`, `nfev`, `status`, `n_dates`, and on (date, y, x):
@@ -1859,7 +1866,7 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
     res.attrs.update({'angle_step': angle_step, 'solver': 'lm (multi-date)', 'date_test': int(bool(date_test)),
                       'offset': int(with_offset),
                       'deep_margin': float(kw['deep_margin']),
-                      'date_gain_min': 2. * (1 + len(em_names) - int(bool(kw.get('sum_to_one', False)))),
+                      'date_gain_min': 2. if whitened else 2. * (1 + len(em_names) - int(bool(kw.get('sum_to_one', False)))),
                       'tide': list(np.zeros(D) if tide is None else np.broadcast_to(tide, (D,)).astype(float))})
     bounds = flags.default_bounds(**kw)
     res.attrs.update({'bounds_' + p: list(b) for p, b in bounds.items()})

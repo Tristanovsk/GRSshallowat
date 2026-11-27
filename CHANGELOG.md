@@ -43,6 +43,12 @@ and the project follows [Semantic Versioning](https://semver.org/).
   `band_corr` (20, 0.9): margin 24, 4/10 shallow stations and 15.5 % of the water
   with a bottom; margin 0, 10/10, MdAD 0.60 m, 27.8 %, false bottoms in the clearly
   deep water 0.6 %, all of low confidence). An explicit `deep_margin` is kept.
+- `invert_image_multi`: threshold of the flag `weak_date` (attribute
+  `date_gain_min`) 2 when a date has `band_corr`, twice the number of shared
+  parameters (6) otherwise. Whitened ACTIUM fit: the false bottoms of the clearly
+  deep water gain at most 0.2 on their weakest date (99th percentile) and are all
+  flagged with 2; with 6, the real bottoms of 5/10 shallow stations (gains
+  2.5-4.8) were flagged too and classed `low`. `flag_kw` overrides it.
 
 ## [0.5.0] - 2026-11-20
 

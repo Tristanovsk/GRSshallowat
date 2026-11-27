@@ -1091,14 +1091,15 @@ def test_repeatability_correlation():
 
 @needs_numba
 def test_invert_image_multi_deep_margin_default(endmembers):
-    # deep_margin: 24 for independent errors, 0 when a date has band_corr, an explicit value kept
+    # deep_margin (24 / 0) and date_gain_min (6 / 2) without / with band_corr, an explicit deep_margin kept
     from GRSshallowat.image import invert_image_multi
     inv = PixelInversion(Bands(CENTER, FWHM), endmembers, sza=20., vza=28., azi=134.)
     R = inv.forward(X_TRUE)
     ds = xr.Dataset({'Rrs': (('y', 'x', 'wl'), np.broadcast_to(R, (1, 1, len(CENTER)))), 'sza': 20., 'vza': 28.,
                      'azi': 134.}, coords={'wl': CENTER, 'fwhm': ('wl', FWHM), 'y': [0.], 'x': [0.]})
-    run = lambda **kw: invert_image_multi([ds, ds], endmembers, n_jobs=1, **kw).attrs['deep_margin']
-    assert run() == 24.
-    assert run(date_kw=[{'band_corr': (20., 0.9)}, {}]) == 0.
-    assert run(band_corr=(20., 0.9)) == 0.
-    assert run(band_corr=(20., 0.9), deep_margin=10.) == 10.
+    run = lambda **kw: invert_image_multi([ds, ds], endmembers, n_jobs=1, **kw).attrs
+    assert run()['deep_margin'] == 24. and run()['date_gain_min'] == 6.
+    a = run(date_kw=[{'band_corr': (20., 0.9)}, {}])
+    assert a['deep_margin'] == 0. and a['date_gain_min'] == 2.
+    assert run(band_corr=(20., 0.9))['deep_margin'] == 0.
+    assert run(band_corr=(20., 0.9), deep_margin=10.)['deep_margin'] == 10.
