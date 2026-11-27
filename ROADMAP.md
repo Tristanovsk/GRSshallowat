@@ -397,6 +397,208 @@ optically-shallow flag (`bathymetry` of `Zsd_Lee15` never passed); OWT
 variables renamed `owt_index_invRrsWT` / `owt_dist_invRrsWT` (5ea6d09).
 trishna_tbx `io.open_grs_l2a(level=...)` reads the GRS v3 Zarr pyramid.
 
+## 3ter. Upstream findings (survey of 2026-11-27)
+
+invRrs only: `master` / `develop` unchanged since 3bis (ed34f77, 1.4.0). New
+work on three unmerged branches: `feature/fluorescence` (to 3b12a36,
+11-22), `feature/article` (to e82b774, 11-24, article figures only) and
+`research/clearest_waters` (to 947c5fd, 11-27).
+
+**OSOAA ocean capped at 25 m (clearest_waters, 67d874c).** Since 2019
+(OSOAA_profile 85a3848, `CTE_NZ_MAX` 25000 → 2500 with a 0.01 m step) every
+OSOAA_profile run is a 25 m ocean over a black bottom, whatever
+`SEA.Depth`. Fixed builds agree with HydroLight-based references (Lee et
+al. 2011) within 5-8 %; the "+134 % in the clearest waters" of the deep
+relationships was this artefact. Consequences here:
+- the training set of `poly2_fd` (DeepWater) is hardly affected (92-96 % of
+  the runs keep < 0.1 % of Ed at 25 m, at most 5.5 %): no change;
+- any OSOAA run used to check GRSshallowat in deep or clear water deeper
+  than 25 m is suspect (the deep limit of the shallow model, `optically_deep`
+  test): re-run with a fixed OSOAA_profile before using it;
+- no clear-water correction of the deep term before the S3 clear runs are
+  redone upstream. The remaining clear-water gap is in situ: water-dominated
+  points (η_w > 0.5) are underestimated by about 25 % (Valente v4, Casey
+  2020), cause open.
+
+**Correlated residuals (fluorescence, 60835a4).** invRrs
+`inverse.residual_autocorr_time` and `information_scale` =
+$\sqrt{\tau\,\chi^2_\nu}$: τ = 12-50 on HYPERNETS spectra (~1000 points),
+so $(J^TJ)^{-1}$ is too small by about τ. Taken into GRSshallowat
+(Unreleased): `tau` in every result, opt-in `sd_scale='tau'`. Checked here
+by Monte Carlo (`PixelInversion`, sand/seagrass 0.6/0.4 at 2.5 and 6 m,
+420-750 nm, $\sigma$ = 2 % Rrs, 300 draws, AR(1) errors of 2 %):
+
+| bands | correlation | std(depth) / median `depth_sd` | median τ | with $\sqrt{\tau}$ | with $\sqrt{\tau\chi^2}$ | $\chi^2_\nu$ |
+|---|---|---|---|---|---|---|
+| 51 / 111 | white | 1.0-1.1 | 1.0 | 1.0-1.1 | 1.0-1.1 | 0.98 |
+| 51 | 10 nm | 1.6-1.8 | 1.0 | 1.5-1.8 | 1.8-2.0 | 0.74 |
+| 51 | 30 nm | 1.9-2.3 | 1.0 | 1.8-2.3 | 2.8-3.6 | 0.40 |
+| 111 | 10 nm | 2.3-2.8 | 1.6 | 1.8-2.4 | 2.2-2.8 | 0.72 |
+| 111 | 30 nm | 2.9-3.7 | 2.0-2.1 | 2.0-2.7 | 3.1-4.1 | 0.40 |
+
+Columns 5-6: std(depth) over the scaled `depth_sd` (1 = calibrated).
+- With white errors `depth_sd` is calibrated.
+- With correlated errors it is 1.6-3.7 times too small, and τ of the
+  residuals after the fit hardly sees it: the parameters absorb the smooth
+  part of the error, and the residuals left oscillate (negative
+  autocorrelation from lag ~3), so the integrated time stays near 1 with
+  EnMAP/PRISMA band counts. `information_scale` is worse than nothing here,
+  because $\chi^2_\nu$ drops (0.4-0.7) as the error is absorbed. τ = 12-50 in
+  invRrs comes from ~1000 points and a misfit of the model, not of the data.
+- **Done (Unreleased): band covariance whitening**, `band_corr` of
+  `PixelInversion` / `invert_image` / `invert_image_multi` (per date, block
+  diagonal), estimated with `fusion.repeatability_correlation` and
+  `fusion.fit_band_correlation`. Same Monte Carlo with the true correlation:
+
+  | bands | correlation | std(depth) / `depth_sd` | $\chi^2_\nu$ | std(depth) at 6 m, without → with |
+  |---|---|---|---|---|
+  | 51 | 10 / 30 nm | 0.98-1.03 / 0.91-0.98 | 0.98 | 0.55 → 0.52 / 0.72 → 0.53 m |
+  | 111 | 10 / 30 nm | 1.00-1.12 / 1.03-1.04 | 0.97-0.98 | 0.62 → 0.55 / 0.81 → 0.59 m |
+
+  Misspecified (111 bands, true 30 nm): assumed 10 nm 1.25-1.28, 60 nm
+  1.15-1.18, (30 nm, 50 %) 1.30-1.35, (30 nm, 90 %) 1.04-1.07; the
+  whitened $\chi^2_\nu$ shows it (0.35-0.38 too little correlation, 1.87 too
+  much). Cost: the bottom must now beat a smooth error, so fewer 6 m
+  pixels are kept shallow (0.86-0.97 instead of 0.99-1.00 at 30 nm).
+- **`band_corr` estimated on ACTIUM (2026-11-27)**, clearly deep water of
+  the gulf (`at.clearly_deep`, 112 k pixels), deviations of each scene to
+  the per-pixel median: PRISMA 06-02, EnMAP 06-10 and 06-11 (band offsets
+  applied, common bands 446-704 nm, 32 bands, FWHM 10 nm), and the 3 S2
+  dates with >= 60 % of the gulf water valid (S2A 06-13, S2B 06-06, S2C
+  06-21). Scripts and figures:
+  scratchpad `band_corr/estimate.py`, `decompose.py`, `test_configs.py`.
+  - Raw deviations are nearly fully correlated over the whole spectrum
+    (adjacent bands 0.86-0.98, still 0.2-0.6 at 250 nm; fitted L 250-800 nm,
+    f 0.8-1, L unconstrained beyond the range): a level shift dominates.
+  - Split per scene (1e-4 sr-1): scene-wide bias spectrum, nearly flat
+    (PRISMA -11, EnMAP 06-10 +11, EnMAP 06-11 -0.3, S2 -2.6 to +5); pixel
+    part std 2.5-7.5 (hyper), 3.8-5.3 (S2), itself mostly a flat shift per
+    pixel; after removing a flat offset per pixel, std 1.7-3.9 (hyper),
+    2.3-3.5 (S2), correlated over L ≈ 18-27 nm on the hyperspectral bands
+    (adjacent, 8 nm: 0.61-0.78) and nearly independent between the S2
+    bands (0.01-0.22).
+  - Hence: the flat part is the `offset` (per pixel and date), the rest is
+    `band_corr` ≈ (20 nm, 0.9) for EnMAP/PRISMA; for S2 the offset alone
+    (not tested on S2 yet). Real IOP changes between dates are counted in the
+    deviations: an upper bound of the error of the joint fit.
+  - Single-scene fits on the native bands (`sigma_band` 5e-4 > 690 nm,
+    4000 clearly deep and 4000 EMODnet 0.3-3 m pixels):
+
+    | scene | setup | false bottoms deep (%) | χ²ν deep | τ deep | shallow kept (%) | `depth_sd` (m) | H − EMODnet median / MdAD (m) |
+    |---|---|---|---|---|---|---|---|
+    | EnMAP 06-10 | default | 58.9 | 0.34 | 2.38 | 35.8 | 0.92 | +2.73 / 2.73 |
+    | | offset | 0.1 | 0.17 | 1.16 | 21.5 | 1.08 | +2.66 / 2.66 |
+    | | corr (20, 0.9) | 13.8 | 0.34 | 2.09 | 23.0 | 0.91 | +2.39 / 2.39 |
+    | | offset + corr | 0.15 | 0.25 | 1.00 | 11.2 | 0.84 | +0.37 / 1.38 |
+    | PRISMA 06-02 | default | 43.3 | 0.71 | 1.00 | 83.9 | 0.87 | +2.52 / 2.52 |
+    | | offset | 26.9 | 0.66 | 1.00 | 56.2 | 0.81 | +1.85 / 1.88 |
+    | | corr (20, 0.9) | 19.8 | 1.24 | 1.00 | 54.5 | 0.79 | +2.12 / 2.12 |
+    | | offset + corr | 4.4 | 1.21 | 1.00 | 20.6 | 0.45 | +0.60 / 0.82 |
+
+    Offset + correlation removes the false bottoms (59 → 0.15 %, 43 →
+    4.4 %) and the +2.5-2.7 m bias against EMODnet of the depths kept, with
+    τ = 1 (the whitening matches the residual structure), but keeps only
+    11-21 % of the EMODnet < 3 m pixels as shallow (36-84 % before; how
+    many of those are turbid / optically deep is unknown). EnMAP χ²ν 0.25:
+    its `sigma` is too large (sigma_rel 5 %); PRISMA 1.2-1.9.
+- **Stations and dropped pixels (2026-11-27,** scratchpad `band_corr/stations.py`,
+  `dropped.py`, `prior.py`). 12 stations with a field depth (9 distinct
+  pixels; the Optosky depths are not independent of the sheet / best
+  estimate). Free offset + corr (20, 0.9) vs default: both deep stations
+  (AW1 20 m, DW1 16.7 m) deep in every scene (default: false bottoms at
+  3.7-8.5 m on PRISMA and EnMAP 06-11); shallow stations kept 9/10 (AR1,
+  1.7 m, Arachtos mouth, dropped on EnMAP 06-10 and PRISMA, kept at 1.56 m on
+  EnMAP 06-11); MdAD 1.17 → 0.60 (EnMAP 06-10), 0.50 → 0.43 (06-11),
+  1.26 → 0.66 m (PRISMA); within 2 `depth_sd` 70 → 78, 36 → 60, 33 → 56 %.
+  AW5 (2.3 m, "optically deep sandy bottom") at 0.1-0.25 m in every setup.
+  But over the EMODnet 0.3-3 m sample the dropped pixels are not more
+  turbid than the kept ones, and PRISMA keeps 38 % of the Tsoukaliou lagoon
+  (0.3-1 m) instead of 99 %: real bottoms are lost there (EnMAP keeps < 7 %
+  of the lagoon in every setup). In the dropped pixels the free offset goes
+  to about -1e-3 and bbp rises instead of a bottom.
+  A Gaussian prior on the offset (deep-water value of the scene, sd 3 or
+  5e-4) does not fix it: it lowers the station retention (EnMAP 5/10, PRISMA
+  7/10), the lagoon stays at 47-54 % (PRISMA), and the +1.4-2.5 m bias
+  against EMODnet comes back; without `band_corr` the prior keeps 66 % /
+  89 % (lagoon) but with 27 % false bottoms (PRISMA). Both the free offset
+  and the whitening lower the retention. Keep offset + corr (free) as the
+  candidate; diagnose the lagoon first.
+- **Tsoukaliou lagoon diagnosed (2026-11-27,** scratchpad `band_corr/lagoon.py`,
+  `prisma_pattern.py`, `lagoon_em.py`, `smile.py`, `unscaled.py`; lagoon =
+  region box ∩ EMODnet 0.3-3 m).
+  - EnMAP (06-10 and 06-11) sees no bottom in the lagoon with any setup
+    (χ² gain of the bottom 0.5 for a penalty of 6; χ²ν 0.25 with and
+    without bottom); the water is brighter than on PRISMA (Rrs(560) 11 vs
+    7e-3): data, not method. Its χ²ν 0.25 everywhere (σ too large) also
+    makes the bottom test conservative on the whole gulf.
+  - PRISMA: the bottom is in the data (unscaled gain 19.5 > 6 for 91 % of
+    the pixels with offset + corr) but the Akaike test divides it by the
+    whitened χ²ν = 3.7 (1.85 unwhitened): 42 % kept. The misfit is a
+    band-to-band structure of ±10-15 % (446, 482/490 nm; -40 to -60 % at
+    674-684, +107 % at 694 nm; +45 % at the first band, 439 nm) that the
+    smooth correlation model finds improbable. Ruled out: the end-members
+    (mud, Caulerpa, Rhizoclonium, Lyngbya, Udotea used at 25-61 % but χ²ν
+    3.8-4.5), the red edge (< 670 nm: χ²ν 4.4), a fixed PRISMA band pattern
+    (deep-water high-pass pattern uncorrelated with the lagoon one, r 0.01;
+    `band_bias` from it: no change), a spectral shift (Δλ +1.3 nm fitted,
+    0-3 % of the residual variance).
+  - Trade-offs (PRISMA, offset + corr): unscaled test → lagoon 89 %, other
+    shallow 58 %, stations unchanged (9/10, deep 0/2), false bottoms in the
+    clearly deep water 3 → 15 %; f = 0.5 → lagoon 63 %, stations 7/10, false
+    bottoms 8 %. EnMAP is not affected by the scaling (χ²ν < 1).
+- **PRISMA co-registration ruled out; the misfit is PRISMA noise
+  (2026-11-27,** scratchpad `band_corr/coreg.py`, `prisma_noise.py`). The
+  spectral roughness (band minus the interpolated mean of its neighbours)
+  regressed on the spatial gradients of the band: shifts ≤ 0.07 px, ≤ 0.33 %
+  of its variance explained, inconsistent between the gulf and the lagoon
+  (r 0.3); same for EnMAP. The roughness does not follow the 3x3
+  heterogeneity (map: a diagonal texture over the gulf). It is 14 % of Rrs
+  everywhere for PRISMA (deep, other shallow and lagoon alike; EnMAP 4-6 %),
+  3.7e-4 sr-1 over the deep water and 5.5e-4 in the brighter lagoon, largest
+  at 432-440, 475-497 and 694-704 nm: band-dependent random noise, 1-6e-4
+  (`prisma_band_noise.npy`), that `sigma` did not contain and
+  `band_corr` (20, 0.9) took for improbable.
+  With this noise in `sigma_band`: χ²ν 0.4-0.6 deep, 1.2-1.9 lagoon (3.7
+  before), but the bottom is not recovered: lagoon 35-59 %, other shallow
+  19-32 %, stations 5/10 (MdAD 0.57-0.67 m, deep stations 0/2) for f
+  0.9-0.5; without offset and corr, the noise σ keeps 99 % / 83 % / 10/10
+  with 38 % false bottoms. With an honest PRISMA σ, a free offset plus the
+  water explains most of the lagoon and other shallow spectra as well as a
+  bottom does: the offset-bottom degeneracy, not the noise model, limits a
+  single PRISMA scene.
+- **Next:** constrain the offset by the other scenes rather than per scene:
+  joint fit PRISMA + EnMAP 06-10 + 06-11 (`invert_image_multi`, depth and
+  bottom shared, offset per date) with the PRISMA noise in `sigma_band` and
+  `band_corr` per date; lower `sigma_rel` for EnMAP until χ²ν ≈ 1 and redo
+  its retention; lower `sigma_rel` for
+  EnMAP until χ²ν ≈ 1; run the joint 3-scene fit with `offset=True` and
+  `band_corr=(20, 0.9)` per date; test S2 with the offset alone; then
+  recalibrate `depth_sd_max` of the flags. `tau` / `sd_scale` stay
+  diagnostics.
+
+**Bricaud 1998 a*phy (fluorescence).** `forward.bricaud1998_aphy_coef`, on
+which `species='B98'` of GRSshallowat relies, exists only on invRrs
+`feature/fluorescence`: with the editable invRrs on another branch (now
+`research/clearest_waters`), `test_sigma_model_and_b98`,
+`test_phyto_absorption_b98` and `test_fit_iops_depth_bottom_b98` fail on
+the import. Ask for the merge into invRrs `develop` and a release (1.5),
+then raise the requirement; until then pin the branch in `requirements.txt`
+or ship the A, E table here.
+
+**Other findings relevant to WP2/WP5.**
+- Raman (clearest_waters 03): 3 % of Rrs at 443 nm to 15.5 % at 560-709 nm
+  for ultra-oligotrophic water, < 0.3 % for turbid types: confirms the
+  open Raman item of 3bis for the clear shallow waters of the Amvrakikos
+  Gulf.
+- bbw conventions: invRrs/OSOAA use Smith & Baker (1981) without salinity or
+  temperature; most in situ providers derive bbw from Zhang et al. (2009),
+  0.88 times Smith & Baker in seawater. GRSshallowat inherits Smith & Baker
+  through `_pure_water` (`iopw.get_iopw`: temperature and salinity correct
+  the absorption only, bbw = b/2 of the table). Check which bbw the ACTIUM
+  in situ bbp were derived with before comparing them.
+- `invRrs/utils.py` imports `cmocean` at import time: invRrs fails to import
+  in an environment without it (the base anaconda one).
+
 ## 4. Phasing (proposal, 2026-11-15; superseded by the next steps of section 0)
 
 | Phase | Period | Content | Milestone |
