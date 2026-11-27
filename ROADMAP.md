@@ -597,11 +597,36 @@ Columns 5-6: std(depth) over the scaled `depth_sd` (1 = calibrated).
   but only +0.1-0.2 m against the stations: EMODnet (~115 m) is not a
   reference below 3 m. Halving the EnMAP σ suits 06-10 (χ²ν 0.84) but not
   06-11 (1.96): σ per scene.
-- **Next:** B on the whole gulf (`invert_image_multi`, `date_kw` per scene),
-  confidence classes of `joint_best` recalibrated on the whitened
-  `depth_sd`; AW1: inspect the spectra of the three dates; the lagoon: a
-  prior on the PRISMA offset from its deep-water value only where EnMAP
-  sees no bottom, or accept it as unresolved on these dates; lower `sigma_rel` for
+- **B on the whole gulf (2026-11-27,** `data/actium/fusion/retrieval_joint3_B.nc`
+  and `_B0.nc`, scratchpad `band_corr/gulf_B.py`, `gulf_B0.py`; 24 min on the
+  shared machine). `invert_image_multi` sets `deep_margin` 24 by default (the
+  patch of the unwhitened joint fit, 62 → 7 % false bottoms): with B it
+  rejects real bottoms (stations AW4, AR1, AR2, KE6, KE7 deep; 15.5 % of the
+  water with a bottom). With `deep_margin=0`:
+
+  | | A (notebook joint, margin 24) | B, margin 24 | B, margin 0 |
+  |---|---|---|---|
+  | water with a bottom (%) | 44.4 | 15.5 | 27.8 |
+  | false bottoms, clearly deep (%) | 8.2 | 0.0 | 0.6 (all `low`) |
+  | shallow stations kept | 10/10 | 4/10 | 10/10 |
+  | within 2u (`joint_best`) | 7/10 | 3/4 | 9/10 |
+  | stations MdAD (m) | 1.54 | | 0.60 |
+  | deep stations | DW1 8.9 m (medium) | both deep | AW1 4.5 m (low), DW1 deep |
+  | high / medium / low (km²) | 79 / 75 / 102 | 56 / 19 / 14 | 60 / 45 / 55 |
+  | shallow: Arachtos / Koronisia / Tsoukaliou (%) | 53 / 45 / 61 | 26 / 29 / 35 | 34 / 32 / 53 |
+
+  Where both are shallow (153 k px) B is 0.39 m shallower than A; median
+  `depth_sd` 0.25 m (A 0.42 m). Offsets over the clearly deep water: PRISMA
+  -1.05, EnMAP 06-10 +6.72, 06-11 -0.64e-4. B with margin 0 is the new
+  candidate for the ACTIUM product: the residual false bottoms (0.6 % and
+  AW1) are all in the `low` class. AW5 (2.3 m, "optically deep sandy
+  bottom") stays at 0.21 m.
+- **Next:** `invert_image_multi`: `deep_margin` 0 by default when the dates
+  have `band_corr` (24 only for the unwhitened fit); the confidence classes
+  of `joint_best` were set with `u_sys` (0.3 m + 0.2 H) on the unwhitened
+  `depth_sd`: check them on the stations with B; AW1: inspect the spectra
+  of the three dates; the lagoon (53 % shallow with B): accept as partly
+  unresolved on these dates; lower `sigma_rel` for
   EnMAP until χ²ν ≈ 1; run the joint 3-scene fit with `offset=True` and
   `band_corr=(20, 0.9)` per date; test S2 with the offset alone; then
   recalibrate `depth_sd_max` of the flags. `tau` / `sd_scale` stay
