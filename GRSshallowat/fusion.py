@@ -203,3 +203,85 @@ def repeatability_sigma(stats, mask, stat='std', floor=1e-4):
     return xr.DataArray(out, dims='wl', coords={'wl': stats.wl.values}, name='sigma_band',
                         attrs={'units': 'sr-1', 'description': 'median spread of the scenes ({})'.format(stat)})
 
+
+
+def repeatability_correlation(S, mask, min_n=3, relative=True, scene=None):
+    r'''
+    Empirical correlation of the errors of Rrs between the bands, from the
+    deviations of the scenes to their per-pixel median over `mask` (e.g. the
+    clearly deep water, where the scenes should agree): a scene whose
+    atmospheric or glint correction is off by a smooth spectrum moves all its
+    bands together. For `band_corr` of
+    :class:`GRSshallowat.image.PixelInversion`, directly or through
+    :func:`fit_band_correlation`.
+
+    The deviations of :math:`n` scenes to their median are not independent
+    (they sum to about zero): with few scenes the correlation between bands
+    is still estimated without bias, but noisily; `min_n` = 3 by default.
+
+    :param S: stack of the harmonized scenes (scene, wl, y, x), :func:`stack`
+    :param mask: pixels to use (y, x)
+    :param min_n: minimum number of scenes with a full spectrum at a pixel
+    :param relative: deviations relative to the median (the relative part of
+        :math:`\sigma` dominates over bright water), else in sr-1
+    :param scene: name or list of names of the scenes whose deviations are
+        used (e.g. those of one sensor), the median being over all the
+        scenes; None: all
+    :return: ``xarray.DataArray`` (wl, wl2), attribute `n_samples`
+    '''
+    full = np.isfinite(S).all('wl')
+    n = full.sum('scene')
+    m = np.asarray(mask) & (n.values >= min_n)
+    S = S.where(full)
+    med = S.median('scene')
+    dev = S - med
+    if relative:
+        dev = dev / med.where(med > 1e-5)
+    if scene is not None:
+        dev = dev.sel(scene=np.atleast_1d(scene))
+    v = dev.transpose('scene', 'y', 'x', 'wl').values[:, m]  # (scene, pixel, wl)
+    v = v.reshape(-1, v.shape[-1])
+    v = v[np.isfinite(v).all(axis=1) & (np.abs(v).sum(axis=1) > 0)]
+    if len(v) < 3:
+        raise ValueError('repeatability_correlation: fewer than 3 samples in the mask')
+    R = np.corrcoef(v, rowvar=False)
+    wl = S.wl.values
+    return xr.DataArray(R, dims=('wl', 'wl2'), coords={'wl': wl, 'wl2': wl}, name='band_corr',
+                        attrs={'units': '1', 'n_samples': len(v),
+                               'description': 'correlation of the deviations of the scenes to their median'})
+
+
+def fit_band_correlation(R, center=None, max_sep=None):
+    r'''
+    Correlation length :math:`L` (nm) and correlated share :math:`f` fitted
+    to an empirical correlation matrix,
+    :math:`R_{ij} \approx f\, e^{-|\lambda_i - \lambda_j| / L}` for
+    :math:`i \ne j` (least squares over the pairs of bands): a smooth,
+    positive definite model of a noisy matrix, for `band_corr` =
+    ``(L, f)`` of :class:`GRSshallowat.image.PixelInversion`.
+
+    :param R: correlation matrix (n_band, n_band), e.g.
+        :func:`repeatability_correlation`
+    :param center: central wavelengths (nm); default: the `wl` coordinate of `R`
+    :param max_sep: largest separation of the pairs used (nm), None: all
+    :return: (L, f)
+    '''
+    from scipy.optimize import least_squares
+    if center is None:
+        center = R['wl'].values
+    c = np.asarray(center, dtype=float)
+    R = np.asarray(R, dtype=float)
+    i, j = np.triu_indices(len(c), 1)
+    sep = np.abs(c[i] - c[j])
+    r = R[i, j]
+    keep = np.isfinite(r) & ((sep <= max_sep) if max_sep is not None else True)
+    sep, r = sep[keep], r[keep]
+    if len(r) < 2:
+        raise ValueError('fit_band_correlation: fewer than 2 pairs of bands')
+
+    def res(p):
+        return p[1] * np.exp(-sep / p[0]) - r
+
+    L0 = max(np.median(sep), 1.)
+    fit = least_squares(res, [L0, min(max(r.max(), 0.05), 1.)], bounds=([0.1, 0.], [1e5, 1.]))
+    return float(fit.x[0]), float(fit.x[1])

@@ -472,6 +472,65 @@ def bands_of(ds):
 PARAMS_IOP = ('chl', 'ag440', 'bbp550')
 
 
+def band_correlation(center, spec):
+    r'''
+    Correlation matrix of the errors of Rrs between bands.
+
+    :param center: central wavelengths of the bands (nm)
+    :param spec: None (independent errors: returns None); a correlation
+        length :math:`L` (nm), :math:`R_{ij} = e^{-|\lambda_i - \lambda_j| / L}`;
+        a pair :math:`(L, f)`, share :math:`f` of the variance correlated,
+        :math:`R_{ij} = f\, e^{-|\lambda_i - \lambda_j| / L} + (1 - f)\,
+        \delta_{ij}` (e.g. from :func:`GRSshallowat.fusion.fit_band_correlation`);
+        or a matrix (n_band, n_band), symmetric, unit diagonal, positive
+        definite (e.g. :func:`GRSshallowat.fusion.repeatability_correlation`)
+    :return: array (n_band, n_band) or None
+    '''
+    if spec is None:
+        return None
+    c = np.asarray(center, dtype=float)
+    n = len(c)
+    if np.ndim(spec) == 2:
+        R = np.array(spec, dtype=float)
+        if R.shape != (n, n):
+            raise ValueError('band_corr: matrix of shape {} for {} bands'.format(R.shape, n))
+        if not np.allclose(R, R.T, atol=1e-10) or not np.allclose(np.diag(R), 1., atol=1e-10):
+            raise ValueError('band_corr: the matrix must be symmetric with a unit diagonal')
+    else:
+        L, f = (float(spec), 1.) if np.ndim(spec) == 0 else (float(spec[0]), float(spec[1]))
+        if not L > 0 or not 0 <= f <= 1:
+            raise ValueError('band_corr: length > 0 and share in [0, 1] expected, got {!r}'.format(spec))
+        R = f * np.exp(-np.abs(c[:, None] - c[None]) / L) + (1 - f) * np.eye(n)
+    try:
+        np.linalg.cholesky(R)
+    except np.linalg.LinAlgError:
+        raise ValueError('band_corr: the correlation matrix is not positive definite') from None
+    return R
+
+
+def _whitening_matrix(R, valid):
+    # W (n_band, n_band): inverse of the Cholesky factor of R on the valid bands, 0 elsewhere
+    from scipy.linalg import solve_triangular
+    n = len(valid)
+    W = np.zeros((n, n))
+    sel = np.flatnonzero(valid)
+    if sel.size:
+        L = np.linalg.cholesky(R[np.ix_(sel, sel)])
+        W[np.ix_(sel, sel)] = solve_triangular(L, np.eye(sel.size), lower=True)
+    return W
+
+
+def _whitening(R, valid):
+    # whitening matrices of the patterns of valid bands (n_pattern, n_band, n_band) and the pattern of each pixel;
+    # R None: no whitening, ((1, 0, 0), zeros)
+    valid = np.asarray(valid, dtype=bool)
+    if R is None:
+        return np.zeros((1, 0, 0)), np.zeros(len(valid), dtype=np.int64)
+    patterns, idx = np.unique(valid, axis=0, return_inverse=True)
+    W = np.ascontiguousarray(np.array([_whitening_matrix(R, v) for v in patterns]))
+    return W, np.ascontiguousarray(np.ravel(idx).astype(np.int64))
+
+
 class PixelInversion:
     r'''
     Retrieval of the IOPs (Chl-a, :math:`a_g(440)`, :math:`b_{bp}(550)`,
@@ -535,6 +594,44 @@ class PixelInversion:
     :math:`(J^T J)^{-1}` with residuals normalized by :math:`\sigma`, so that
     they are meaningful only if :math:`\sigma` describes the error of
     :math:`R_{rs}` (reduced :math:`\chi^2` near 1).
+
+    **Correlated residuals.** The misfit of the model is smooth along the
+    wavelength, so that the residuals of a hyperspectral fit are correlated
+    and :math:`(J^T J)^{-1}` treats them as more independent observations
+    than they are. Every fit returns `tau`, the integrated autocorrelation
+    time of its weighted residuals along the bands
+    (:func:`GRSshallowat._lm.autocorr_time`, as
+    ``invRrs.inverse.residual_autocorr_time``): about :math:`n / \tau` of
+    the :math:`n` bands are independent. ``sd_scale='tau'`` multiplies the
+    standard deviations (`depth_sd`, `log10_sd`, `offset_sd`) by
+    :math:`\sqrt{\tau}`.
+
+    Without `band_corr`, this is a lower bound, not a calibrated uncertainty. The residuals after
+    the fit miss the part of a correlated error that the parameters absorbed,
+    so that :math:`\tau` stays small: Monte Carlo with errors of Rrs of 2 %
+    correlated over 10-30 nm (AR(1)), 2.5 and 6 m over sand and seagrass,
+    420-750 nm: :math:`\tau` = 1 with 51 bands and 1.5-2.1 with 111, the
+    standard deviation of the retrieved depths is 1.6-3.7 times `depth_sd`,
+    :math:`\sqrt{\tau}` recovers at most a factor 1.4 of it, and
+    :math:`\sqrt{\tau\,\chi^2_\nu}` (`information_scale` of invRrs) is worse
+    than no scaling (:math:`\chi^2_\nu` 0.4-0.7 as the fit absorbs the
+    error). With white errors `depth_sd` matches the scatter. A calibrated
+    uncertainty needs the covariance of the errors between the bands:
+
+    **Correlated errors** (`band_corr`): the errors of Rrs are given the
+    correlation :math:`R` between the bands (:func:`band_correlation`: a
+    correlation length, a correlated share, or a matrix), the covariance
+    being :math:`C = D R D` with :math:`D = \mathrm{diag}(\sigma)`. The
+    residuals divided by :math:`\sigma` are whitened by :math:`L^{-1}`,
+    :math:`R = L L^T` (on the valid bands of each pixel): the fit minimizes
+    :math:`r^T C^{-1} r` (generalized least squares) and the uncertainties
+    are :math:`(J^T C^{-1} J)^{-1}`; `chi2`, `chi2_deep`, the Akaike test and
+    `tau` (then close to 1 if :math:`R` is right) use the whitened residuals.
+    The correlated part of the error is then no longer taken for signal: the
+    bottom has to explain more than a smooth departure of the spectrum. Estimate
+    :math:`R` from the scatter of the dates over the optically deep water
+    (:func:`GRSshallowat.fusion.repeatability_correlation`,
+    :func:`GRSshallowat.fusion.fit_band_correlation`).
 
     :param bands: :class:`Bands` of the spectra
     :param endmembers: bottom reflectances, ``xarray.DataArray`` (name, wl),
@@ -603,6 +700,12 @@ class PixelInversion:
         (sr-1, > 0); None: no prior, the offset is free within
         `offset_bounds`
     :param offset_bounds: bounds of the offset (sr-1)
+    :param band_corr: correlation of the errors of Rrs between the bands,
+        `spec` of :func:`band_correlation` (length in nm, (length, share) or
+        matrix); None (default): independent errors
+    :param sd_scale: scaling of the standard deviations for the correlation
+        of the residuals: None (default, :math:`(J^T J)^{-1}` as is) or 'tau'
+        (:math:`\sqrt{\tau}`, a lower bound); `tau` is returned in all cases
     :param model_kw: arguments of :class:`GRSshallowat.model.ShallowWater`
         (level, model, Twater, salinity, ...)
     '''
@@ -613,7 +716,8 @@ class PixelInversion:
                  ag440_bounds=(1e-3, 5.), bbp550_bounds=(1e-4, 1.), iop_init=(1., 0.1, 0.01), S_g=0.015, Y=1.,
                  species='Bricaud1995', chl_ref=1., sigma_model=None, nap=False, S_nap=0.0123, anap440_bounds=(1e-4, 5.), anap_init=0.01,
                  jac='analytic', use_numba=None, solver='scipy', fixed_iops=None, fixed_iops_sd=None,
-                 offset=False, offset_prior=0., offset_sd=None, offset_bounds=(-5e-3, 5e-3), **model_kw):
+                 offset=False, offset_prior=0., offset_sd=None, offset_bounds=(-5e-3, 5e-3), sd_scale=None,
+                 band_corr=None, **model_kw):
         self.bands = bands
         self.model = ShallowWater(sza=sza, vza=vza, azi=azi, **model_kw)
         hr = bands.wl_hr
@@ -694,6 +798,11 @@ class PixelInversion:
         if jac not in ('analytic', '2-point'):
             raise ValueError("jac must be 'analytic' or '2-point', got {!r}".format(jac))
         self.jac = jac
+        if sd_scale not in (None, 'tau'):
+            raise ValueError("sd_scale must be None or 'tau', got {!r}".format(sd_scale))
+        self.sd_scale = sd_scale
+        #: correlation of the errors between the bands (n_band, n_band), or None
+        self.band_corr = band_correlation(bands.center, band_corr)
         if solver not in ('scipy', 'lm'):
             raise ValueError("solver must be 'scipy' or 'lm', got {!r}".format(solver))
         if solver == 'lm' and not _kernels.HAS_NUMBA:
@@ -874,9 +983,12 @@ class PixelInversion:
             return self._empty(status=-1)
         R = Rrs[valid]
         sig = self.sigma(R, valid)
-        # band integration of the valid bands, divided by sigma
+        # band integration of the valid bands, divided by sigma, whitened with the correlation of the errors
         Ms = self.bands.matrix[valid] / sig[:, None]
         Rs = R / sig
+        if self.band_corr is not None:
+            Wv = _whitening_matrix(self.band_corr, valid)[np.ix_(valid, valid)]
+            Ms, Rs = Wv @ Ms, Wv @ Rs
         analytic = self.jac == 'analytic'
         last = {}
 
@@ -948,6 +1060,8 @@ class PixelInversion:
             x_res, J, status, fr = deep_x, deep_jac, deep_status, free[:k]
         else:
             x_res, J, status, fr = x_best, best.jac, best.status, free
+        # residuals of the retained fit along the bands: correlation time
+        tau = _lm.autocorr_time_numpy(Ms @ self.evaluate(x_res)[0] - Rs)
         sd = np.zeros(len(x_res))
         if self.fixed.any():
             # Jacobian of all the parameters at the solution (fixed included), uncertainties of the fixed
@@ -957,8 +1071,10 @@ class PixelInversion:
         elif J.shape[1]:
             sd[fr] = np.sqrt(np.clip(np.diag(np.linalg.pinv(J.T @ J)), 0, None))
         chl, ag440, bbp550 = 10 ** x_res[:3]
+        sd = sd * self._sd_factor(tau)
         out = {'chl': chl, 'ag440': ag440, 'bbp550': bbp550, 'log10_sd': sd[:self.n_iop], 'chi2': chi2,
-               'chi2_deep': chi2_deep, 'optically_deep': float(is_deep), 'nfev': nfev, 'status': status}
+               'chi2_deep': chi2_deep, 'optically_deep': float(is_deep), 'nfev': nfev, 'status': status,
+               'tau': tau}
         if is_deep:
             out.update({'depth': np.nan, 'fractions': np.full(self.mix.n_em, np.nan), 'depth_sd': np.nan,
                         'bottom_share': 0., 'Rrs': self.forward(np.r_[x_res, np.inf])})
@@ -973,12 +1089,18 @@ class PixelInversion:
             out['anap440'] = 10 ** x_res[3]
         return out
 
+    def _sd_factor(self, tau):
+        # factor of the standard deviations for the correlation of the residuals (see sd_scale)
+        if self.sd_scale is None:
+            return np.ones_like(np.asarray(tau, dtype=float))
+        return np.sqrt(tau)
+
     def _empty(self, status):
         n = len(self.endmember_names)
         out = {'chl': np.nan, 'ag440': np.nan, 'bbp550': np.nan, 'depth': np.nan,
                 'fractions': np.full(n, np.nan), 'depth_sd': np.nan, 'log10_sd': np.full(self.n_iop, np.nan),
                 'chi2': np.nan, 'chi2_deep': np.nan, 'optically_deep': np.nan, 'bottom_share': np.nan,
-                'nfev': 0, 'status': status,
+                'nfev': 0, 'status': status, 'tau': np.nan,
                 'Rrs': np.full(len(self.bands), np.nan)}
         if self.nap:
             out['anap440'] = np.nan
@@ -1060,11 +1182,12 @@ class PixelInversion:
         lower = np.where(self.fixed, -np.inf, self.lower)
         upper = np.where(self.fixed, np.inf, self.upper)
         fit = _lm.fit_batch_parallel if parallel else _lm.fit_batch
+        W, widx = _whitening(self.band_corr, valid)
         k, n_em = self.n_iop, self.mix.n_em
         out = fit(np.ascontiguousarray(Rs), np.ascontiguousarray(w), valid.sum(axis=1).astype(np.int64), x0,
                   np.asarray(self.depth_starts, dtype=float), lower, upper, self.bands.matrix,
                   self.bands.lo, self.bands.hi, model, scal, bool(self.mix.sum_to_one), n_em, k, self.n_off, off0,
-                  offw, bool(self.deep_test), float(self.deep_margin), self.i560, self.fixed, xfix, sfix)
+                  offw, bool(self.deep_test), float(self.deep_margin), self.i560, self.fixed, xfix, sfix, W, widx)
         res = {name: out[:, i] for i, name in enumerate(_lm.FIXED_COLUMNS)}
         if not self.n_off:
             del res['offset'], res['offset_sd']
@@ -1073,6 +1196,12 @@ class PixelInversion:
             res[name] = out[:, nf + i]
         res['log10_sd'] = out[:, nf + k:nf + 2 * k]
         res['fractions'] = out[:, nf + 2 * k:nf + 2 * k + n_em]
+        if self.sd_scale is not None:
+            f = self._sd_factor(res['tau'])
+            res['depth_sd'] = res['depth_sd'] * f
+            res['log10_sd'] = res['log10_sd'] * f[:, None]
+            if self.n_off:
+                res['offset_sd'] = res['offset_sd'] * f
         return res, out[:, nf + 2 * k + n_em:]
 
 
@@ -1125,6 +1254,8 @@ class MultiDateInversion:
         ref = inv[0]
         if any(o.fixed.any() for o in inv):
             raise NotImplementedError('fixed_iops is not supported by MultiDateInversion')
+        if any(o.sd_scale is not None for o in inv):
+            raise NotImplementedError('sd_scale is not supported by MultiDateInversion yet')
         for o in inv[1:]:
             same = (o.endmember_names == ref.endmember_names and o.iop_names == ref.iop_names
                     and o.mix.sum_to_one == ref.mix.sum_to_one and o.model.deep.model == ref.model.deep.model
@@ -1173,6 +1304,12 @@ class MultiDateInversion:
         self._lo = np.concatenate([o.bands.lo + self.h0[d] for d, o in enumerate(inv)]).astype(np.int64)
         self._hi = np.concatenate([o.bands.hi + self.h0[d] for d, o in enumerate(inv)]).astype(np.int64)
         self._i560 = np.array([o.i560 for o in inv], dtype=np.int64)
+        # correlation of the errors: block-diagonal over the dates (identity for a date without band_corr)
+        if all(o.band_corr is None for o in inv):
+            self._corr = None
+        else:
+            from scipy.linalg import block_diag
+            self._corr = block_diag(*[np.eye(len(o.bands)) if o.band_corr is None else o.band_corr for o in inv])
 
     def fit_many(self, spectra, offset_prior=None, offset_sd=None):
         '''
@@ -1206,10 +1343,12 @@ class MultiDateInversion:
                                                                per_date(offset_sd))]
         off0 = np.ascontiguousarray(np.column_stack([a for a, _ in priors]))
         offw = np.ascontiguousarray(np.column_stack([b for _, b in priors]))
+        W, widx = _whitening(self._corr, w > 0)
         out = _lm_multi.fit_batch(Rs, w, n_valid, self.x0, np.asarray(self.depth_starts, dtype=float), self.lower,
                                   self.upper, self._M, self._lo, self._hi, self._model, self._scal,
                                   bool(self.sum_to_one), n_em, k, self.h0, self.b0, self.tide, bool(self.deep_test),
-                                  float(self.deep_margin), self.date_test, self._i560, self.n_off, off0, offw)
+                                  float(self.deep_margin), self.date_test, self._i560, self.n_off, off0, offw, W,
+                                  widx)
         res = {name: out[:, i] for i, name in enumerate(_lm_multi.FIXED_COLUMNS)}
         c = len(_lm_multi.FIXED_COLUMNS)
         for name in _lm_multi.DATE_COLUMNS:
@@ -1469,7 +1608,7 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     npix = ny * nx
     out = {k: np.full(npix, np.nan, dtype=dtype) for k in ('depth', 'depth_sd', 'chl', 'ag440', 'bbp550', 'chi2',
                                                          'chi2_deep', 'optically_deep', 'bottom_share', 'nfev',
-                                                         'status')}
+                                                         'status', 'tau')}
     if 'anap440' in iop_names:
         out['anap440'] = np.full(npix, np.nan, dtype=dtype)
     if with_offset:
@@ -1505,6 +1644,7 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
                         '-3: a fixed IOP or the prior of the offset without value)'),
         'offset': ('sr-1', 'spectrally flat offset of Rrs (residual of the atmospheric and glint corrections)'),
         'offset_sd': ('sr-1', 'standard deviation of the offset'),
+        'tau': ('1', 'integrated autocorrelation time of the residuals along the bands (n / tau independent bands)'),
     }
     for k, (units, desc) in attrs.items():
         if k not in out:
@@ -1525,7 +1665,8 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
                       'angle_step': angle_step, 'wl_min': float(bands.center.min()),
                       'wl_max': float(bands.center.max()), 'solver': kw.get('solver', 'scipy'),
                       'fixed_iops': ', '.join(fixed_names) if fixed_names else 'none',
-                      'offset': int(with_offset)})
+                      'offset': int(with_offset), 'sd_scale': str(kw.get('sd_scale', None)),
+                      'band_corr': _corr_attr(kw.get('band_corr'))})
     if with_offset:
         res.attrs.update({'offset_prior': 'map' if 'offset_prior' in off_maps else kw.get('offset_prior', 0.),
                           'offset_sd': 'map' if 'offset_sd' in off_maps else
@@ -1537,6 +1678,15 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     res[flags.FLAG_NAME] = flags.retrieval_flags(res, bounds, **(flag_kw or {}))
     res.attrs.update(flags.flag_stats(res[flags.FLAG_NAME]))
     return res
+
+
+def _corr_attr(spec):
+    # band_corr for the attributes of the results
+    if spec is None:
+        return 'none'
+    if np.ndim(spec) == 2:
+        return 'matrix'
+    return str(tuple(np.atleast_1d(spec).tolist()) if np.ndim(spec) else float(spec))
 
 
 def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, date_kw=None, date_test=False,

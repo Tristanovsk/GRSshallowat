@@ -36,6 +36,21 @@ observation in the degrees of freedom.
 keep their value of the start; they do not count in the degrees of freedom.
 Their standard deviation (`sfix`, 0 if exact) is propagated to first order
 into the covariance of the free parameters (:func:`_sd_free`).
+
+**Correlated errors** (`Wp`, (n_band, n_band), or (0, 0) for none): the
+residuals of the bands, already divided by :math:`\sigma`, and their
+Jacobian are multiplied by the whitening matrix :math:`W = L^{-1}` of the
+correlation :math:`R = L L^T` of the errors of the valid bands (zero rows and
+columns for the missing bands), so that the cost is the generalized
+:math:`r^T C^{-1} r` with :math:`C = D R D`, :math:`D = \mathrm{diag}(\sigma)`,
+and the covariance of the parameters :math:`(J^T C^{-1} J)^{-1}`. The prior of
+the offset is not whitened.
+
+**Correlated residuals** (`tau`): integrated autocorrelation time of the
+weighted residuals of the retained fit along the bands (prior of the offset
+left out), :func:`autocorr_time`, as
+``invRrs.inverse.residual_autocorr_time``. The standard deviations are not
+scaled here (see `sd_scale` of :class:`~GRSshallowat.image.PixelInversion`).
 '''
 import numpy as np
 
@@ -43,9 +58,62 @@ from ._kernels import HAS_NUMBA, shallow_rrs_nb, _shallow_rrs_loop
 
 #: Columns of the output of :func:`fit_batch` before the IOPs, fractions and parameters
 FIXED_COLUMNS = ('depth', 'depth_sd', 'chi2', 'chi2_deep', 'optically_deep', 'bottom_share', 'nfev', 'status',
-                 'offset', 'offset_sd')
+                 'offset', 'offset_sd', 'tau')
 
 FTOL = XTOL = GTOL = 1e-8
+
+
+def autocorr_time(r):
+    r'''
+    Integrated autocorrelation time of residuals along the wavelength,
+    :math:`\tau = 1 + 2 \sum_{k=1}^{M} \rho_k`, with the automatic window of
+    Sokal (1997): the smallest lag :math:`M \ge 5\,\tau(M)`. Same estimate
+    as ``invRrs.inverse.residual_autocorr_time`` (direct sums instead of the
+    FFT: the spectra have at most a few hundred bands). The :math:`n`
+    residuals of a fit carry the information of about :math:`n / \tau`
+    independent ones, so that :math:`(J^T J)^{-1}` underestimates the
+    variances by about :math:`\tau`.
+
+    :param r: residuals (n,), in the order of the wavelengths
+    :return: :math:`\tau` in [1, n]; 1 for fewer than 3 residuals
+    '''
+    n = r.shape[0]
+    if n < 3:
+        return 1.
+    m = 0.
+    for i in range(n):
+        m += r[i]
+    m /= n
+    c0 = 0.
+    for i in range(n):
+        c0 += (r[i] - m) ** 2
+    if not c0 > 0:
+        return 1.
+    tau = 1.
+    for k in range(1, n):
+        s = 0.
+        for i in range(n - k):
+            s += (r[i] - m) * (r[i + k] - m)
+        tau += 2 * s / c0
+        if k >= 5 * tau:
+            break
+    return min(max(tau, 1.), float(n))
+
+
+def _band_residuals(r, w):
+    # residuals of the valid bands (w > 0), in the order of the bands (prior of the offset left out)
+    nb = w.shape[0]
+    n = 0
+    for b in range(nb):
+        if w[b] > 0:
+            n += 1
+    out = np.empty(n)
+    j = 0
+    for b in range(nb):
+        if w[b] > 0:
+            out[j] = r[b]
+            j += 1
+    return out
 
 
 def _fractions(v, sum_to_one, n_em):
@@ -83,9 +151,10 @@ def _fractions_jac(v, sum_to_one, n_em):
     return J
 
 
-def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0, offw):
-    # residuals (M Rrs + offset) w - Rs on the bands (0 for the missing bands, w = 0), then the residual of the
-    # prior of the offset if n_off, and their Jacobian; x = IOPs (k), [offset], [depth, bottom parameters]
+def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0, offw, Wp):
+    # residuals (M Rrs + offset) w - Rs on the bands (0 for the missing bands, w = 0), whitened by Wp if not
+    # empty, then the residual of the prior of the offset if n_off, and their Jacobian; x = IOPs (k), [offset],
+    # [depth, bottom parameters]
     aw, bbw, A, Bs, rho_pi, illum, B, du_c, du_b = model
     kw = k + n_off
     relation, level, eta, gamma, mu_s, mu_v = scal
@@ -124,13 +193,16 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off
             J[b, j] *= w[b]
         if n_off:
             J[b, k] = w[b]
+    if Wp.shape[0] > 0:
+        r[:nb] = Wp @ np.ascontiguousarray(r[:nb])
+        J[:nb] = Wp @ np.ascontiguousarray(J[:nb])
     if n_off:
         r[nb] = (delta - off0) * offw
         J[nb, k] = offw
     return r, J
 
 
-def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, fixed, n_off, off0, offw):
+def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, fixed, n_off, off0, offw, Wp):
     # bounded Levenberg-Marquardt: x, cost, J at x, nfev, status (-2: not finite at the start);
     # the parameters `fixed` keep their value of x0
     p = x0.shape[0]
@@ -140,7 +212,7 @@ def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em,
             n_free += 1
     max_nfev = 100 * max(n_free, 1)
     x = np.minimum(np.maximum(x0, lower), upper)
-    r, J = _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0, offw)
+    r, J = _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0, offw, Wp)
     nfev = 1
     if not np.all(np.isfinite(r)) or not np.all(np.isfinite(J)):
         return x, np.inf, J, nfev, -2
@@ -196,7 +268,7 @@ def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em,
             status = 3
             break
         r_new, J_new = _evaluate(x_new, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0,
-                                 offw)
+                                 offw, Wp)
         nfev += 1
         cost_new = 0.5 * np.dot(r_new, r_new)
         if not np.isfinite(cost_new) or not np.all(np.isfinite(J_new)):
@@ -292,12 +364,12 @@ def _sd_free(J, fixed, sfix):
 
 
 def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off,
-               off0, offw, deep_test, deep_margin, i560, fixed, xfix, sfix, out):
+               off0, offw, deep_test, deep_margin, i560, fixed, xfix, sfix, Wp, out):
     # one pixel; out: FIXED_COLUMNS, IOPs (k), log10_sd (k), fractions (n_em), x (n_param);
     # fixed parameters at their values of xfix (status -3 if one is not finite), standard deviations sfix;
     # offset (n_off = 1) after the IOPs, prior off0 with weight offw (0: none)
     p = x0.shape[0]
-    nfix = 10
+    nfix = 11
     kw = k + n_off
     x0 = x0.copy()
     p_free, k_free = p, kw
@@ -330,7 +402,7 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
         xs = x0.copy()
         xs[kw] = d0
         xr, cost, J, n, st = _lm(xs, lower, upper, False, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k,
-                                 fixed, n_off, off0, offw)
+                                 fixed, n_off, off0, offw, Wp)
         nfev += n
         if st >= 0 and cost < best_cost:
             best_x, best_cost, best_J, best_status = xr, cost, J, st
@@ -343,7 +415,8 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
     is_deep = False
     if deep_test:
         xd, cost_d, Jd, n, st_d = _lm(best_x[:kw].copy(), lower[:kw].copy(), upper[:kw].copy(), True, Rs, w, M,
-                                      lo, hi, model, scal, sum_to_one, n_em, k, fixed[:kw].copy(), n_off, off0, offw)
+                                      lo, hi, model, scal, sum_to_one, n_em, k, fixed[:kw].copy(), n_off, off0, offw,
+                                      Wp)
         nfev += n
         if st_d >= 0:
             chi2_deep = 2 * cost_d / max(n_valid - k_free, 1)
@@ -378,6 +451,9 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
     if n_off:
         out[8] = x[k]
         out[9] = sd[k]
+    # residuals of the retained fit (with or without bottom): correlation along the bands
+    r, _ = _evaluate(x, is_deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0, offw, Wp)
+    out[10] = autocorr_time(_band_residuals(r, w))
     for i in range(k):
         out[nfix + i] = 10. ** x[i]
         out[nfix + k + i] = sd[i]
@@ -386,15 +462,17 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
 
 
 def _fit_batch(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off,
-               off0, offw, deep_test, deep_margin, i560, fixed, xfix, sfix):
+               off0, offw, deep_test, deep_margin, i560, fixed, xfix, sfix, W, widx):
     # fixed (n_param): parameters held at their value of xfix (n_pixel, n_param), standard deviation sfix
     # (n_pixel, n_param, 0: exact) propagated into the uncertainties of the free parameters; offset (n_off = 1)
-    # with the prior off0 and weight offw (n_pixel)
+    # with the prior off0 and weight offw (n_pixel); whitening matrices W (n_pattern, n_band, n_band), or
+    # (1, 0, 0) for none, and the matrix of each pixel widx (n_pixel)
     npix = Rs.shape[0]
-    out = np.full((npix, 10 + 2 * k + n_em + x0.shape[0]), np.nan)
+    out = np.full((npix, 11 + 2 * k + n_em + x0.shape[0]), np.nan)
     for i in prange(npix):
         _fit_pixel(Rs[i], w[i], n_valid[i], x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em,
-                   k, n_off, off0[i], offw[i], deep_test, deep_margin, i560, fixed, xfix[i], sfix[i], out[i])
+                   k, n_off, off0[i], offw[i], deep_test, deep_margin, i560, fixed, xfix[i], sfix[i], W[widx[i]],
+                   out[i])
     return out
 
 
@@ -408,6 +486,9 @@ if HAS_NUMBA:
     _lm = njit(cache=True)(_lm)
     _column_bottom = njit(cache=True)(_column_bottom)
     _sd = njit(cache=True)(_sd)
+    autocorr_time_numpy = autocorr_time
+    autocorr_time = njit(cache=True)(autocorr_time)
+    _band_residuals = njit(cache=True)(_band_residuals)
     sd_free_numpy = _sd_free
     _sd_free = njit(cache=True)(_sd_free)
     _fit_pixel = njit(cache=True)(_fit_pixel)
@@ -418,5 +499,6 @@ if HAS_NUMBA:
 else:  # pragma: no cover
     prange = range
     sd_free_numpy = _sd_free
+    autocorr_time_numpy = autocorr_time
     _rrs = _shallow_rrs_loop
     fit_batch = fit_batch_parallel = None

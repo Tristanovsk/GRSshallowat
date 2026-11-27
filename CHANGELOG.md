@@ -6,6 +6,35 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- `tau` in the results of `PixelInversion.fit` / `fit_many` (scipy and
+  `solver='lm'`) and of `invert_image`: integrated autocorrelation time of
+  the weighted residuals of the retained fit along the bands
+  (`_lm.autocorr_time`, Sokal window, same estimate as
+  `invRrs.inverse.residual_autocorr_time` of invRrs `feature/fluorescence`).
+- **Correlated errors between bands**: `PixelInversion(band_corr=...)`, a
+  correlation length (nm), a pair (length, correlated share) or a matrix
+  (`image.band_correlation`). The residuals divided by $\sigma$ and the
+  Jacobian are whitened by the inverse Cholesky factor of the correlation on
+  the valid bands of each pixel (generalized least squares, uncertainties
+  $(J^T C^{-1} J)^{-1}$), in the scipy and `solver='lm'` fits,
+  `invert_image` (attribute `band_corr`) and `MultiDateInversion` /
+  `invert_image_multi` (block-diagonal over the dates, `date_kw`). Monte
+  Carlo (2 % errors correlated over 10-30 nm, 51-111 bands, 2.5 and 6 m):
+  std(depth) / `depth_sd` 0.91-1.12 instead of 1.5-3.7, whitened $\chi^2_\nu$
+  0.97-0.98, scatter of the 6 m depths down by up to 27 %; a length wrong by
+  2-3 times gives 1.15-1.35. Without the option, the results are unchanged.
+- `fusion.repeatability_correlation(S, mask)`: correlation of the deviations
+  of the scenes to their per-pixel median between the bands (relative by
+  default), and `fusion.fit_band_correlation(R)`: length and correlated share
+  of an exponential model fitted to it.
+- `PixelInversion(sd_scale='tau')`: `depth_sd`, `*_log10_sd` and `offset_sd`
+  multiplied by $\sqrt{\tau}$. Off by default (results unchanged). A lower
+  bound only: in a Monte Carlo with Rrs errors of 2 % correlated over
+  10-30 nm, the scatter of the retrieved depth is 1.6-3.7 times `depth_sd`
+  and $\sqrt{\tau}$ recovers at most a factor 1.4 (ROADMAP 3ter): use
+  `band_corr`. Not supported by `MultiDateInversion` (raises).
+
 ## [0.5.0] - 2026-11-20
 
 ### Added

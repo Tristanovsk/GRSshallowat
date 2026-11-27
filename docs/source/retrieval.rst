@@ -175,6 +175,33 @@ the fused reflectance; over the clearly deep water,
 :func:`~GRSshallowat.fusion.repeatability_sigma` gives the spread of the
 scenes per band, to pass as ``sigma_band``.
 
+**Correlated errors between bands.** The errors of the atmospheric and glint
+corrections are smooth along the wavelength: with independent errors, the
+fit takes them for signal and ``depth_sd`` is too small (in a Monte Carlo
+with errors of 2 % correlated over 10-30 nm, the scatter of the depths is
+1.6-3.7 times ``depth_sd``). ``band_corr`` gives the correlation of the
+errors between the bands, as a correlation length in nm, a pair (length,
+correlated share) or a matrix; the residuals are whitened and the fit is a
+generalized least squares, whose ``depth_sd`` matches the scatter (0.9-1.1
+in the same Monte Carlo; 1.15-1.35 with a length wrong by a factor of 2-3).
+Estimate it from the deviations of the scenes over the optically deep water:
+
+.. code-block:: python
+
+   from GRSshallowat import fusion
+
+   S = fusion.stack(scenes)
+   corr = fusion.repeatability_correlation(S, deep_mask)
+   L, f = fusion.fit_band_correlation(corr)   # smooth, positive definite model
+   res = invert_image(ds, endmembers, solver='lm', band_corr=(L, f),
+                      sigma_band=fusion.repeatability_sigma(fusion.fusion_stats(S), deep_mask))
+
+The whitened ``chi2`` should be close to 1 and ``tau`` close to 1;
+``chi2`` well below 1 means too little correlation is assumed, above 1 too
+much (or ``sigma`` too small). With :func:`~GRSshallowat.image.invert_image_multi`,
+give ``band_corr`` per date (``date_kw``); the dates are taken as
+independent of each other.
+
 **Band integration.** :class:`~GRSshallowat.image.Bands` integrates the
 model over Gaussian spectral responses. With ``Bands(center, fwhm,
 sza=...)`` (or ``irradiance=``), the integration is weighted by the

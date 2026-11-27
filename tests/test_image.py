@@ -862,3 +862,228 @@ def test_fusion_stats_and_repeatability():
     np.testing.assert_allclose(h.Rrs.isel(wl=0), scenes['a'].Rrs.sel(wl=500.), atol=2e-4)
     W = fusion.band_matrix(wl, [8., 8., 8.], wl, [8., 8., 8.])
     np.testing.assert_allclose(W, np.eye(3))
+
+
+def _autocorr_time_fft(r):
+    # reference: invRrs.inverse.residual_autocorr_time (feature/fluorescence), FFT and Sokal window
+    r = np.asarray(r, dtype=float)
+    r = r - r.mean()
+    n = r.size
+    f = np.fft.rfft(r, 2 * n)
+    acf = np.fft.irfft(f * np.conj(f))[:n]
+    acf = acf / acf[0]
+    taus = 1 + 2 * np.cumsum(acf[1:])
+    ok = np.flatnonzero(np.arange(1, n) >= 5 * taus)
+    tau = taus[ok[0]] if ok.size else taus[-1]
+    return float(np.clip(tau, 1., n))
+
+
+def test_autocorr_time():
+    from GRSshallowat import _lm
+    rng = np.random.default_rng(0)
+    white = rng.standard_normal(2000)
+    ar = np.empty(2000)
+    ar[0] = 0.
+    for i in range(1, 2000):
+        ar[i] = 0.9 * ar[i - 1] + rng.standard_normal()
+    for r in (white, ar, white[:40], np.sin(np.linspace(0, 3, 60))):
+        ref = _autocorr_time_fft(r)
+        assert _lm.autocorr_time_numpy(r) == pytest.approx(ref, rel=1e-9)
+        if _kernels.HAS_NUMBA:
+            assert _lm.autocorr_time(r) == pytest.approx(ref, rel=1e-9)
+    assert _lm.autocorr_time_numpy(white) == pytest.approx(1., abs=0.3)
+    # AR(1): tau = (1 + rho) / (1 - rho) = 19, biased low by the window
+    assert 12 < _lm.autocorr_time_numpy(ar) < 22
+    assert _lm.autocorr_time_numpy(np.ones(10)) == 1. and _lm.autocorr_time_numpy(np.ones(2)) == 1.
+
+
+def _ar1(n, rho, seed):
+    # AR(1) errors of unit variance, correlated along the bands
+    rng = np.random.default_rng(seed)
+    e = np.empty(n)
+    e[0] = rng.standard_normal()
+    for i in range(1, n):
+        e[i] = rho * e[i - 1] + np.sqrt(1 - rho ** 2) * rng.standard_normal()
+    return e
+
+
+DENSE = np.arange(420., 751., 1.)
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_sd_scale(endmembers, solver):
+    # errors correlated over 30 nm on 331 bands: tau > 1, standard deviations scaled by sqrt(tau)
+    kw = dict(sza=20., vza=28., azi=134., solver=solver)
+    inv = {s: PixelInversion(Bands(DENSE, 3.), endmembers, sd_scale=s, **kw) for s in (None, 'tau')}
+    noise = 1 + 0.03 * _ar1(len(DENSE), np.exp(-1 / 30.), 1)
+    for x in (X_TRUE, np.r_[X_TRUE[:3], np.inf, 0., 0.]):
+        R = inv[None].forward(x) * noise
+        ref, res = inv[None].fit(R), inv['tau'].fit(R)
+        assert ref['tau'] > 2 and res['tau'] == pytest.approx(ref['tau'])
+        f = np.sqrt(ref['tau'])
+        np.testing.assert_allclose(res['log10_sd'], ref['log10_sd'] * f, rtol=1e-12)
+        if not ref['optically_deep']:
+            assert res['depth_sd'] == pytest.approx(ref['depth_sd'] * f, rel=1e-12)
+    with pytest.raises(ValueError, match='sd_scale'):
+        PixelInversion(Bands(CENTER, FWHM), endmembers, sd_scale='information')
+
+
+@needs_numba
+def test_sd_scale_lm_matches_scipy(endmembers):
+    kw = dict(sza=20., vza=28., azi=134., sd_scale='tau')
+    inv = {s: PixelInversion(Bands(DENSE, 3.), endmembers, solver=s, **kw) for s in ('scipy', 'lm')}
+    R = inv['lm'].forward(X_TRUE) * (1 + 0.03 * _ar1(len(DENSE), np.exp(-1 / 30.), 1))
+    a, s = inv['lm'].fit(R), inv['scipy'].fit(R)
+    assert a['tau'] == pytest.approx(s['tau'], rel=1e-2)
+    assert a['depth_sd'] == pytest.approx(s['depth_sd'], rel=2e-2)
+    many = inv['lm'].fit_many(np.array([R, R]))
+    np.testing.assert_allclose(many['depth_sd'], a['depth_sd'])
+
+
+def test_invert_image_tau(endmembers):
+    inv = PixelInversion(Bands(DENSE, 3.), endmembers, sza=20., vza=28., azi=134.)
+    R = inv.forward(X_TRUE) * (1 + 0.03 * _ar1(len(DENSE), np.exp(-1 / 30.), 1))
+    ds = xr.Dataset({'Rrs': (('y', 'x', 'wl'), np.broadcast_to(R, (1, 2, len(DENSE)))), 'sza': 20., 'vza': 28.,
+                     'azi': 134.}, coords={'wl': DENSE, 'fwhm': ('wl', np.full(DENSE.shape, 3.)), 'y': [0.],
+                                           'x': [0., 1.]})
+    out = invert_image(ds, endmembers, n_jobs=1)
+    scaled = invert_image(ds, endmembers, n_jobs=1, sd_scale='tau')
+    assert out.tau.dims == ('y', 'x') and np.all(out.tau.values > 2)
+    np.testing.assert_allclose(scaled.depth_sd.values, out.depth_sd.values * np.sqrt(out.tau.values), rtol=1e-5)
+    assert scaled.attrs['sd_scale'] == 'tau' and out.attrs['sd_scale'] == 'None'
+
+
+def test_sd_scale_multi_date_not_supported(endmembers):
+    from GRSshallowat.image import MultiDateInversion
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, sd_scale='tau')
+    with pytest.raises(NotImplementedError, match='sd_scale'):
+        MultiDateInversion([inv, inv])
+
+
+def test_band_correlation():
+    from GRSshallowat.image import band_correlation
+    c = np.array([400., 410., 430.])
+    assert band_correlation(c, None) is None
+    R = band_correlation(c, 20.)
+    np.testing.assert_allclose(R[0], [1., np.exp(-0.5), np.exp(-1.5)])
+    R = band_correlation(c, (20., 0.6))
+    np.testing.assert_allclose(np.diag(R), 1.)
+    assert R[0, 1] == pytest.approx(0.6 * np.exp(-0.5))
+    np.testing.assert_allclose(band_correlation(c, np.eye(3)), np.eye(3))
+    for bad in (-1., (20., 1.5), np.ones((2, 2)), 2 * np.eye(3), np.ones((3, 3)) - 2 * np.eye(3)):
+        with pytest.raises(ValueError, match='band_corr'):
+            band_correlation(c, bad)
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_band_corr_identity_is_independent(endmembers, solver):
+    # zero correlated share: the same fit as without band_corr
+    kw = dict(sza=20., vza=28., azi=134., solver=solver)
+    a = PixelInversion(Bands(CENTER, FWHM), endmembers, **kw)
+    b = PixelInversion(Bands(CENTER, FWHM), endmembers, band_corr=(20., 0.), **kw)
+    noise = 1 + 0.01 * np.sin(np.arange(len(CENTER)))
+    for x in (X_TRUE, np.r_[X_TRUE[:3], np.inf, 0., 0.]):
+        ra, rb = a.fit(a.forward(x) * noise), b.fit(b.forward(x) * noise)
+        for k in ('depth', 'depth_sd', 'chl', 'chi2', 'chi2_deep', 'optically_deep', 'tau'):
+            np.testing.assert_allclose(rb[k], ra[k], rtol=1e-9, err_msg=k)
+
+
+@needs_numba
+def test_band_corr_lm_matches_scipy(endmembers):
+    # whitened fit, same with both solvers, with missing bands and several patterns of valid bands in a batch
+    kw = dict(sza=20., vza=28., azi=134., band_corr=(30., 0.8))
+    inv = {s: PixelInversion(Bands(CENTER, FWHM), endmembers, solver=s, **kw) for s in ('scipy', 'lm')}
+    noise = 1 + 0.02 * _ar1(len(CENTER), np.exp(-8 / 30.), 2)
+    R = inv['lm'].forward(X_TRUE) * noise
+    R2 = R.copy()
+    R2[[3, 10]] = np.nan
+    R3 = inv['lm'].forward(np.r_[X_TRUE[:3], np.inf, 0., 0.]) * noise
+    batch = np.array([R, R2, R3, R])
+    many = inv['lm'].fit_many(batch)
+    for i, r in enumerate(batch):
+        a, s = inv['lm'].fit(r), inv['scipy'].fit(r)
+        assert a['optically_deep'] == s['optically_deep'] == many['optically_deep'][i]
+        for k in ('chl', 'chi2', 'chi2_deep', 'tau'):
+            assert a[k] == pytest.approx(s[k], rel=2e-3, abs=1e-6), k
+            assert many[k][i] == pytest.approx(a[k], rel=1e-9, abs=1e-12), k
+        np.testing.assert_allclose(a['log10_sd'], s['log10_sd'], rtol=2e-2)
+        if not a['optically_deep']:
+            assert a['depth'] == pytest.approx(s['depth'], rel=1e-4)
+            assert a['depth_sd'] == pytest.approx(s['depth_sd'], rel=2e-2)
+
+
+@needs_numba
+def test_band_corr_calibrated_uncertainty(endmembers):
+    # Monte Carlo: errors of 2 % correlated over 30 nm; without band_corr depth_sd is about 3 times too small,
+    # with the right correlation it matches the scatter of the retrieved depths
+    step = 3.
+    C = np.arange(420., 751., step)
+    kw = dict(sza=20., vza=28., azi=134., sigma_abs=1e-6, sigma_rel=0.02, solver='lm')
+    R0 = PixelInversion(Bands(C, 3.6), endmembers, **kw).forward(X_TRUE)
+    noise = np.array([_ar1(len(C), np.exp(-step / 30.), s) for s in range(150)])
+    ratio = {}
+    for corr in (None, 30.):
+        res = PixelInversion(Bands(C, 3.6), endmembers, band_corr=corr, **kw).fit_many(R0 * (1 + 0.02 * noise))
+        ok = (res['status'] >= 0) & (res['optically_deep'] == 0)
+        assert ok.mean() > 0.95
+        ratio[corr] = res['depth'][ok].std() / np.median(res['depth_sd'][ok])
+        if corr:
+            assert np.median(res['chi2'][ok]) == pytest.approx(1., abs=0.1)
+            assert np.median(res['tau'][ok]) == pytest.approx(1., abs=0.2)
+    assert ratio[None] > 2
+    assert 0.8 < ratio[30.] < 1.25
+
+
+@needs_numba
+def test_band_corr_multi_date(endmembers):
+    # one date: the joint fit is the single-date fit; two dates: block-diagonal whitening
+    from GRSshallowat.image import MultiDateInversion
+    kw = dict(sza=20., vza=28., azi=134., solver='lm', band_corr=(30., 0.8))
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, **kw)
+    noise = 1 + 0.02 * _ar1(len(CENTER), np.exp(-8 / 30.), 3)
+    R = np.array([inv.forward(X_TRUE) * noise, inv.forward(np.r_[X_TRUE[:3], np.inf, 0., 0.]) * noise])
+    a, m = inv.fit_many(R), MultiDateInversion([inv]).fit_many([R])
+    for k in ('depth', 'depth_sd', 'chi2', 'chi2_deep', 'optically_deep', 'status'):
+        np.testing.assert_allclose(m[k], a[k], rtol=1e-6, err_msg=k)
+    plain = PixelInversion(Bands(CENTER, FWHM), endmembers, sza=30., vza=10., azi=100., solver='lm')
+    two = MultiDateInversion([inv, plain])
+    R2 = plain.forward(X_TRUE)[None] * (1 + 0.01 * np.sin(np.arange(len(CENTER))))
+    res = two.fit_many([R[:1], R2])
+    assert res['status'][0] >= 0 and res['depth'][0] == pytest.approx(2.5, rel=0.05)
+    assert two._corr.shape == (2 * len(CENTER),) * 2
+    np.testing.assert_array_equal(two._corr[len(CENTER):, len(CENTER):], np.eye(len(CENTER)))
+
+
+def test_invert_image_band_corr(endmembers):
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, sza=20., vza=28., azi=134.)
+    R = inv.forward(X_TRUE)
+    ds = xr.Dataset({'Rrs': (('y', 'x', 'wl'), np.broadcast_to(R, (1, 2, len(CENTER)))), 'sza': 20., 'vza': 28.,
+                     'azi': 134.}, coords={'wl': CENTER, 'fwhm': ('wl', FWHM), 'y': [0.], 'x': [0., 1.]})
+    out = invert_image(ds, endmembers, n_jobs=1, band_corr=(30., 0.8))
+    np.testing.assert_allclose(out.depth.values, 2.5, rtol=1e-3)
+    assert out.attrs['band_corr'] == '(30.0, 0.8)'
+
+
+def test_repeatability_correlation():
+    # scenes = truth + smooth errors correlated over 30 nm (60 % of the variance) + white errors
+    from GRSshallowat import fusion
+    wl = np.arange(420., 701., 5.)
+    rng = np.random.default_rng(4)
+    ny, nx, n_scene = 6, 8, 4
+    base = 3e-3 * np.exp(-(wl - 500.) ** 2 / 2e4)
+    R = np.exp(-np.abs(wl[:, None] - wl[None]) / 30.)
+    Lc = np.linalg.cholesky(0.6 * R + 0.4 * np.eye(len(wl)))
+    scenes = {}
+    for s in range(n_scene):
+        e = Lc @ rng.standard_normal((len(wl), ny * nx))
+        Rrs = base[:, None] * (1 + 0.03 * e)
+        scenes[str(s)] = xr.Dataset({'Rrs': (('wl', 'y', 'x'), Rrs.reshape(len(wl), ny, nx))},
+                                    coords={'wl': wl, 'y': np.arange(ny), 'x': np.arange(nx)})
+    S = fusion.stack(scenes)
+    corr = fusion.repeatability_correlation(S, np.ones((ny, nx), bool))
+    assert corr.dims == ('wl', 'wl2') and corr.attrs['n_samples'] == n_scene * ny * nx
+    np.testing.assert_allclose(np.diag(corr), 1.)
+    L, f = fusion.fit_band_correlation(corr)
+    assert L == pytest.approx(30., rel=0.3) and f == pytest.approx(0.6, abs=0.12)
+    with pytest.raises(ValueError, match='fewer than 3'):
+        fusion.repeatability_correlation(S, np.zeros((ny, nx), bool))
