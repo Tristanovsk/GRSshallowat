@@ -566,11 +566,42 @@ Columns 5-6: std(depth) over the scaled `depth_sd` (1 = calibrated).
   water explains most of the lagoon and other shallow spectra as well as a
   bottom does: the offset-bottom degeneracy, not the noise model, limits a
   single PRISMA scene.
-- **Next:** constrain the offset by the other scenes rather than per scene:
-  joint fit PRISMA + EnMAP 06-10 + 06-11 (`invert_image_multi`, depth and
-  bottom shared, offset per date) with the PRISMA noise in `sigma_band` and
-  `band_corr` per date; lower `sigma_rel` for EnMAP until χ²ν ≈ 1 and redo
-  its retention; lower `sigma_rel` for
+- **Joint fit PRISMA + EnMAP 06-10 + 06-11 (2026-11-27,** scratchpad
+  `band_corr/joint.py`; pixels valid in the 3 scenes, 1500 per class; 11
+  stations, DW1 outside the common footprint). A: notebook joint fit; B:
+  offset per date, PRISMA noise in `sigma_band`, `band_corr` (20, 0.9) per
+  date; C: B with EnMAP σ halved; D: C without `band_corr`.
+
+  | | A | B | C | D |
+  |---|---|---|---|---|
+  | false bottoms, clearly deep (%) | 46.3 | 0.5 | 0.3 | 4.7 |
+  | χ²ν deep, P / E10 / E11 | 0.73 / 0.49 / 0.69 | 0.60 / 0.23 / 0.52 | 0.60 / 0.84 / 1.96 | 0.40 / 0.51 / 2.33 |
+  | lagoon / other shallow kept (%) | 98.5 / 85.9 | 32.9 / 25.8 | 8.3 / 21.5 | 33.7 / 30.9 |
+  | stations: shallow kept, within 2 sd | 10/10, 0/10 | 10/10, 6/10 | 10/10, 6/10 | 10/10, 1/10 |
+  | stations: MdAD, median H − field (m) | 0.82, +0.46 | 0.60, +0.12 | 0.61, +0.20 | 0.96, +0.81 |
+  | AW1 (20 m) | deep | 4.49 m | 4.55 m | 4.68 m |
+  | offset deep, P / E10 / E11 (1e-4) | | −1.1 / +7.4 / −0.5 | −1.1 / +7.1 / −0.4 | −1.3 / +7.3 / 0.0 |
+  | offset lagoon, P / E10 / E11 (1e-4) | | −10.4 / +1.3 / +0.9 | −15.4 / +0.3 / +0.7 | −14.0 / +1.5 / +1.2 |
+
+  B is the best compromise: the false bottoms of the clearly deep water go
+  from 46 % to 0.5 %, all the shallow stations are kept, the depths are
+  closer (MdAD 0.60 m, bias +0.12 m) and their uncertainties now cover the
+  field depth (6/10 within 2 sd against 0/10), but AW1 (20 m, EMODnet 9.8 m)
+  gets a 4.5 m bottom. The deep-water offsets per date are those of the
+  scene biases (EnMAP 06-10 +7e-4). The joint fit does not recover the
+  lagoon: EnMAP sees no bottom there on 10-11 June (brighter, probably more
+  turbid water), and PRISMA still trades the bottom for an offset of
+  -1e-3; giving EnMAP more weight (C) lowers the lagoon to 8 %. Without
+  `band_corr` (D) the uncertainties are overconfident again (1/10 within
+  2 sd). Against EMODnet the depths are +1.8-2.6 m too deep in every setup,
+  but only +0.1-0.2 m against the stations: EMODnet (~115 m) is not a
+  reference below 3 m. Halving the EnMAP σ suits 06-10 (χ²ν 0.84) but not
+  06-11 (1.96): σ per scene.
+- **Next:** B on the whole gulf (`invert_image_multi`, `date_kw` per scene),
+  confidence classes of `joint_best` recalibrated on the whitened
+  `depth_sd`; AW1: inspect the spectra of the three dates; the lagoon: a
+  prior on the PRISMA offset from its deep-water value only where EnMAP
+  sees no bottom, or accept it as unresolved on these dates; lower `sigma_rel` for
   EnMAP until χ²ν ≈ 1; run the joint 3-scene fit with `offset=True` and
   `band_corr=(20, 0.9)` per date; test S2 with the offset alone; then
   recalibrate `depth_sd_max` of the flags. `tau` / `sd_scale` stay
