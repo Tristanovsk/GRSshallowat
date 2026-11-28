@@ -202,7 +202,34 @@ much (or ``sigma`` too small). With :func:`~GRSshallowat.image.invert_image_mult
 give ``band_corr`` per date (``date_kw``); the dates are taken as
 independent of each other.
 
-**Band integration.** :class:`~GRSshallowat.image.Bands` integrates the
+**Performance.** The retrieval of a pixel with ``solver='lm'`` costs 70-90
+evaluations of the compiled model and its Jacobian (EnMAP, 52 bands: about
+8 ms; joint fit of PRISMA and two EnMAP dates: about 25-30 ms), most of it
+proportional to the fine wavelength grid. Recipes, measured on the ACTIUM
+scenes:
+
+- ``backend='threads'`` in :func:`~GRSshallowat.image.invert_image` and
+  :func:`~GRSshallowat.image.invert_image_multi`: the compiled fit releases
+  the GIL, so threads share the reflectance and the models, without
+  start-up nor copies; same results as the processes. Parallel efficiency
+  96 / 76 % with 4 / 8 workers against 61 / 51 % for the processes on short
+  runs; equal at 32 workers on a loaded machine. Keep the processes with
+  ``solver='scipy'``, whose fit holds the GIL.
+- ``Bands(center, fwhm, step=2)`` for EnMAP and PRISMA (FWHM 6-12 nm): the
+  model on a 2 nm grid is 1.1-1.5 times faster; the deep/shallow decisions
+  are unchanged and the depths within 6 mm (99th percentile; 0.05 % of the
+  pixels move by more than 0.1 m, very shallow pixels with close local
+  minima). Keep 1 nm for narrow bands.
+- ``band_corr`` adds about 25 % (one date) to 40 % (three dates) to the
+  fit.
+- dask brings nothing on one machine (its threads scheduler and a
+  ``LocalCluster`` of processes perform as the threads backend). On a
+  cluster, split the image in blocks of rows and call
+  :func:`~GRSshallowat.image.invert_image` on each block in a dask task
+  (``n_jobs=1``, or ``backend='threads'`` with the cores of the worker),
+  then concatenate the results along ``y``.
+
+ :class:`~GRSshallowat.image.Bands` integrates the
 model over Gaussian spectral responses. With ``Bands(center, fwhm,
 sza=...)`` (or ``irradiance=``), the integration is weighted by the
 downwelling irradiance, :math:`\int R_{rs} E_d S_k / \int E_d S_k`, as the

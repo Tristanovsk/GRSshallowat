@@ -1103,3 +1103,26 @@ def test_invert_image_multi_deep_margin_default(endmembers):
     assert a['deep_margin'] == 0. and a['date_gain_min'] == 2.
     assert run(band_corr=(20., 0.9))['deep_margin'] == 0.
     assert run(band_corr=(20., 0.9), deep_margin=10.)['deep_margin'] == 10.
+
+
+@needs_numba
+def test_invert_image_threads_backend(endmembers):
+    # threads and processes give the same results (compiled fit, GIL released)
+    from GRSshallowat.image import invert_image_multi
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, sza=20., vza=28., azi=134.)
+    depth = np.array([[1., 2., 3.], [4., np.nan, 2.5]])
+    R = np.full(depth.shape + (len(CENTER),), np.nan)
+    for (i, j), d in np.ndenumerate(depth):
+        if np.isfinite(d):
+            R[i, j] = inv.forward(np.r_[np.log10([2., 0.2, 0.03]), d, 0.6, 0.4])
+    ds = xr.Dataset({'Rrs': (('y', 'x', 'wl'), R), 'sza': 20., 'vza': (('y', 'x'), np.full(depth.shape, 28.)), 'azi': 134.},
+                    coords={'wl': CENTER, 'fwhm': ('wl', FWHM), 'y': [1., 0.], 'x': [0., 1., 2.]})
+    kw = dict(n_jobs=2, chunk_size=1, solver='lm')
+    a, b = invert_image(ds, endmembers, backend='processes', **kw), invert_image(ds, endmembers, backend='threads', **kw)
+    np.testing.assert_allclose(b.depth.values, a.depth.values, rtol=1e-12)
+    np.testing.assert_allclose(b.depth.values, depth, rtol=1e-3)
+    m = {be: invert_image_multi([ds, ds], endmembers, backend=be, n_jobs=2, chunk_size=1) for be in ('processes', 'threads')}
+    np.testing.assert_allclose(m['threads'].depth.values, m['processes'].depth.values, rtol=1e-12)
+    np.testing.assert_array_equal(m['threads'].optically_deep.values, m['processes'].optically_deep.values)
+    with pytest.raises(ValueError, match='backend'):
+        invert_image(ds, endmembers, backend='dask', **kw)

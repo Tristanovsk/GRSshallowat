@@ -24,6 +24,11 @@ and the project follows [Semantic Versioning](https://semver.org/).
   std(depth) / `depth_sd` 0.91-1.12 instead of 1.5-3.7, whitened $\chi^2_\nu$
   0.97-0.98, scatter of the 6 m depths down by up to 27 %; a length wrong by
   2-3 times gives 1.15-1.35. Without the option, the results are unchanged.
+- `backend='threads'` in `invert_image` and `invert_image_multi`: the
+  compiled fit (`solver='lm'`) releases the GIL, so threads share the data and
+  the models (built once per geometry bin under a lock); same results as the
+  processes, better efficiency with few workers. Default unchanged
+  ('processes').
 - `fusion.repeatability_correlation(S, mask)`: correlation of the deviations
   of the scenes to their per-pixel median between the bands (relative by
   default), and `fusion.fit_band_correlation(R)`: length and correlated share
@@ -36,6 +41,11 @@ and the project follows [Semantic Versioning](https://semver.org/).
   `band_corr`. Not supported by `MultiDateInversion` (raises).
 
 ### Changed
+- Compiled kernels (`_kernels`, `_lm`, `_lm_multi`): `error_model='numpy'` and
+  the fast-math flags that keep inf and nan (`_kernels.JIT`), about 10 % faster
+  on the full fits, results within 1e-9 m; the whitening multiplies by the
+  blocks of the dates only (block-diagonal correlation), 1.2 times faster for
+  three dates.
 - `invert_image_multi`: `deep_margin` defaults to 0 when a date has `band_corr`
   (in `kw` or `date_kw`), 24 otherwise as before. The margin of 24 compensated the
   false bottoms of the unwhitened joint fit; on top of the whitening it rejects real

@@ -54,7 +54,7 @@ scaled here (see `sd_scale` of :class:`~GRSshallowat.image.PixelInversion`).
 '''
 import numpy as np
 
-from ._kernels import HAS_NUMBA, shallow_rrs_nb, _shallow_rrs_loop
+from ._kernels import HAS_NUMBA, JIT, shallow_rrs_nb, _shallow_rrs_loop
 
 #: Columns of the output of :func:`fit_batch` before the IOPs, fractions and parameters
 FIXED_COLUMNS = ('depth', 'depth_sd', 'chi2', 'chi2_deep', 'optically_deep', 'bottom_share', 'nfev', 'status',
@@ -98,6 +98,17 @@ def autocorr_time(r):
         if k >= 5 * tau:
             break
     return min(max(tau, 1.), float(n))
+
+
+def _whiten(Wp, r, J, blk):
+    # r[:nb] <- Wp r[:nb], J[:nb] <- Wp J[:nb] in place, Wp block diagonal (blocks blk[d]:blk[d+1], the dates):
+    # one dense product per block (BLAS), the blocks between dates are zero and skipped
+    for d in range(blk.shape[0] - 1):
+        s, e = blk[d], blk[d + 1]
+        if e > s:
+            Wb = np.ascontiguousarray(Wp[s:e, s:e])
+            r[s:e] = Wb @ np.ascontiguousarray(r[s:e])
+            J[s:e] = Wb @ np.ascontiguousarray(J[s:e])
 
 
 def _band_residuals(r, w):
@@ -194,8 +205,9 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off
         if n_off:
             J[b, k] = w[b]
     if Wp.shape[0] > 0:
-        r[:nb] = Wp @ np.ascontiguousarray(r[:nb])
-        J[:nb] = Wp @ np.ascontiguousarray(J[:nb])
+        blk = np.empty(2, dtype=np.int64)
+        blk[0], blk[1] = 0, nb
+        _whiten(Wp, r, J, blk)
     if n_off:
         r[nb] = (delta - off0) * offw
         J[nb, k] = offw
@@ -480,22 +492,23 @@ if HAS_NUMBA:
     from numba import njit, prange
 
     _rrs = shallow_rrs_nb
-    _fractions = njit(cache=True)(_fractions)
-    _fractions_jac = njit(cache=True)(_fractions_jac)
-    _evaluate = njit(cache=True)(_evaluate)
-    _lm = njit(cache=True)(_lm)
-    _column_bottom = njit(cache=True)(_column_bottom)
+    _fractions = njit(**JIT)(_fractions)
+    _fractions_jac = njit(**JIT)(_fractions_jac)
+    _evaluate = njit(**JIT)(_evaluate)
+    _lm = njit(**JIT)(_lm)
+    _column_bottom = njit(**JIT)(_column_bottom)
     _sd = njit(cache=True)(_sd)
     autocorr_time_numpy = autocorr_time
     autocorr_time = njit(cache=True)(autocorr_time)
     _band_residuals = njit(cache=True)(_band_residuals)
+    _whiten = njit(**JIT)(_whiten)
     sd_free_numpy = _sd_free
     _sd_free = njit(cache=True)(_sd_free)
-    _fit_pixel = njit(cache=True)(_fit_pixel)
+    _fit_pixel = njit(**JIT)(_fit_pixel)
     #: fit of the pixels in one thread (e.g. in the processes of invert_image)
-    fit_batch = njit(cache=True, nogil=True)(_fit_batch)
+    fit_batch = njit(**JIT)(_fit_batch)
     #: fit of the pixels in parallel threads (numba.prange)
-    fit_batch_parallel = njit(cache=True, nogil=True, parallel=True)(_fit_batch)
+    fit_batch_parallel = njit(parallel=True, **JIT)(_fit_batch)
 else:  # pragma: no cover
     prange = range
     sd_free_numpy = _sd_free

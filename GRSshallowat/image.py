@@ -21,7 +21,8 @@ import multiprocessing
 import os
 import re
 import xml.etree.ElementTree as ET
-from concurrent.futures import ProcessPoolExecutor
+import threading
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 import warnings
 
@@ -1395,6 +1396,8 @@ class MultiDateInversion:
 
 
 _WORKER = {}
+#: models of the geometry bins built once when the workers are threads sharing `_WORKER`
+_WORKER_LOCK = threading.Lock()
 
 
 def _worker_init(config):
@@ -1402,29 +1405,40 @@ def _worker_init(config):
     _WORKER['config'] = config
 
 
+def _cached_model(geometry, build):
+    # model of a geometry bin, built once per process (and once for all the threads of a process)
+    cache = _WORKER.setdefault('inversions', {})
+    model = cache.get(geometry)
+    if model is None:
+        with _WORKER_LOCK:
+            model = cache.get(geometry)
+            if model is None:
+                model = cache[geometry] = build()
+    return model
+
+
 def _fit_chunk(task):
     # fit a chunk of pixels sharing a bin of the geometry; one PixelInversion per bin and per worker
     geometry, Rrs, iops, iops_sd, off0, offsd = task
-    cache = _WORKER.setdefault('inversions', {})
-    if geometry not in cache:
-        cfg = _WORKER['config']
-        sza, vza, azi = geometry
-        cache[geometry] = PixelInversion(cfg['bands'], cfg['endmembers'], sza=sza, vza=vza, azi=azi, **cfg['kw'])
-    return cache[geometry].fit_many(Rrs, parallel=False, iops=iops, iops_sd=iops_sd, offset_prior=off0,
-                                    offset_sd=offsd)
+    cfg = _WORKER['config']
+    sza, vza, azi = geometry
+    model = _cached_model(geometry, lambda: PixelInversion(cfg['bands'], cfg['endmembers'], sza=sza, vza=vza, azi=azi,
+                                                           **cfg['kw']))
+    return model.fit_many(Rrs, parallel=False, iops=iops, iops_sd=iops_sd, offset_prior=off0, offset_sd=offsd)
 
 
 def _fit_chunk_multi(task):
     # fit a chunk of pixels sharing a bin of the geometry of all the dates; one model per bin and per worker
     geometry, spectra, off0, offsd = task
-    cache = _WORKER.setdefault('inversions', {})
-    if geometry not in cache:
-        cfg = _WORKER['config']
+    cfg = _WORKER['config']
+
+    def build():
         inv = [PixelInversion(b, cfg['endmembers'], sza=geometry[3 * d], vza=geometry[3 * d + 1],
                               azi=geometry[3 * d + 2], **{**cfg['kw'], **dkw})
                for d, (b, dkw) in enumerate(zip(cfg['bands'], cfg['date_kw']))]
-        cache[geometry] = MultiDateInversion(inv, tide=cfg['tide'], date_test=cfg['date_test'])
-    res = cache[geometry].fit_many(spectra, offset_prior=off0, offset_sd=offsd)
+        return MultiDateInversion(inv, tide=cfg['tide'], date_test=cfg['date_test'])
+
+    res = _cached_model(geometry, build).fit_many(spectra, offset_prior=off0, offset_sd=offsd)
     res.pop('x')
     return res
 
@@ -1453,8 +1467,8 @@ def _mp_context():
     return multiprocessing.get_context('spawn')
 
 
-def _run_chunks(chunks, task, worker, config, store, n_jobs, progress):
-    # fit the chunks in parallel processes (at most 4 * n_jobs pending) and store the results in order
+def _run_chunks(chunks, task, worker, config, store, n_jobs, progress, backend='processes'):
+    # fit the chunks in parallel processes or threads (at most 4 * n_jobs pending) and store the results in order
     n_done = [0, 0]  # chunks, pixels
 
     def done(pos, res):
@@ -1471,8 +1485,15 @@ def _run_chunks(chunks, task, worker, config, store, n_jobs, progress):
         return
     n_workers = n_jobs or os.cpu_count()
     pending = collections.deque()
-    with ProcessPoolExecutor(max_workers=n_workers, mp_context=_mp_context(),
-                             initializer=_worker_init, initargs=(config,)) as executor:
+    if backend == 'threads':
+        _worker_init(config)
+        executor = ThreadPoolExecutor(max_workers=n_workers)
+    elif backend == 'processes':
+        executor = ProcessPoolExecutor(max_workers=n_workers, mp_context=_mp_context(), initializer=_worker_init,
+                                       initargs=(config,))
+    else:
+        raise ValueError("backend must be 'processes' or 'threads', got {!r}".format(backend))
+    with executor:
         try:
             for chunk in chunks:
                 pending.append((chunk[1], executor.submit(worker, task(chunk))))
@@ -1489,7 +1510,7 @@ def _run_chunks(chunks, task, worker, config, store, n_jobs, progress):
 
 
 def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_size=200, progress=False,
-                 dtype=np.float32, flag_kw=None, **kw):
+                 dtype=np.float32, flag_kw=None, backend='processes', **kw):
     r'''
     Retrieve the IOPs, the depth and the bottom fractions over the water
     pixels of an image (:class:`PixelInversion` per pixel).
@@ -1505,9 +1526,16 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
         NaN at all bands are skipped
     :param endmembers: bottom reflectances, ``xarray.DataArray`` (name, wl)
     :param bands: :class:`Bands`; default :func:`bands_of` (tabulated responses of the `srf_sensor` of `ds`, else Gaussians of its `fwhm`)
-    :param n_jobs: number of processes (default: number of CPUs; 1: no
-        subprocess). They are started with ``forkserver``: in a script, call
-        this function under ``if __name__ == '__main__':``
+    :param n_jobs: number of processes or threads (default: number of CPUs;
+        1: none, in the calling thread)
+    :param backend: 'processes' (default; started with ``forkserver``: in a
+        script, call this function under ``if __name__ == '__main__':``) or
+        'threads': with ``solver='lm'`` the compiled fit releases the GIL, so
+        that threads share the reflectance and the models without copies nor
+        start-up (ACTIUM joint fit of 3 dates, 4 / 8 workers on a loaded
+        40-core machine: 96 / 76 % parallel efficiency against 61 / 51 % for
+        the processes, same results). With ``solver='scipy'`` the fit holds
+        the GIL: keep the processes
     :param angle_step: bin of the angles (deg)
     :param chunk_size: number of pixels per task
     :param progress: print the progress
@@ -1621,7 +1649,7 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
         for k, v in res.items():
             out[k][pos] = v
 
-    _run_chunks(chunks, task, _fit_chunk, config, store, n_jobs, progress)
+    _run_chunks(chunks, task, _fit_chunk, config, store, n_jobs, progress, backend)
 
     def img(v):
         return v.reshape((ny, nx) + v.shape[1:])
@@ -1691,7 +1719,7 @@ def _corr_attr(spec):
 
 def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, date_kw=None, date_test=False,
                        n_jobs=None, angle_step=1., chunk_size=200, progress=False, dtype=np.float32, flag_kw=None,
-                       **kw):
+                       backend='processes', **kw):
     r'''
     Joint retrieval over several dates (sensors) on the same grid
     (:class:`MultiDateInversion` per pixel): one depth and one bottom per
@@ -1717,8 +1745,8 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
     :param date_test: bottom kept only if it improves each date
         (:class:`MultiDateInversion`); off by default, such pixels are kept
         with the flag `weak_date` (low confidence)
-    :param n_jobs, angle_step, chunk_size, progress, dtype, flag_kw: as
-        :func:`invert_image`
+    :param n_jobs, angle_step, chunk_size, progress, dtype, flag_kw, backend: as
+        :func:`invert_image` (the joint fit is always compiled: 'threads' suits it)
     :param kw: arguments of :class:`PixelInversion` shared by the dates;
         `deep_margin` 24 by default when no date has `band_corr` (0 for
         :class:`PixelInversion`): with independent errors, the errors of the
@@ -1820,7 +1848,7 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
         for k, v in res.items():
             out[k][pos] = v
 
-    _run_chunks(chunks, task, _fit_chunk_multi, config, store, n_jobs, progress)
+    _run_chunks(chunks, task, _fit_chunk_multi, config, store, n_jobs, progress, backend)
 
     def img(v):
         return v.reshape((ny, nx) + v.shape[1:])

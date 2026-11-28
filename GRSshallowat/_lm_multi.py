@@ -43,7 +43,7 @@ the Gaussian prior of the date (`off0`, `offw`, one residual per date), as in
 '''
 import numpy as np
 
-from ._kernels import HAS_NUMBA
+from ._kernels import HAS_NUMBA, JIT
 from . import _lm
 from ._lm import FTOL, GTOL, XTOL
 
@@ -111,9 +111,8 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, h0, b
             r[nb + d] = (delta - off0[d]) * offw[d]
             J[nb + d, ns + d * kb + k] = offw[d]
     if Wp.shape[0] > 0:
-        # whitening of the bands (block-diagonal: the errors of different dates are independent)
-        r[:nb] = Wp @ np.ascontiguousarray(r[:nb])
-        J[:nb] = Wp @ np.ascontiguousarray(J[:nb])
+        # whitening of the bands (block diagonal over the dates b0: their errors are independent)
+        _lm._whiten(Wp, r, J, b0)
     return r, J
 
 
@@ -378,11 +377,11 @@ def _fit_batch(Rs, w, n_valid_date, x0, starts, lower, upper, M, lo, hi, model, 
 if HAS_NUMBA:
     from numba import njit, prange
 
-    _evaluate = njit(cache=True)(_evaluate)
-    _lm_multi = njit(cache=True)(_lm_multi)
+    _evaluate = njit(**JIT)(_evaluate)
+    _lm_multi = njit(**JIT)(_lm_multi)
     _sd_free = njit(cache=True)(_sd_free)
-    _fit_pixel = njit(cache=True)(_fit_pixel)
-    fit_batch = njit(cache=True, nogil=True)(_fit_batch)
+    _fit_pixel = njit(**JIT)(_fit_pixel)
+    fit_batch = njit(**JIT)(_fit_batch)
 else:  # pragma: no cover
     prange = range
     fit_batch = None
