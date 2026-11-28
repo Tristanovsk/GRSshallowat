@@ -219,7 +219,12 @@ scenes:
   model on a 2 nm grid is 1.1-1.5 times faster; the deep/shallow decisions
   are unchanged and the depths within 6 mm (99th percentile; 0.05 % of the
   pixels move by more than 0.1 m, very shallow pixels with close local
-  minima). Keep 1 nm for narrow bands.
+  minima). ``step=4`` is 2.3 times faster than 1 nm on the joint
+  PRISMA + EnMAP fit, with the depths within 2 cm (99th percentile, at
+  most 7 cm on 800 ACTIUM pixels), well below the systematic uncertainty
+  of the depth (0.3 m); a pixel close to the deep/shallow threshold may
+  change class (0-0.25 % of the pixels from 3 to 5 nm). Keep 1 nm for
+  narrow bands.
 - ``band_corr`` adds about 25 % (one date) to 40 % (three dates) to the
   fit.
 - dask brings nothing on one machine (its threads scheduler and a
