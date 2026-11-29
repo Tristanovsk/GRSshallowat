@@ -639,6 +639,28 @@ Columns 5-6: std(depth) over the scaled `depth_sd` (1 = calibrated).
   61 / 33 km² (gain 6: 60 / 45 / 55), shallow stations 4 high, 6 medium,
   9/10 within 2u, false bottoms 0.6 % all `low`, AW1 `low`, DW1 deep.
   `retrieval_joint3_B0.nc` reflagged with 2.
+- **Speed of the joint fit (2026-11-28/29,** scratchpad `perf/`,
+  `band_corr/gulf_B4*.py`, `starts/`). Done (9b7db7f, 53eb0c3): compiler
+  options of the kernels (+10 %), whitening per date block (x1.2 on 3
+  dates), `backend='threads'` (96 / 76 % efficiency at 4 / 8 workers
+  against 61 / 51 % for the processes; equal at 32 on a loaded machine).
+  The model kernel is near the scalar limit (about 80 ns per wavelength), so
+  the cost scales with the fine grid: `Bands(step=4)` on the whole gulf
+  (B, margin 0) gives the same map: 27.7 % with a bottom (1 nm: 27.8 %),
+  false bottoms 0.57 % all `low`, high / medium / low 66.2 / 60.8 / 32.8
+  km², stations identical (AR1 2.12 m instead of 2.11), depths within 2.3
+  cm (p99; 57 px > 0.5 m, max 7.7 m, two close minima), deep/shallow
+  changed on 0.07 % (near the threshold, mostly `low` or deep): 451 s
+  with threads against 1462 s (2.3 times faster on the same machine state,
+  800-pixel test). `retrieval_joint3_B0_step4.nc`. Tried and dropped:
+  the Jacobian on the accepted steps only (same results, no gain: most
+  steps are accepted); fewer depth starts (1 m alone saves 35 % of the
+  evaluations but the 8 m start wins on 17 % of the shallow pixels by a
+  median 7 % of χ², not detectable from the χ² of the first fit: 11 % of
+  the shallow depths move > 0.1 m; adaptive second start for χ²ν > 1:
+  still 6 %); a third start at 3 m (lower χ² on 0.45 % of the water, 1.3 %
+  of the shallow depths move > 0.1 m, stations unchanged except AW5 0.21 ->
+  0.10 m, about 35 % slower): `depth_starts` (1, 8) kept.
 - **Next:** AW1: inspect the spectra
   of the three dates; the lagoon (53 % shallow with B): accept as partly
   unresolved on these dates; lower `sigma_rel` for
