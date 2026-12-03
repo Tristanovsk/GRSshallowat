@@ -278,11 +278,12 @@ def test_deep_water_ed_models(iops, level):
 @pytest.mark.parametrize('name, iop_var', [('grow_pow', 'bb_a'), ('poly2_fd', 'bssa'), ('grow_pow_k_fd', 'bb_a')])
 def test_deep_water_matches_invRrs_forward(iops, name, iop_var, level):
     # same reflectance as the forward model of invRrs >= 1.4 (relationship x illumination term),
-    # with the viewing angle in air refracted for level 0
+    # with the viewing angle in air refracted for level 0; without the water term that invRrs >= 1.6 adds by
+    # default to poly2_fd above the surface (relationship of the article, as DeepWater)
     from invRrs.forward import ForwardModel
     a, bb = iops
     star = xr.DataArray(np.full(wl.shape, 0.02), coords={'wl': wl}, dims='wl')
-    fm = ForwardModel(star, star, sza=30, level=level, model=name, iop_var=iop_var, wl_=wl)
+    fm = ForwardModel(star, star, sza=30, level=level, model=name, iop_var=iop_var, wl_=wl, water_term=False)
     fm.set_coef(sza=30, vza=25, azi=90, vza_air=True)
     a_sed = 0.3 * a.values
     ref = fm._relation_np(a.values, bb.values, a_sed=a_sed) * fm._fd_factor
