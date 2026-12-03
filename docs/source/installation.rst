@@ -14,14 +14,16 @@ Install invRrs
 invRrs provides the optical properties of pure seawater, the refractive
 index of water and the optically deep water reflectance (forward model,
 :py:class:`invRrs.forward.ForwardModel`). It is not on PyPI: install it from
-its repository first (version 1.4 or later).
+its repository first (version 1.6 or later; branch ``release/1.6`` until
+v1.6.0 is tagged). invRrs 1.6 brings the Bricaud et al. (1998) coefficients
+of ``species='B98'`` (:py:func:`invRrs.forward.bricaud1998_aphy_coef`).
 
 .. code-block:: bash
 
-   git clone --branch v1.4.0 https://github.com/Tristanovsk/invRrs.git
+   git clone --branch release/1.6 https://github.com/Tristanovsk/invRrs.git
    pip install -e invRrs
 
-To update an existing clone: ``git -C invRrs pull && git -C invRrs checkout v1.4.0``.
+To update an existing clone: ``git -C invRrs fetch && git -C invRrs checkout release/1.6 && git -C invRrs pull``.
 
 .. note::
 

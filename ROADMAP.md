@@ -669,14 +669,11 @@ Columns 5-6: std(depth) over the scaled `depth_sd` (1 = calibrated).
   recalibrate `depth_sd_max` of the flags. `tau` / `sd_scale` stay
   diagnostics.
 
-**Bricaud 1998 a*phy (fluorescence).** `forward.bricaud1998_aphy_coef`, on
-which `species='B98'` of GRSshallowat relies, exists only on invRrs
-`feature/fluorescence`: with the editable invRrs on another branch (now
-`research/clearest_waters`), `test_sigma_model_and_b98`,
-`test_phyto_absorption_b98` and `test_fit_iops_depth_bottom_b98` fail on
-the import. Ask for the merge into invRrs `develop` and a release (1.5),
-then raise the requirement; until then pin the branch in `requirements.txt`
-or ship the A, E table here.
+**Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
+`forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on
+invRrs `feature/fluorescence`; that branch is merged into invRrs
+`release/1.6` and the requirement raised to `invRrs>=1.6.0.dev0` (to
+`>=1.6` once v1.6.0 is tagged).
 
 **Other findings relevant to WP2/WP5.**
 - Raman (clearest_waters 03): 3 % of Rrs at 443 nm to 15.5 % at 560-709 nm

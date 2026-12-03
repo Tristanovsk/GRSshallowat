@@ -41,6 +41,13 @@ and the project follows [Semantic Versioning](https://semver.org/).
   `band_corr`. Not supported by `MultiDateInversion` (raises).
 
 ### Changed
+- **invRrs >= 1.6 is required** (`invRrs>=1.6.0.dev0`, branch `release/1.6`
+  until v1.6.0 is tagged): `species='B98'` needs
+  `invRrs.forward.bricaud1998_aphy_coef`, formerly only on invRrs
+  `feature/fluorescence`, now merged into `release/1.6`. invRrs 1.6 adds a
+  water term by default to `poly2_fd` above the surface; `DeepWater` keeps the
+  relationship of the article (the comparison test passes `water_term=False`).
+  README and installation page updated.
 - Compiled kernels (`_kernels`, `_lm`, `_lm_multi`): `error_model='numpy'` and
   the fast-math flags that keep inf and nan (`_kernels.JIT`), about 10 % faster
   on the full fits, results within 1e-9 m; the whitening multiplies by the
