@@ -672,8 +672,7 @@ Columns 5-6: std(depth) over the scaled `depth_sd` (1 = calibrated).
 **Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
 `forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on
 invRrs `feature/fluorescence`; that branch is merged into invRrs
-`release/1.6` and the requirement raised to `invRrs>=1.6.0.dev0` (to
-`>=1.6` once v1.6.0 is tagged).
+`release/1.6` and the requirement raised to `invRrs>=1.6` (v1.6.0 tagged 2026-12-03).
 
 **Other findings relevant to WP2/WP5.**
 - Raman (clearest_waters 03): 3 % of Rrs at 443 nm to 15.5 % at 560-709 nm

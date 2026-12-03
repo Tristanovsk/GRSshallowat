@@ -43,10 +43,10 @@ pure seawater and the refractive index of water.
 ## Installation
 
 GRSshallowat requires Python >= 3.9 and
-[invRrs](https://github.com/Tristanovsk/invRrs) >= 1.6 (branch `release/1.6` until v1.6.0 is tagged), which is not on PyPI:
+[invRrs](https://github.com/Tristanovsk/invRrs) >= 1.6, which is not on PyPI:
 
 ```bash
-git clone --branch release/1.6 https://github.com/Tristanovsk/invRrs.git
+git clone --branch v1.6.0 https://github.com/Tristanovsk/invRrs.git
 pip install -e invRrs
 
 git clone https://github.com/Tristanovsk/GRSshallowat.git

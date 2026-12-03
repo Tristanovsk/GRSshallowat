@@ -41,8 +41,7 @@ and the project follows [Semantic Versioning](https://semver.org/).
   `band_corr`. Not supported by `MultiDateInversion` (raises).
 
 ### Changed
-- **invRrs >= 1.6 is required** (`invRrs>=1.6.0.dev0`, branch `release/1.6`
-  until v1.6.0 is tagged): `species='B98'` needs
+- **invRrs >= 1.6 is required** (`git clone --branch v1.6.0`): `species='B98'` needs
   `invRrs.forward.bricaud1998_aphy_coef`, formerly only on invRrs
   `feature/fluorescence`, now merged into `release/1.6`. invRrs 1.6 adds a
   water term by default to `poly2_fd` above the surface; `DeepWater` keeps the

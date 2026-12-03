@@ -8,5 +8,4 @@ netCDF4>=1.6
 matplotlib>=3.7
 # invRrs >= 1.6: forward model in invRrs.forward, Ed-normalized LUT of poly2_fd and grow_pow_k_fd,
 # Bricaud et al. (1998) a*phy coefficients (invRrs.forward.bricaud1998_aphy_coef) of species='B98'.
-# 1.6.0.dev0 (branch release/1.6) until v1.6.0 is tagged: '>=1.6' alone would exclude the dev version.
-invRrs>=1.6.0.dev0
+invRrs>=1.6
