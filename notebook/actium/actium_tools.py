@@ -253,9 +253,18 @@ def run(file, ds, endmembers=None, **kw):
     return xr.load_dataset(file)
 
 
-def depth(o):
-    '''Depth of the optically shallow pixels, NaN elsewhere.'''
-    return o.depth.where((o.optically_deep == 0) & np.isfinite(o.depth))
+def depth(o, black_bottom_max=None):
+    '''
+    Depth of the optically shallow pixels, NaN elsewhere. With
+    `black_bottom_max`, the black-bottom solutions (bottom fractions summing to
+    less than it, flag `black_bottom` of GRSshallowat.flags) are read as
+    optically deep; None (default) keeps them.
+    '''
+    h = o.depth.where((o.optically_deep == 0) & np.isfinite(o.depth))
+    if black_bottom_max is not None:
+        from GRSshallowat.flags import black_bottom
+        h = h.where(~black_bottom(o, black_bottom_max))
+    return h
 
 
 # ---------------------------------------------------------------------------
@@ -431,7 +440,8 @@ def combine(a, b, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25)
     return xr.Dataset({'depth': h, 'depth_u': u, 'confidence': conf, 'n_shallow': n, 'dH': hb - ha})
 
 
-def joint_best(o, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25), medium=(1.0, 0.5)):
+def joint_best(o, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25), medium=(1.0, 0.5),
+               black_bottom='low', black_bottom_max=1e-3):
     '''
     Depth, uncertainty and confidence class of a joint fit of several dates
     (GRSshallowat.image.invert_image_multi), with the rules of `combine`:
@@ -449,11 +459,23 @@ def joint_best(o, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25)
     all the false bottoms of the clearly deep water (0.6 %) are `low` through
     `weak_date`.
 
+    Black-bottom solutions (bottom fractions summing to less than
+    `black_bottom_max`, flag `black_bottom` of GRSshallowat.flags; 2026-12-05):
+    `black_bottom` 'low' (default) keeps their depth in the `low` class,
+    'deep' reads them as optically deep, None leaves them as they are. On the
+    whitened joint fit they are 4161 pixels (2.3 % of the shallow water, all
+    low or medium before), near the slopes and in the turbid Arachtos water,
+    with AW1 (20 m, at 4.5 m) but also AR2a/b (1.4 m, at 2.08 m within 2u):
+    'deep' fixes AW1 but loses AR2 (shallow stations within 2u 9/10 -> 7/10),
+    so the flag only lowers the confidence.
+
     :return: xr.Dataset with `depth`, `depth_u` (m), `confidence` (0-3,
         CONFIDENCE_LABELS), `weak_date` (0/1)
     '''
     from GRSshallowat.flags import create_mask
-    h = depth(o)
+    if black_bottom not in ('low', 'deep', None):
+        raise ValueError("black_bottom: 'low', 'deep' or None, got {!r}".format(black_bottom))
+    h = depth(o, black_bottom_max if black_bottom == 'deep' else None)
     u = np.sqrt(np.maximum(o.depth_sd, sd_floor) ** 2 + u_sys[0] ** 2 + (u_sys[1] * h) ** 2).where(np.isfinite(h))
     valid = np.isfinite(o.status) & (o.status >= 0)
     weak = np.isfinite(h) & (create_mask(o.flags_shallowat, tokeep=['weak_date']) == 0)
@@ -463,6 +485,9 @@ def joint_best(o, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25)
     conf = xr.where(np.isfinite(h), xr.where((u <= np.maximum(high[0], high[1] * h)) & (o.chi2 <= chi2_max), 3,
                                              xr.where(u <= np.maximum(medium[0], medium[1] * h), 2, 1)), conf)
     conf = xr.where(weak, 1, conf)
+    if black_bottom == 'low':
+        from GRSshallowat.flags import black_bottom as black
+        conf = xr.where(np.isfinite(h) & black(o, black_bottom_max), 1, conf)
     return xr.Dataset({'depth': h, 'depth_u': u, 'confidence': conf, 'weak_date': weak.astype('uint8')})
 
 

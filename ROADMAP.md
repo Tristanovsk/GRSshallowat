@@ -1,6 +1,6 @@
 # Roadmap (draft): GRSshallowat on GRS / hGRS L2A images
 
-*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0).*
+*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter).*
 
 ## 0. Status and next steps (2026-11-22)
 
@@ -28,7 +28,10 @@ aqua3cs; section 3bis). The ACTIUM fusion study has its own plan:
    (22 Nov): masks written, Rrs within 1.1 % of e186d8d, so the gulf
    results should hold; the band offset remains to be explained (residual
    of the aerosol correction over dark water, detector offsets: test
-   `vnir_ramp` and the soft non-negativity with CAMS prior).
+   `vnir_ramp` and the soft non-negativity with CAMS prior). **Done
+   (2026-12-05):** all three scenes (and EnMAP 10 June `vnir_ramp`)
+   reprocessed; the whitened joint fit is unchanged on 2.1.0 (section 3ter,
+   `notebook/actium/rerun_hgrs_v210.py`).
 2. **Tabulated spectral responses** in `Bands` (`Bands.from_srf`,
    `load_srf`), with the S2A/S2B MSI and Landsat 8/9 OLI responses bundled,
    so that S2 is no longer integrated on Gaussians (B2 is 66 nm wide).
@@ -40,7 +43,9 @@ aqua3cs; section 3bis). The ACTIUM fusion study has its own plan:
    repeatability spectrum as `sigma_band`.
 5. Rerun the gulf and fusion notebooks on the 2.1.0 scenes; S2 with GRS ≥
    3.1.1; re-estimate band offsets; decide the reference product (joint fit
-   vs fused median).
+   vs fused median). *Joint fit B and band offsets rerun on 2.1.0
+   (2026-12-05): identical results; the notebooks still read the e186d8d
+   caches.*
 6. IOPs from the optically deep neighbours per date; then the S2 time
    series (2016-2025) with seasonal windows.
 7. Site libraries (Thau, ACTIUM) and the habitat validation with the
@@ -661,13 +666,73 @@ Columns 5-6: std(depth) over the scaled `depth_sd` (1 = calibrated).
   still 6 %); a third start at 3 m (lower χ² on 0.45 % of the water, 1.3 %
   of the shallow depths move > 0.1 m, stations unchanged except AW5 0.21 ->
   0.10 m, about 35 % slower): `depth_starts` (1, 8) kept.
-- **Next:** AW1: inspect the spectra
-  of the three dates; the lagoon (53 % shallow with B): accept as partly
+- **Next:** ~~AW1: inspect the spectra of the three dates~~ (done
+  2026-12-05, below); the lagoon (53 % shallow with B): accept as partly
   unresolved on these dates; lower `sigma_rel` for
   EnMAP until χ²ν ≈ 1; run the joint 3-scene fit with `offset=True` and
   `band_corr=(20, 0.9)` per date; test S2 with the offset alone; then
   recalibrate `depth_sd_max` of the flags. `tau` / `sd_scale` stay
   diagnostics.
+
+**Joint fit B on the hGRS 2.1.0 scenes (2026-12-05,**
+`notebook/actium/rerun_hgrs_v210.py`, caches `data/actium/hgrs_v2.1.0`,
+`data/actium/fusion_v2.1.0`; GRSshallowat 0.5.0, invRrs 1.6.0). Over the
+clearly deep water the 2.1.0 Rrs are within 0.6 % of e186d8d for EnMAP 10
+June (0.989-0.998 at 443-705 nm), identical for EnMAP 11 June, and within
+2 % for PRISMA (0.981 at 665 nm, 1.013 at 705 nm); same water masks and grid.
+The band offsets are unchanged (rms 3.30 / 3.45 / 3.81 against 3.28 / 3.45 /
+3.79e-4 sr-1) and so is the joint fit (1595 s): 27.7 % of the water with a
+bottom, false bottoms 0.6 % (all `low`), 9/10 shallow stations within 2u,
+MdAE 0.60 m, high / medium / low 66.4 / 60.6 / 33.0 km2; where both runs are
+shallow (177 k px) the median difference is 0.00 m, the stations move by
+0.02 m at most. The deep-water offset of EnMAP 10 June stays at +6.3e-4
+(PRISMA -1.1, EnMAP 11 June -0.7): the band offsets and the scene bias do
+not come from what changed in hGRS between e186d8d and 2.1.0. invRrs 1.6
+changes nothing here: the pixel model of GRSshallowat takes only the pure
+water of invRrs (`get_iopw` with `bbw_model='smith_baker1981'`, no water
+term, no Raman); adopting the 1.6 defaults (Zhang 2009 seawater bbw, salinity
+35, water term, Raman) would be a change of the model of GRSshallowat.
+
+**Stations AW5 and AW1 (2026-12-05,** joint fit B on 2.1.0; refits of the
+station pixels with the B settings).
+- **AW5** (2.3 m, "Optically deep sandy bottom", 2.0 NTU; retrieved 0.21 m,
+  `high`): very likely a **position mismatch**. At the recorded position all
+  three dates see a bright, very shallow bottom: Rrs(705)/Rrs(665) 1.4-1.6
+  (the bottom shows through in the red edge), the 7x7 neighbourhood at
+  0.1-0.35 m, EMODnet 0 m (coastline); bottom share at 560 nm 0.83-1.0,
+  χ² gain of the bottom 35-62 per date; with the depth fixed at 2.3 m the fit
+  is clearly worse (χ²ν 1.73 against 0.52, IOPs at their bounds), and other
+  end-members (wet sand, *Cymodocea*, mud) stay at 0.1-0.2 m. The Optosky
+  spectrum of the station (ID8, 9 June 08:04, passes the aqua3cs mask) differs
+  by 36-62 % (relative rmsd, 440-690 nm) from the station pixel; the pixels
+  matching it best (8-11 %) are 700-800 m south, in optically deep water, and
+  2.1-2.4 m is first retrieved 270-300 m south of the recorded position (the
+  drop-off of the plateau). To do: check the GPS track and the timestamps of
+  the photo-quadrats (B36/45, ...); until then AW5 is a position mismatch in
+  the station validation, not a retrieval error.
+- **AW1** (20 m, "Deep water", EMODnet 9.8 m; retrieved 4.5 m, `low`): a
+  **black-bottom solution**. Both bottom fractions are 0 (bottom share 0 on
+  every date): the fit darkens a turbid column (bbp550 0.05-0.06 m-1) with a
+  black bottom at 4.5 m; the fit without bottom is about as good (χ²ν 0.42
+  against 0.37, 0.43 with the depth fixed at 20 or 9.8 m), u 3.7 m. The pixel
+  is at the foot of the slope of the Arachtos West plateau; northwards the
+  same solution goes on for 240 m (1.7-4.5 m). Its satellite Rrs are about
+  twice the Optosky ones of the station (ID1, ID2, 9 June, outside the
+  aqua3cs mask) and three times the clearly deep median at 560 nm.
+- **Black bottoms, gulf-wide:** 4161 shallow pixels (2.3 % of the shallow
+  water) have fractions summing to < 1e-3 (median depth 3.3 m, 5-95 %
+  1.9-4.4 m; bbp550 0.07 m-1 on EnMAP 10 June), all `low` (2472) or `medium`
+  (1689), none in the clearly deep water. They include AW1 but also **AR2a/b**
+  (1.4 m, Arachtos mouth, retrieved 2.08 m, within 2u); AR1 (1.7 m) is nearly
+  black (*Zostera* 0.016, bottom share 0.005). Read as optically deep, they
+  fix AW1 (deep stations 2/2) but lose AR2 (shallow stations within 2u
+  9/10 -> 7/10; Arachtos shallow 33.9 -> 28.5 %). **Done:** flag
+  `black_bottom` (bit 15, `black_bottom_max` 1e-3) in `GRSshallowat.flags`,
+  and `actium_tools.joint_best(black_bottom='low')` by default: their depth
+  is kept in the `low` class (1.5 km2 medium -> low, AR2 low, stations and
+  false bottoms unchanged); `black_bottom='deep'` reads them as optically
+  deep. Next: a lower bound on the bottom albedo (sum of the fractions) as an
+  alternative, and the black bottoms of the S2 fits.
 
 **Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
 `forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on
