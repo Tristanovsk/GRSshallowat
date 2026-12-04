@@ -37,7 +37,9 @@ V21 = at.DATA / 'hgrs_v2.1.0'
 FUS21 = at.DATA / 'fusion_v2.1.0'
 V2, FUS = at.DATA / 'hgrs_v2', at.DATA / 'fusion'
 WL = (432., 720.)
-enc = lambda ds: {v: {'dtype': 'float32', 'zlib': True} for v in ds.data_vars}  # noqa: E731
+#: float variables stored as float32; integer ones (flags_shallowat) kept as they are
+enc = lambda ds: {v: {'dtype': 'float32', 'zlib': True} if ds[v].dtype.kind == 'f' else {'zlib': True}  # noqa: E731
+                 for v in ds.data_vars}
 pd.set_option('display.width', 250)
 pd.set_option('display.max_columns', 30)
 
@@ -144,7 +146,10 @@ def main():
         log('joint fit B: {:.0f} s'.format(time.time() - t0))
 
     # 4. comparison with the e186d8d run
-    runs = {'e186d8d': xr.load_dataset(FUS / 'retrieval_joint3_B0_step4.nc'), '2.1.0': xr.load_dataset(fB)}
+    # flags_shallowat of the e186d8d step-4 run (and of a 2.1.0 run written before the fix of enc) stored as float32
+    flags_int = lambda o: o.assign(flags_shallowat=o.flags_shallowat.fillna(0).astype('uint32'))  # noqa: E731
+    runs = {'e186d8d': flags_int(xr.load_dataset(FUS / 'retrieval_joint3_B0_step4.nc')),
+            '2.1.0': flags_int(xr.load_dataset(fB))}
     log('classes:\n' + at.class_table(runs, CLEAR).to_string())
     st = at.stations()
     best = {k: at.joint_best(o) for k, o in runs.items()}
