@@ -264,6 +264,15 @@ good-quality depths:
    # other thresholds on a saved retrieval
    flags = retrieval_flags(res, chi2_max=2., depth_sd_max=(0.3, 0.2))
 
+``black_bottom`` marks the shallow solutions whose bottom fractions sum to
+almost zero (below ``black_bottom_max``, 0.001): the fit darkens a turbid
+water column with a black bottom, and the depth rests on that darkening only,
+with no bottom signal (``bottom_share`` 0). On the ACTIUM joint fit they are
+2.3 % of the shallow water, on the slopes and in the turbid Arachtos water,
+and they include a real bottom (1.4 m, retrieved at 2.1 m) as well as a false
+one (20 m, at 4.5 m): read their depths as of low confidence, or add
+``'black_bottom'`` to `tomask`.
+
 Fixed IOPs
 ----------
 

@@ -40,13 +40,20 @@ bit     name                  set where
                               (twice the number of shared parameters by
                               default): the bottom is mostly supported by the
                               other dates, depth of low confidence
+15      black_bottom          shallow, but the bottom fractions sum to less
+                              than `black_bottom_max`: a black bottom that only
+                              darkens a turbid water column, with no bottom
+                              signal at 560 nm. Either a real dark bottom
+                              (ACTIUM AR2, 1.4 m, retrieved at 2.1 m) or a
+                              false one (AW1, 20 m, at 4.5 m, the fit without
+                              bottom about as good): depth of low confidence
 ======  ====================  ==================================================
 
 Good-quality depths, e.g.: ``create_mask(res.flags_shallowat,
 tomask=['nodata', 'too_few_bands', 'fit_failed', 'not_converged',
 'optically_deep', 'depth_at_min', 'depth_at_max', 'high_chi2',
-'high_depth_sd']) == 0``; ``'weak_date'`` added to `tomask` keeps the
-depths supported by each date.
+'high_depth_sd']) == 0``; ``'weak_date'`` and ``'black_bottom'`` added to
+`tomask` keep the depths supported by each date and by a bottom signal.
 '''
 import inspect
 
@@ -74,6 +81,8 @@ FLAGS = {
     'low_bottom_share': (13, 'share of the bottom in the subsurface reflectance at 560 nm below {:g}'),
     'weak_date': (14, 'joint fit of several dates: shallow, but the bottom lowers the chi-square of a date by less '
                       'than {:g}'),
+    'black_bottom': (15, 'shallow, but the bottom fractions sum to less than {:g} (black bottom darkening a turbid '
+                         'water column, no bottom signal): depth of low confidence'),
 }
 
 NUMBER_OF_FLAGS = 32
@@ -101,8 +110,27 @@ def _at_bound(v, bounds, log, tol):
     return (x <= lo + eps) | (x >= hi - eps), x <= lo + eps, x >= hi - eps
 
 
+def black_bottom(res, black_bottom_max=1e-3):
+    r'''
+    Shallow pixels of a retrieval whose bottom fractions sum to less than
+    `black_bottom_max` (flag `black_bottom`): the fit uses a black bottom to
+    darken a turbid water column, its share of the reflectance is zero and
+    the depth rests on that darkening only (a real dark bottom or a false
+    one). False where the retrieval has no ``fraction`` variable.
+
+    :param res: ``xarray.Dataset`` of :func:`~GRSshallowat.image.invert_image`
+        or :func:`~GRSshallowat.image.invert_image_multi`
+    :param black_bottom_max: threshold on the sum of the fractions
+    :return: ``xarray.DataArray`` (y, x) of bool
+    '''
+    shallow = (res['status'] >= 0) & (res['optically_deep'] == 0)
+    if 'fraction' not in res:
+        return xr.zeros_like(shallow)
+    return shallow & (res['fraction'].sum('endmember', min_count=1) < black_bottom_max)
+
+
 def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bottom_share_min=0.1, bound_tol=1e-3,
-                    date_gain_min=None):
+                    date_gain_min=None, black_bottom_max=1e-3):
     r'''
     Bit field ``flags_shallowat`` of a retrieval of
     :func:`GRSshallowat.image.invert_image` (see :data:`FLAGS`).
@@ -118,6 +146,8 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
     :param bound_tol: fraction of the range of a parameter (in log10 for the
         IOPs) within which it is at a bound (the solvers stay strictly within
         the bounds)
+    :param black_bottom_max: threshold of `black_bottom` on the sum of the
+        bottom fractions
     :param date_gain_min: threshold of `weak_date` on `chi2_gain_date`
         (joint fit of several dates); default: the attribute
         ``date_gain_min`` of `res` (twice the number of parameters shared by
@@ -164,6 +194,7 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
         'high_depth_sd': shallow & ~(res['depth_sd'] <= np.maximum(sd_abs, sd_rel * res['depth'])),
         'low_bottom_share': shallow & (bottom_share < bottom_share_min),
         'weak_date': weak,
+        'black_bottom': black_bottom(res, black_bottom_max),
     }
     descriptions = {
         'depth_at_min': FLAGS['depth_at_min'][1].format(bounds['depth'][0]),
@@ -174,6 +205,7 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
         'high_depth_sd': FLAGS['high_depth_sd'][1].format(sd_abs, sd_rel),
         'low_bottom_share': FLAGS['low_bottom_share'][1].format(bottom_share_min),
         'weak_date': FLAGS['weak_date'][1].format(date_gain_min),
+        'black_bottom': FLAGS['black_bottom'][1].format(black_bottom_max),
     }
     names = np.full(NUMBER_OF_FLAGS, 'None', dtype=object)
     flag_descriptions = np.full(NUMBER_OF_FLAGS, 'None', dtype=object)
@@ -187,7 +219,7 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
                    'flag_descriptions': flag_descriptions.astype(str).tolist(),
                    'chi2_max': chi2_max, 'depth_sd_max': list(depth_sd_max),
                    'bottom_share_min': bottom_share_min, 'bound_tol': bound_tol,
-                   'date_gain_min': date_gain_min}
+                   'date_gain_min': date_gain_min, 'black_bottom_max': black_bottom_max}
     flags.name = FLAG_NAME
     return flags
 

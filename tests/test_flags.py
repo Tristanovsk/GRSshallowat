@@ -56,6 +56,19 @@ def test_retrieval_flags():
     assert bits(flags.retrieval_flags(res, depth_sd_max=(0.05, 0.)), 'high_depth_sd').sum() == 7  # all the shallow pixels
 
 
+def test_black_bottom():
+    # shallow pixels: bottom fractions summing to 0 (black bottom), 0.016 (dark seagrass, ACTIUM AR1), 0.5; deep pixel
+    res = _res(optically_deep=[0, 0, 0, 1], depth=[4.5, 2.1, 1., np.nan])
+    res['fraction'] = (('endmember', 'y', 'x'), np.array([[[0., 0., .2, np.nan]], [[0., .016, .3, np.nan]]]))
+    f = flags.retrieval_flags(res)
+    assert bits(f, 'black_bottom').tolist() == [True, False, False, False]
+    assert f.attrs['flag_names'][15] == 'black_bottom' and '0.001' in f.attrs['flag_descriptions'][15]
+    assert bits(flags.retrieval_flags(res, black_bottom_max=0.02), 'black_bottom').tolist() == [True, True, False, False]
+    assert flags.black_bottom(res).values[0].tolist() == [True, False, False, False]
+    # no fraction variable: never set
+    assert not bits(flags.retrieval_flags(res.drop_vars('fraction')), 'black_bottom').any()
+
+
 def test_create_mask():
     f = flags.retrieval_flags(_res(status=[np.nan, 2, 2], optically_deep=[np.nan, 1, 0],
                                    depth=[np.nan, np.nan, 2]))

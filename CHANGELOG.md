@@ -7,6 +7,13 @@ and the project follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Flag `black_bottom` (bit 15 of `flags_shallowat`, threshold
+  `black_bottom_max` 1e-3 of `retrieval_flags`, helper `flags.black_bottom`):
+  shallow solutions whose bottom fractions sum to almost zero, a black bottom
+  darkening a turbid water column with no bottom signal. On the ACTIUM
+  whitened joint fit: 4161 pixels (2.3 % of the shallow water), with the
+  deep station AW1 (20 m, retrieved at 4.5 m) but also AR2 (1.4 m, at 2.1 m):
+  a low-confidence depth, not optically deep.
 - `tau` in the results of `PixelInversion.fit` / `fit_many` (scipy and
   `solver='lm'`) and of `invert_image`: integrated autocorrelation time of
   the weighted residuals of the retained fit along the bands
