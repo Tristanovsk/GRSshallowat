@@ -47,6 +47,14 @@ HGRS_V2 = Path('/data/satellite/hgrs_reprocessing/actium_v2.1dev_e186d8d')
 ENMAP_L2A_V2 = HGRS_V2 / 'enmap' / ENMAP_L2A.name.replace('V1.1.2', 'V2.0.0')
 ENMAP_L2A_V2_RAMP = HGRS_V2 / 'enmap_vnir_ramp' / ENMAP_L2A_V2.name
 PRISMA_L2A_V2 = HGRS_V2 / 'prisma' / 'PRS_L2A_hgrs_20260602093219_20260602093223_0001_V2.0.0.nc'
+#: reprocessing with hGRS 2.1.0 (code snapshot of the tag v2.1.0), 22-28 November 2026
+HGRS_V21 = Path('/data/satellite/hgrs_reprocessing/actium_v2.1.0')
+ENMAP11_L1C = 'ENMAP01-____L1C-DT0000198049_20260611T101251Z_004_V010506_20260617T061732Z'
+ENMAP11_META = ENMAP_META.parents[1] / ENMAP11_L1C / (ENMAP11_L1C + '-METADATA.XML')
+ENMAP_L2A_V21 = HGRS_V21 / 'enmap' / ENMAP_L2A.name.replace('V1.1.2', 'V2.1.0')
+ENMAP_L2A_V21_RAMP = HGRS_V21 / 'enmap_vnir_ramp' / ENMAP_L2A_V21.name
+ENMAP11_L2A_V21 = HGRS_V21 / 'enmap' / (ENMAP11_L1C.replace('L1C', 'L2A_hgrs') + '_V2.1.0.nc')
+PRISMA_L2A_V21 = HGRS_V21 / 'prisma' / 'PRS_L2A_hgrs_20260602093219_20260602093223_0001_V2.1.0.nc'
 STATIONS = '/data/insitu/actium/field_trip/Stations/ACTIUM_stations_WGS84.shp'
 EMODNET = '/data/insitu/actium/EMODNET/EMODNET_Gulf.tif'
 ENDMEMBERS = ['Average White Sand', 'Average Zostera muelleri']
@@ -207,6 +215,27 @@ def estimate_offset(ds, mask, n=300, seed=7, endmembers=None, wl_max=690., itera
         hf[wl > wl_max] = 0.
         corr = corr + hf
     return corr
+
+
+def band_noise(ds, mask):
+    '''
+    Per-band white noise of the Rrs (sr-1, on ds.wl) from the band-to-band
+    roughness over `mask` (deep water): E_k = R_k - (a R_{k-1} + (1 - a) R_{k+1})
+    with a the linear-interpolation weight; for independent noise of equal sd s,
+    var(E) = s^2 (1 + a^2 + (1 - a)^2); robust sd = 1.4826 MAD. The end bands
+    take the value of their neighbour. Used for PRISMA in the whitened joint fit
+    (ROADMAP 3ter, 2026-11-27).
+    '''
+    wl = ds.wl.values
+    C = ds.Rrs.transpose('wl', 'y', 'x').values.astype(float)
+    m = np.isfinite(C).all(axis=0) & np.asarray(mask)
+    noise = np.full(len(wl), np.nan)
+    for j in range(1, len(wl) - 1):
+        a = (wl[j + 1] - wl[j]) / (wl[j + 1] - wl[j - 1])
+        e = (C[j] - (a * C[j - 1] + (1 - a) * C[j + 1]))[m]
+        noise[j] = 1.4826 * np.median(np.abs(e - np.median(e))) / np.sqrt(1 + a ** 2 + (1 - a) ** 2)
+    noise[0], noise[-1] = noise[1], noise[-2]
+    return noise
 
 
 def apply_offset(ds, offset):
