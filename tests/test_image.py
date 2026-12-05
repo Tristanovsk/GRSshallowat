@@ -1063,7 +1063,9 @@ def test_invert_image_band_corr(endmembers):
     out = invert_image(ds, endmembers, n_jobs=1, band_corr=(30., 0.8))
     np.testing.assert_allclose(out.depth.values, 2.5, rtol=1e-3)
     assert out.attrs['band_corr'] == '(30.0, 0.8)' and out.attrs['albedo_bounds'] == 'none'
-    assert invert_image(ds, endmembers, n_jobs=1, albedo_bounds=(0., 1.)).attrs['albedo_bounds'] == [0., 1.]
+    a = invert_image(ds, endmembers, n_jobs=1, albedo_bounds=(0., 1.)).attrs
+    assert a['albedo_bounds'] == [0., 1.] and a['sum_to_one'] == 0
+    assert invert_image(ds, endmembers, n_jobs=1, sum_to_one=True).attrs['sum_to_one'] == 1
     # threshold of high_depth_sd: whitened default, (0.4, 0.25) without band_corr, flag_kw in the attribute
     assert out.attrs['depth_sd_max'] == [0.8, 0.4] == out.flags_shallowat.attrs['depth_sd_max']
     assert invert_image(ds, endmembers, n_jobs=1).attrs['depth_sd_max'] == [0.4, 0.25]

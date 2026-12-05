@@ -50,12 +50,20 @@ bit     name                  set where
                               (ACTIUM AR2, 1.4 m, retrieved at 2.1 m) or a
                               false one (AW1, 20 m, at 4.5 m, the fit without
                               bottom about as good): depth of low confidence
+16      bright_bottom         shallow, but the sum of the bottom fractions is at
+                              its upper bound (every fraction at 1, or the
+                              albedo at the maximum of `albedo_bounds`): a
+                              bottom brighter than any end-member, which a
+                              clear deep water column can mimic (ACTIUM: 1.5 %
+                              of the shallow water, at 5-17 m, about 3 m
+                              deeper than EMODnet): depth of low confidence.
+                              Never set with `sum_to_one`
 ======  ====================  ==================================================
 
 Good-quality depths, e.g.: ``create_mask(res.flags_shallowat,
 tomask=['nodata', 'too_few_bands', 'fit_failed', 'not_converged',
 'optically_deep', 'depth_at_min', 'depth_at_max', 'high_chi2',
-'high_depth_sd']) == 0``; ``'weak_date'`` and ``'black_bottom'`` added to
+'high_depth_sd']) == 0``; ``'weak_date'``, ``'black_bottom'`` and ``'bright_bottom'`` added to
 `tomask` keep the depths supported by each date and by a bottom signal.
 '''
 import inspect
@@ -86,6 +94,8 @@ FLAGS = {
                       'than {:g}'),
     'black_bottom': (15, 'shallow, but the bottom fractions sum to less than {:g} (black bottom darkening a turbid '
                          'water column, no bottom signal): depth of low confidence'),
+    'bright_bottom': (16, 'shallow, but the sum of the bottom fractions is at its upper bound ({}): a bottom brighter '
+                          'than any end-member, which a clear deep water column can mimic: depth of low confidence'),
 }
 
 NUMBER_OF_FLAGS = 32
@@ -158,6 +168,45 @@ def default_depth_sd_max(res, whitened=None):
             return tuple(float(v) for v in np.ravel(attrs['depth_sd_max']))
         whitened = str(attrs.get('band_corr', 'none')) != 'none'
     return DEPTH_SD_MAX_WHITENED if whitened else DEPTH_SD_MAX
+
+
+def bright_bottom(res, bound_tol=1e-3):
+    r'''
+    Shallow pixels of a retrieval whose sum of the bottom fractions is at its
+    upper bound (flag `bright_bottom`): every fraction at 1 with the free
+    fractions, the albedo at the maximum of the attribute ``albedo_bounds``
+    with :class:`~GRSshallowat.image.PixelInversion` ``albedo_bounds``. The
+    fit takes the brightest bottom it is allowed, at a depth that the water
+    column alone can explain (a clear deep water column mimics it). Never
+    set with the attribute ``sum_to_one``, a fixed albedo, or without a
+    ``fraction`` variable.
+
+    :param res: ``xarray.Dataset`` of :func:`~GRSshallowat.image.invert_image`
+        or :func:`~GRSshallowat.image.invert_image_multi`
+    :param bound_tol: fraction of the range within which a parameter is at
+        its bound, as :func:`retrieval_flags`
+    :return: ``xarray.DataArray`` (y, x) of bool
+    '''
+    shallow = (res['status'] >= 0) & (res['optically_deep'] == 0)
+    if 'fraction' not in res or int(res.attrs.get('sum_to_one', 0)):
+        return xr.zeros_like(shallow)
+    ab = res.attrs.get('albedo_bounds', 'none')
+    if isinstance(ab, str):
+        return shallow & (res['fraction'] >= 1. - bound_tol).all('endmember') & res['fraction'].notnull().all('endmember')
+    lo, hi = (float(b) for b in np.ravel(ab))
+    if hi <= lo:
+        return xr.zeros_like(shallow)
+    return shallow & (res['fraction'].sum('endmember', min_count=1) >= hi - bound_tol * (hi - lo))
+
+
+def _bright_bound(res):
+    # upper bound of the sum of the fractions, for the description of bright_bottom
+    if int(res.attrs.get('sum_to_one', 0)):
+        return 'not set with sum_to_one'
+    ab = res.attrs.get('albedo_bounds', 'none')
+    if isinstance(ab, str):
+        return 'every fraction at 1'
+    return 'albedo at {:g}'.format(float(np.ravel(ab)[1]))
 
 
 def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=None, bottom_share_min=0.1, bound_tol=1e-3,
@@ -234,6 +283,7 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=None, bottom_sha
         'low_bottom_share': shallow & (bottom_share < bottom_share_min),
         'weak_date': weak,
         'black_bottom': black_bottom(res, black_bottom_max),
+        'bright_bottom': bright_bottom(res, bound_tol),
     }
     descriptions = {
         'depth_at_min': FLAGS['depth_at_min'][1].format(bounds['depth'][0]),
@@ -245,6 +295,7 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=None, bottom_sha
         'low_bottom_share': FLAGS['low_bottom_share'][1].format(bottom_share_min),
         'weak_date': FLAGS['weak_date'][1].format(date_gain_min),
         'black_bottom': FLAGS['black_bottom'][1].format(black_bottom_max),
+        'bright_bottom': FLAGS['bright_bottom'][1].format(_bright_bound(res)),
     }
     names = np.full(NUMBER_OF_FLAGS, 'None', dtype=object)
     flag_descriptions = np.full(NUMBER_OF_FLAGS, 'None', dtype=object)

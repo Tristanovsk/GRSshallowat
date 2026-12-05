@@ -89,6 +89,27 @@ def test_black_bottom():
     assert not bits(flags.retrieval_flags(res.drop_vars('fraction')), 'black_bottom').any()
 
 
+def test_bright_bottom():
+    # shallow pixels: both fractions at 1 (sum 2), one at 1, a mixed bottom; deep pixel
+    res = _res(optically_deep=[0, 0, 0, 1], depth=[9., 2., 1., np.nan])
+    res['fraction'] = (('endmember', 'y', 'x'), np.array([[[1., 1., .2, np.nan]], [[.9995, .5, .3, np.nan]]]))
+    f = flags.retrieval_flags(res)
+    assert bits(f, 'bright_bottom').tolist() == [True, False, False, False]
+    assert f.attrs['flag_names'][16] == 'bright_bottom' and 'every fraction at 1' in f.attrs['flag_descriptions'][16]
+    # albedo_bounds: the sum of the fractions at the maximum of the albedo
+    res['fraction'][:] = np.array([[[.6, .5, .2, np.nan]], [[.6, .5, .3, np.nan]]])
+    res.attrs['albedo_bounds'] = [0., 1.2]
+    f = flags.retrieval_flags(res)
+    assert bits(f, 'bright_bottom').tolist() == [True, False, False, False] and 'albedo at 1.2' in f.attrs['flag_descriptions'][16]
+    res.attrs['albedo_bounds'] = [1.2, 1.2]   # fixed albedo
+    assert not flags.bright_bottom(res).any()
+    # sum_to_one, or no fraction variable: never set
+    res.attrs.update({'albedo_bounds': 'none', 'sum_to_one': 1})
+    res['fraction'][:] = 1.
+    assert not bits(flags.retrieval_flags(res), 'bright_bottom').any()
+    assert not flags.bright_bottom(res.drop_vars('fraction')).any()
+
+
 def test_create_mask():
     f = flags.retrieval_flags(_res(status=[np.nan, 2, 2], optically_deep=[np.nan, 1, 0],
                                    depth=[np.nan, np.nan, 2]))

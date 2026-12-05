@@ -298,6 +298,14 @@ and they include a real bottom (1.4 m, retrieved at 2.1 m) as well as a false
 one (20 m, at 4.5 m): read their depths as of low confidence, or add
 ``'black_bottom'`` to `tomask`.
 
+``bright_bottom`` marks the other end: shallow solutions whose sum of the
+fractions is at its upper bound (every fraction at 1, or the albedo at the
+maximum of ``albedo_bounds``), a bottom brighter than any end-member that a
+clear deep water column can mimic. On the ACTIUM joint fit they are 1.5 % of
+the shallow water, at 5-13 m, about 3 m deeper than EMODnet where it exists;
+bounding the albedo only moves them to the bound at almost the same depth, so
+they are flagged rather than constrained. Never set with ``sum_to_one``.
+
 Fixed IOPs
 ----------
 

@@ -7,6 +7,14 @@ and the project follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Flag `bright_bottom` (bit 16 of `flags_shallowat`, helper
+  `flags.bright_bottom`): shallow solutions whose sum of the bottom fractions
+  is at its upper bound (every fraction at 1, or the albedo at the maximum of
+  `albedo_bounds`), a bottom brighter than any end-member that a clear deep
+  water column can mimic; low-confidence depth. Never set with `sum_to_one`
+  (new attribute `sum_to_one` of the results). On the ACTIUM whitened joint
+  fit: 2648 pixels (1.5 % of the shallow water), median 9.4 m, 3.0 m deeper
+  than EMODnet where it exists (22 px), 2523 of them at the west end.
 - `albedo_bounds=(a_min, a_max)` of `PixelInversion` (`invert_image`,
   `invert_image_multi`; attribute `albedo_bounds` of the results): bottom
   fractions parametrized as an albedo within the bounds times a composition

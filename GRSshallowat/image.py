@@ -1708,6 +1708,7 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
                       'offset': int(with_offset), 'sd_scale': str(kw.get('sd_scale', None)),
                       'band_corr': _corr_attr(kw.get('band_corr')),
                       'albedo_bounds': _albedo_attr(kw.get('albedo_bounds')),
+                      'sum_to_one': int(bool(kw.get('sum_to_one', False))),
                       'depth_sd_max': _depth_sd_max_attr(flag_kw, kw.get('band_corr') is not None)})
     if with_offset:
         res.attrs.update({'offset_prior': 'map' if 'offset_prior' in off_maps else kw.get('offset_prior', 0.),
@@ -1925,6 +1926,7 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
                       'date_gain_min': 2. if whitened else 2. * (1 + len(em_names) - int(bool(kw.get('sum_to_one', False)))),
                       'depth_sd_max': _depth_sd_max_attr(flag_kw, whitened),
                       'albedo_bounds': _albedo_attr(kw.get('albedo_bounds')),
+                      'sum_to_one': int(bool(kw.get('sum_to_one', False))),
                       'tide': list(np.zeros(D) if tide is None else np.broadcast_to(tide, (D,)).astype(float))})
     bounds = flags.default_bounds(**kw)
     res.attrs.update({'bounds_' + p: list(b) for p, b in bounds.items()})
