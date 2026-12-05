@@ -379,31 +379,65 @@ def _stick_breaking_jac(v):
 
 
 class _BottomMixture:
-    '''
-    Fitted parameters of a linear mixture of bottom end-members: fractions
-    summing to one (stick-breaking, `sum_to_one=True`) or independent
-    fractions between 0 and 1.
+    r'''
+    Fitted parameters of a linear mixture of bottom end-members: independent
+    fractions between 0 and 1 (default, `mode` 0), fractions summing to one
+    (stick-breaking, `sum_to_one=True`, `mode` 1), or an albedo
+    :math:`a` within `albedo_bounds` times a composition summing to one
+    (`mode` 2): :math:`f_i = a c_i`, :math:`\sum c_i = 1`, so that
+    :math:`\sum f_i = a`, with the parameters :math:`(a, v_1, \ldots,
+    v_{n-1})` (as many as the independent fractions). `albedo_bounds` (0, 1)
+    bounds the bottom between black and the brightest end-member, (1, 1)
+    is `sum_to_one`.
     '''
 
-    def __init__(self, rho_endmembers, sum_to_one=False):
+    def __init__(self, rho_endmembers, sum_to_one=False, albedo_bounds=None):
         self.rho = np.atleast_2d(np.asarray(rho_endmembers, dtype=float))
         self.n_em = self.rho.shape[0]
-        self.sum_to_one = sum_to_one
-        n = self.n_em - 1 if sum_to_one else self.n_em
-        # initial values: equal fractions
-        self.x0 = 1. / (self.n_em - np.arange(n)) if sum_to_one else np.full(n, 1. / self.n_em)
-        self.lower = np.zeros(n)
-        self.upper = np.ones(n)
+        if albedo_bounds is not None:
+            if sum_to_one:
+                raise ValueError('sum_to_one and albedo_bounds are exclusive (albedo_bounds (1, 1) is sum_to_one)')
+            lo, hi = (float(b) for b in albedo_bounds)
+            if not 0. <= lo <= hi:
+                raise ValueError('albedo_bounds: 0 <= min <= max expected, got {!r}'.format(albedo_bounds))
+            self.albedo_bounds = (lo, hi)
+        else:
+            self.albedo_bounds = None
+        self.sum_to_one = bool(sum_to_one)
+        self.mode = 2 if self.albedo_bounds is not None else int(self.sum_to_one)
+        # initial values: equal fractions (summing to one, or of albedo 1 within the bounds)
+        stick0 = 1. / (self.n_em - np.arange(self.n_em - 1))
+        if self.mode == 0:
+            self.x0 = np.full(self.n_em, 1. / self.n_em)
+            self.lower, self.upper = np.zeros(self.n_em), np.ones(self.n_em)
+        elif self.mode == 1:
+            self.x0 = stick0
+            self.lower, self.upper = np.zeros(self.n_em - 1), np.ones(self.n_em - 1)
+        else:
+            lo, hi = self.albedo_bounds
+            a0 = lo if hi == lo else float(np.clip(1., lo + 0.1 * (hi - lo), hi - 0.1 * (hi - lo)))
+            self.x0 = np.r_[a0, stick0]
+            self.lower, self.upper = np.r_[lo, np.zeros(self.n_em - 1)], np.r_[hi, np.ones(self.n_em - 1)]
 
     def fractions(self, x):
-        return _stick_breaking(x) if self.sum_to_one else np.asarray(x)
+        x = np.asarray(x, dtype=float)
+        if self.mode == 0:
+            return x
+        if self.mode == 1:
+            return _stick_breaking(x)
+        return x[0] * _stick_breaking(x[1:])
 
     def reflectance(self, x):
         return self.fractions(x) @ self.rho
 
     def fractions_jac(self, x):
         '''Jacobian of the fractions with respect to the parameters, (n_em, n_param).'''
-        return _stick_breaking_jac(x) if self.sum_to_one else np.eye(self.n_em)
+        x = np.asarray(x, dtype=float)
+        if self.mode == 0:
+            return np.eye(self.n_em)
+        if self.mode == 1:
+            return _stick_breaking_jac(x)
+        return np.c_[_stick_breaking(x[1:]), x[0] * _stick_breaking_jac(x[1:])]
 
 
 #: Relationships of the optically deep water reflectance available in :class:`DeepWater`:

@@ -104,7 +104,7 @@ def test_pixel_inversion_nap(endmembers):
 
 
 OPTIONS = [dict(), dict(level=0), dict(model='poly2_fd'), dict(model='grow_pow_k_fd', level=0),
-           dict(sum_to_one=True), dict(nap=True), dict(transfer='lee2002')]
+           dict(sum_to_one=True), dict(albedo_bounds=(0.1, 1.5)), dict(nap=True), dict(transfer='lee2002')]
 
 
 def _x(inv, deep=False):
@@ -145,7 +145,8 @@ def test_evaluate_matches_shallow_water(endmembers, options):
                                rtol=1e-12)
 
 
-@pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True), dict(nap=True), dict(model='poly2_fd')])
+@pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True), dict(albedo_bounds=(0.1, 1.5)), dict(nap=True),
+                                     dict(model='poly2_fd')])
 def test_fit_analytic_jacobian(endmembers, options):
     # same solution as with the finite differences of scipy, with fewer model evaluations
     fits = {}
@@ -199,8 +200,8 @@ def test_lm_fractions_jac(n_em):
 
 
 @needs_numba
-@pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True), dict(nap=True), dict(model='poly2_fd'),
-                                     dict(level=0)])
+@pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True), dict(albedo_bounds=(0.1, 1.5)), dict(nap=True),
+                                     dict(model='poly2_fd'), dict(level=0)])
 def test_fit_lm_matches_scipy(endmembers, options):
     # compiled Levenberg-Marquardt: same solution as scipy, shallow and optically deep water
     inv = {s: PixelInversion(Bands(CENTER, FWHM), endmembers, sza=20., vza=28., azi=134., solver=s, **options)
@@ -269,7 +270,7 @@ def test_invert_image_flags(inversion, endmembers):
 
 
 @needs_numba
-@pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True)])
+@pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True), dict(albedo_bounds=(0.1, 1.5))])
 def test_multi_date_one_date_is_single_date(endmembers, options):
     # with one date, the joint fit is the single-date fit of solver='lm'
     from GRSshallowat.image import MultiDateInversion
@@ -1061,7 +1062,8 @@ def test_invert_image_band_corr(endmembers):
                      'azi': 134.}, coords={'wl': CENTER, 'fwhm': ('wl', FWHM), 'y': [0.], 'x': [0., 1.]})
     out = invert_image(ds, endmembers, n_jobs=1, band_corr=(30., 0.8))
     np.testing.assert_allclose(out.depth.values, 2.5, rtol=1e-3)
-    assert out.attrs['band_corr'] == '(30.0, 0.8)'
+    assert out.attrs['band_corr'] == '(30.0, 0.8)' and out.attrs['albedo_bounds'] == 'none'
+    assert invert_image(ds, endmembers, n_jobs=1, albedo_bounds=(0., 1.)).attrs['albedo_bounds'] == [0., 1.]
     # threshold of high_depth_sd: whitened default, (0.4, 0.25) without band_corr, flag_kw in the attribute
     assert out.attrs['depth_sd_max'] == [0.8, 0.4] == out.flags_shallowat.attrs['depth_sd_max']
     assert invert_image(ds, endmembers, n_jobs=1).attrs['depth_sd_max'] == [0.4, 0.25]
@@ -1131,3 +1133,36 @@ def test_invert_image_threads_backend(endmembers):
     np.testing.assert_array_equal(m['threads'].optically_deep.values, m['processes'].optically_deep.values)
     with pytest.raises(ValueError, match='backend'):
         invert_image(ds, endmembers, backend='dask', **kw)
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_albedo_bounds(endmembers, solver):
+    # fractions = albedo x composition: the sum of the fractions stays within the bounds
+    from GRSshallowat.image import MultiDateInversion
+    kw = dict(sza=20., vza=28., azi=134., solver=solver)
+    free = PixelInversion(Bands(CENTER, FWHM), endmembers, **kw)
+    inv = PixelInversion(Bands(CENTER, FWHM), endmembers, albedo_bounds=(0.2, 1.2), **kw)
+    assert inv.n_param == free.n_param and inv.mix.mode == 2
+    np.testing.assert_array_equal(inv.mix.lower[:1], [0.2])
+    np.testing.assert_array_equal(inv.mix.upper[:1], [1.2])
+    noise = 1 + 0.005 * np.sin(np.arange(len(CENTER)))
+    iop = np.log10([1., 0.1, 0.005])
+    # a mixed bottom within the bounds (fractions 0.24, 0.36): recovered as with independent fractions
+    r = inv.fit(free.forward(np.r_[iop, 1.5, 0.24, 0.36]) * noise)
+    assert r['depth'] == pytest.approx(1.5, rel=0.03)
+    np.testing.assert_allclose(r['fractions'], [0.24, 0.36], atol=0.03)
+    # brighter (both end-members at 1, 1.5 m) or darker (Zostera at 0.1, 0.5 m) than allowed: the sum of the
+    # fractions at the bound, the depth compensating (a dark bottom read deeper)
+    for f, H, bound in (([1., 1.], 1.5, 1.2), ([0., 0.1], 0.5, 0.2)):
+        r = inv.fit(free.forward(np.r_[iop, H, f]) * noise)
+        assert r['optically_deep'] == 0
+        assert r['fractions'].sum() == pytest.approx(bound, abs=1e-3) and np.all(r['fractions'] >= 0)
+        if bound < 1:
+            assert r['depth'] > H + 0.2
+    with pytest.raises(ValueError, match='exclusive'):
+        PixelInversion(Bands(CENTER, FWHM), endmembers, sum_to_one=True, albedo_bounds=(0., 1.))
+    with pytest.raises(ValueError, match='albedo_bounds'):
+        PixelInversion(Bands(CENTER, FWHM), endmembers, albedo_bounds=(1., 0.5))
+    if solver == 'lm':
+        with pytest.raises(ValueError, match='share'):
+            MultiDateInversion([inv, free])

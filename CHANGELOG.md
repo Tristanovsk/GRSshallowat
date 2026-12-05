@@ -7,6 +7,17 @@ and the project follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- `albedo_bounds=(a_min, a_max)` of `PixelInversion` (`invert_image`,
+  `invert_image_multi`; attribute `albedo_bounds` of the results): bottom
+  fractions parametrized as an albedo within the bounds times a composition
+  summing to one (stick-breaking), as many parameters as the independent
+  fractions, in the scipy and compiled fits (`mix_mode` 2 of the `_lm` /
+  `_lm_multi` kernels, formerly the boolean `sum_to_one`). It bounds the sum
+  of the fractions, which the independent fractions let go from 0 (black
+  bottoms, flag `black_bottom`) to the number of end-members (bottoms brighter
+  than any of them: on the ACTIUM joint fit 1.5 % of the shallow water at a
+  sum of 2, at 5-17 m, about 3 m deeper than EMODnet). Exclusive with
+  `sum_to_one` ((1, 1)); default None, results unchanged.
 - Flag `black_bottom` (bit 15 of `flags_shallowat`, threshold
   `black_bottom_max` 1e-3 of `retrieval_flags`, helper `flags.black_bottom`):
   shallow solutions whose bottom fractions sum to almost zero, a black bottom

@@ -127,42 +127,59 @@ def _band_residuals(r, w):
     return out
 
 
-def _fractions(v, sum_to_one, n_em):
+def _fractions(v, mix_mode, n_em):
+    # bottom fractions from the parameters v: mix_mode 0 independent fractions (v = f), 1 summing to one
+    # (stick-breaking, n_em - 1 values), 2 albedo times a composition summing to one (v = a, stick-breaking)
     f = np.empty(n_em)
-    if sum_to_one:
-        rest = 1.
-        for i in range(n_em - 1):
-            f[i] = rest * v[i]
-            rest *= 1. - v[i]
-        f[n_em - 1] = rest
-    else:
+    if mix_mode == 0:
         for i in range(n_em):
             f[i] = v[i]
+        return f
+    o = 1 if mix_mode == 2 else 0
+    rest = 1.
+    for i in range(n_em - 1):
+        f[i] = rest * v[o + i]
+        rest *= 1. - v[o + i]
+    f[n_em - 1] = rest
+    if mix_mode == 2:
+        for i in range(n_em):
+            f[i] *= v[0]
     return f
 
 
-def _fractions_jac(v, sum_to_one, n_em):
-    # (n_em, n_param), as GRSshallowat.model._stick_breaking_jac
-    if not sum_to_one:
+def _fractions_jac(v, mix_mode, n_em):
+    # (n_em, n_param), as GRSshallowat.model._BottomMixture.fractions_jac
+    if mix_mode == 0:
         return np.eye(n_em)
+    o = 1 if mix_mode == 2 else 0
     n = n_em - 1
-    J = np.zeros((n_em, n))
+    J = np.zeros((n_em, n + o))
     for k in range(n):
         cp = 1.  # prod_{j<i, j!=k} (1 - v_j)
         for i in range(n_em):
             if i < n:
                 if i == k:
-                    J[i, k] = cp
+                    J[i, o + k] = cp
                 elif i > k:
-                    J[i, k] = -v[i] * cp
+                    J[i, o + k] = -v[o + i] * cp
                 if i != k:
-                    cp *= 1. - v[i]
+                    cp *= 1. - v[o + i]
             else:
-                J[i, k] = -cp
+                J[i, o + k] = -cp
+    if mix_mode == 2:
+        # d f / d a: the composition; d f / d v: a times the stick-breaking Jacobian
+        rest = 1.
+        for i in range(n):
+            J[i, 0] = rest * v[o + i]
+            rest *= 1. - v[o + i]
+        J[n, 0] = rest
+        for i in range(n_em):
+            for c in range(1, n + 1):
+                J[i, c] *= v[0]
     return J
 
 
-def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0, offw, Wp):
+def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, mix_mode, n_em, k, n_off, off0, offw, Wp):
     # residuals (M Rrs + offset) w - Rs on the bands (0 for the missing bands, w = 0), whitened by Wp if not
     # empty, then the residual of the prior of the offset if n_off, and their Jacobian; x = IOPs (k), [offset],
     # [depth, bottom parameters]
@@ -179,8 +196,8 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off
         depth = 0.
     else:
         depth = x[kw]
-        f = _fractions(x[kw + 1:], sum_to_one, n_em)
-        Jf = _fractions_jac(x[kw + 1:], sum_to_one, n_em)
+        f = _fractions(x[kw + 1:], mix_mode, n_em)
+        Jf = _fractions_jac(x[kw + 1:], mix_mode, n_em)
         rhob = f @ rho_pi
         drhob = np.ascontiguousarray(Jf.T) @ rho_pi
     R, Jhr = _rrs(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, B, illum, level, eta, gamma,
@@ -214,7 +231,7 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off
     return r, J
 
 
-def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, fixed, n_off, off0, offw, Wp):
+def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, mix_mode, n_em, k, fixed, n_off, off0, offw, Wp):
     # bounded Levenberg-Marquardt: x, cost, J at x, nfev, status (-2: not finite at the start);
     # the parameters `fixed` keep their value of x0
     p = x0.shape[0]
@@ -224,7 +241,7 @@ def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em,
             n_free += 1
     max_nfev = 100 * max(n_free, 1)
     x = np.minimum(np.maximum(x0, lower), upper)
-    r, J = _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0, offw, Wp)
+    r, J = _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, mix_mode, n_em, k, n_off, off0, offw, Wp)
     nfev = 1
     if not np.all(np.isfinite(r)) or not np.all(np.isfinite(J)):
         return x, np.inf, J, nfev, -2
@@ -279,7 +296,7 @@ def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em,
         if snorm <= XTOL * (XTOL + np.sqrt(np.dot(x, x))):
             status = 3
             break
-        r_new, J_new = _evaluate(x_new, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0,
+        r_new, J_new = _evaluate(x_new, deep, Rs, w, M, lo, hi, model, scal, mix_mode, n_em, k, n_off, off0,
                                  offw, Wp)
         nfev += 1
         cost_new = 0.5 * np.dot(r_new, r_new)
@@ -302,13 +319,13 @@ def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em,
     return x, cost, J, nfev, status
 
 
-def _column_bottom(x, model, scal, sum_to_one, n_em, k, kw):
+def _column_bottom(x, model, scal, mix_mode, n_em, k, kw):
     # subsurface reflectance of the column and of the bottom on the fine grid (PixelInversion.components);
     # depth at x[kw] (kw = k, or k + 1 with the offset)
     aw, bbw, A, Bs, rho_pi, illum, B, du_c, du_b = model
     relation, level, eta, gamma, mu_s, mu_v = scal
     n = aw.shape[0]
-    f = _fractions(x[kw + 1:], sum_to_one, n_em)
+    f = _fractions(x[kw + 1:], mix_mode, n_em)
     rhob = f @ rho_pi
     depth = x[kw]
     col = np.empty(n)
@@ -375,7 +392,7 @@ def _sd_free(J, fixed, sfix):
     return sd
 
 
-def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off,
+def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, mix_mode, n_em, k, n_off,
                off0, offw, deep_test, deep_margin, i560, fixed, xfix, sfix, Wp, out):
     # one pixel; out: FIXED_COLUMNS, IOPs (k), log10_sd (k), fractions (n_em), x (n_param);
     # fixed parameters at their values of xfix (status -3 if one is not finite), standard deviations sfix;
@@ -413,7 +430,7 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
     for d0 in starts:
         xs = x0.copy()
         xs[kw] = d0
-        xr, cost, J, n, st = _lm(xs, lower, upper, False, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k,
+        xr, cost, J, n, st = _lm(xs, lower, upper, False, Rs, w, M, lo, hi, model, scal, mix_mode, n_em, k,
                                  fixed, n_off, off0, offw, Wp)
         nfev += n
         if st >= 0 and cost < best_cost:
@@ -427,7 +444,7 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
     is_deep = False
     if deep_test:
         xd, cost_d, Jd, n, st_d = _lm(best_x[:kw].copy(), lower[:kw].copy(), upper[:kw].copy(), True, Rs, w, M,
-                                      lo, hi, model, scal, sum_to_one, n_em, k, fixed[:kw].copy(), n_off, off0, offw,
+                                      lo, hi, model, scal, mix_mode, n_em, k, fixed[:kw].copy(), n_off, off0, offw,
                                       Wp)
         nfev += n
         if st_d >= 0:
@@ -452,10 +469,10 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
         out[0] = x[kw]
         out[1] = sd[kw]
         out[7] = best_status
-        f = _fractions(x[kw + 1:], sum_to_one, n_em)
+        f = _fractions(x[kw + 1:], mix_mode, n_em)
         for i in range(n_em):
             out[nfix + 2 * k + i] = f[i]
-        col, bot = _column_bottom(x, model, scal, sum_to_one, n_em, k, kw)
+        col, bot = _column_bottom(x, model, scal, mix_mode, n_em, k, kw)
         share = 0.
         for q in range(lo[i560], hi[i560]):
             share += M[i560, q] * bot[q] / (col[q] + bot[q])
@@ -464,7 +481,7 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
         out[8] = x[k]
         out[9] = sd[k]
     # residuals of the retained fit (with or without bottom): correlation along the bands
-    r, _ = _evaluate(x, is_deep, Rs, w, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off, off0, offw, Wp)
+    r, _ = _evaluate(x, is_deep, Rs, w, M, lo, hi, model, scal, mix_mode, n_em, k, n_off, off0, offw, Wp)
     out[10] = autocorr_time(_band_residuals(r, w))
     for i in range(k):
         out[nfix + i] = 10. ** x[i]
@@ -473,7 +490,7 @@ def _fit_pixel(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
         out[nfix + 2 * k + n_em + j] = x[j]
 
 
-def _fit_batch(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em, k, n_off,
+def _fit_batch(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal, mix_mode, n_em, k, n_off,
                off0, offw, deep_test, deep_margin, i560, fixed, xfix, sfix, W, widx):
     # fixed (n_param): parameters held at their value of xfix (n_pixel, n_param), standard deviation sfix
     # (n_pixel, n_param, 0: exact) propagated into the uncertainties of the free parameters; offset (n_off = 1)
@@ -482,7 +499,7 @@ def _fit_batch(Rs, w, n_valid, x0, starts, lower, upper, M, lo, hi, model, scal,
     npix = Rs.shape[0]
     out = np.full((npix, 11 + 2 * k + n_em + x0.shape[0]), np.nan)
     for i in prange(npix):
-        _fit_pixel(Rs[i], w[i], n_valid[i], x0, starts, lower, upper, M, lo, hi, model, scal, sum_to_one, n_em,
+        _fit_pixel(Rs[i], w[i], n_valid[i], x0, starts, lower, upper, M, lo, hi, model, scal, mix_mode, n_em,
                    k, n_off, off0[i], offw[i], deep_test, deep_margin, i560, fixed, xfix[i], sfix[i], W[widx[i]],
                    out[i])
     return out

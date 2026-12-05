@@ -34,6 +34,20 @@ representative of the bottom (on the simulated spectra of
 :doc:`tutorials/forward_model`, the scatter of the fractions is divided by 2
 to 4 with two end-members), but degrades it when they are too bright.
 
+Between the two, ``albedo_bounds=(a_min, a_max)`` of
+:class:`~GRSshallowat.image.PixelInversion` (and so of
+:func:`~GRSshallowat.image.invert_image` and
+:func:`~GRSshallowat.image.invert_image_multi`) bounds the sum of the
+fractions, the albedo of the bottom relative to the end-members: the
+fractions are :math:`f_i = a\, c_i` with :math:`a_{min} \le a \le a_{max}`
+and a composition :math:`\sum_i c_i = 1` (stick-breaking), as many
+parameters as the independent fractions. The free fractions allow any sum from
+0 (a black bottom, which only darkens a turbid water column, flag
+``black_bottom``) to the number of end-members (all of them at 1, a bottom
+brighter than any of them, which a clear deep water column can mimic);
+``albedo_bounds`` excludes either end while keeping the darkening seen above.
+``(1, 1)`` is ``sum_to_one``, with which it is exclusive.
+
 .. code-block:: python
 
    import numpy as np

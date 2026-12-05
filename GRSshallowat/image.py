@@ -655,6 +655,14 @@ class PixelInversion:
     :param band_bias: relative bias per band of the L2A (array on the
         bands); the spectra are divided by ``1 + band_bias`` before the fit
     :param sum_to_one: constrain the bottom fractions to sum to one
+    :param albedo_bounds: (min, max) of the sum of the bottom fractions, the
+        albedo of the bottom relative to the end-members: the fractions are
+        an albedo within these bounds times a composition summing to one
+        (as many parameters as the independent fractions). None
+        (default): independent fractions between 0 and 1, whose sum can go
+        from 0 (a black bottom, flag `black_bottom`) to the number of
+        end-members (all of them at 1, a bottom brighter than any of them).
+        Exclusive with `sum_to_one` ((1, 1))
     :param species: phytoplankton absorption (:func:`GRSshallowat.model.phyto_absorption`);
         'B98' (Bricaud et al., 1998) is evaluated at `chl_ref`, as the
         model is linear in Chl here: a fixed shape that suits the expected
@@ -712,7 +720,7 @@ class PixelInversion:
     '''
 
     def __init__(self, bands, endmembers, sza=30., vza=0., azi=135., sigma_abs=3e-4, sigma_rel=0.05,
-                 sigma_band=None, band_bias=None, sum_to_one=False, depth_starts=(1., 8.), deep_test=True, deep_margin=0.,
+                 sigma_band=None, band_bias=None, sum_to_one=False, albedo_bounds=None, depth_starts=(1., 8.), deep_test=True, deep_margin=0.,
                  depth_bounds=(0.1, 30.), chl_bounds=(0.01, 100.),
                  ag440_bounds=(1e-3, 5.), bbp550_bounds=(1e-4, 1.), iop_init=(1., 0.1, 0.01), S_g=0.015, Y=1.,
                  species='Bricaud1995', chl_ref=1., sigma_model=None, nap=False, S_nap=0.0123, anap440_bounds=(1e-4, 5.), anap_init=0.01,
@@ -730,7 +738,7 @@ class PixelInversion:
             self.endmember_names = ['em{}'.format(i) for i in range(len(rho))]
         if not np.all(np.isfinite(rho)):
             raise ValueError('end-members must cover {:g}-{:g} nm'.format(hr[0], hr[-1]))
-        self.mix = _BottomMixture(rho, sum_to_one)
+        self.mix = _BottomMixture(rho, sum_to_one, albedo_bounds)
         self.rho_pi = self.mix.rho / np.pi
         aw, bbw = _pure_water(hr, self.model.Twater, self.model.salinity)
         self.aw, self.bbw = np.asarray(aw, dtype=float), np.asarray(bbw, dtype=float)
@@ -1187,7 +1195,7 @@ class PixelInversion:
         k, n_em = self.n_iop, self.mix.n_em
         out = fit(np.ascontiguousarray(Rs), np.ascontiguousarray(w), valid.sum(axis=1).astype(np.int64), x0,
                   np.asarray(self.depth_starts, dtype=float), lower, upper, self.bands.matrix,
-                  self.bands.lo, self.bands.hi, model, scal, bool(self.mix.sum_to_one), n_em, k, self.n_off, off0,
+                  self.bands.lo, self.bands.hi, model, scal, self.mix.mode, n_em, k, self.n_off, off0,
                   offw, bool(self.deep_test), float(self.deep_margin), self.i560, self.fixed, xfix, sfix, W, widx)
         res = {name: out[:, i] for i, name in enumerate(_lm.FIXED_COLUMNS)}
         if not self.n_off:
@@ -1220,7 +1228,7 @@ class MultiDateInversion:
 
     Each date keeps its own :class:`PixelInversion` (bands, geometry,
     uncertainties `sigma_*`, `band_bias`); they must share the end-members, the
-    model options (deep water relationship, level, `nap`, `sum_to_one`), the
+    model options (deep water relationship, level, `nap`, `sum_to_one`, `albedo_bounds`), the
     bounds, the initial values and `depth_starts`. A date with too few valid
     bands for a pixel (not more than the IOP parameters) is left out of its
     fit, its IOPs are NaN.
@@ -1259,7 +1267,7 @@ class MultiDateInversion:
             raise NotImplementedError('sd_scale is not supported by MultiDateInversion yet')
         for o in inv[1:]:
             same = (o.endmember_names == ref.endmember_names and o.iop_names == ref.iop_names
-                    and o.mix.sum_to_one == ref.mix.sum_to_one and o.model.deep.model == ref.model.deep.model
+                    and o.mix.mode == ref.mix.mode and o.model.deep.model == ref.model.deep.model
                     and o.model.level == ref.model.level and o.depth_starts == ref.depth_starts
                     and o.deep_test == ref.deep_test and o.deep_margin == ref.deep_margin and o.n_off == ref.n_off
                     and np.array_equal(o.lower, ref.lower) and np.array_equal(o.upper, ref.upper)
@@ -1280,6 +1288,7 @@ class MultiDateInversion:
         self.endmember_names = ref.endmember_names
         self.n_em = ref.mix.n_em
         self.sum_to_one = ref.mix.sum_to_one
+        self.mix_mode = ref.mix.mode
         self.depth_starts = ref.depth_starts
         self.deep_test, self.deep_margin = ref.deep_test, ref.deep_margin
         self.n_shared = 1 + len(ref.mix.lower)
@@ -1347,7 +1356,7 @@ class MultiDateInversion:
         W, widx = _whitening(self._corr, w > 0)
         out = _lm_multi.fit_batch(Rs, w, n_valid, self.x0, np.asarray(self.depth_starts, dtype=float), self.lower,
                                   self.upper, self._M, self._lo, self._hi, self._model, self._scal,
-                                  bool(self.sum_to_one), n_em, k, self.h0, self.b0, self.tide, bool(self.deep_test),
+                                  self.mix_mode, n_em, k, self.h0, self.b0, self.tide, bool(self.deep_test),
                                   float(self.deep_margin), self.date_test, self._i560, self.n_off, off0, offw, W,
                                   widx)
         res = {name: out[:, i] for i, name in enumerate(_lm_multi.FIXED_COLUMNS)}
@@ -1698,6 +1707,7 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
                       'fixed_iops': ', '.join(fixed_names) if fixed_names else 'none',
                       'offset': int(with_offset), 'sd_scale': str(kw.get('sd_scale', None)),
                       'band_corr': _corr_attr(kw.get('band_corr')),
+                      'albedo_bounds': _albedo_attr(kw.get('albedo_bounds')),
                       'depth_sd_max': _depth_sd_max_attr(flag_kw, kw.get('band_corr') is not None)})
     if with_offset:
         res.attrs.update({'offset_prior': 'map' if 'offset_prior' in off_maps else kw.get('offset_prior', 0.),
@@ -1716,6 +1726,11 @@ def _depth_sd_max_attr(flag_kw, whitened):
     # threshold of high_depth_sd for the attributes: given in flag_kw, else the default of the fit
     dsm = (flag_kw or {}).get('depth_sd_max')
     return [float(v) for v in np.ravel(dsm if dsm is not None else flags.default_depth_sd_max(None, whitened))]
+
+
+def _albedo_attr(bounds):
+    # albedo_bounds for the attributes of the results
+    return 'none' if bounds is None else [float(b) for b in bounds]
 
 
 def _corr_attr(spec):
@@ -1909,6 +1924,7 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
                       'deep_margin': float(kw['deep_margin']),
                       'date_gain_min': 2. if whitened else 2. * (1 + len(em_names) - int(bool(kw.get('sum_to_one', False)))),
                       'depth_sd_max': _depth_sd_max_attr(flag_kw, whitened),
+                      'albedo_bounds': _albedo_attr(kw.get('albedo_bounds')),
                       'tide': list(np.zeros(D) if tide is None else np.broadcast_to(tide, (D,)).astype(float))})
     bounds = flags.default_bounds(**kw)
     res.attrs.update({'bounds_' + p: list(b) for p, b in bounds.items()})
