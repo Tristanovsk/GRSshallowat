@@ -859,7 +859,13 @@ shallow pixels and AW2/3 high -> medium. **Decision:** `albedo_bounds` stays
 an option of the package (default None, e.g. a_max 1 where the library is
 representative of the bottom), not used for ACTIUM; both ends are flagged
 instead: `black_bottom`, and `bright_bottom` (every fraction at its upper
-bound).
+bound). **Done (2026-12-06):** flag `bright_bottom` (bit 16) in
+GRSshallowat, `actium_tools.joint_best(bright_bottom='low')` by default:
+2648 px (1.5 % of the shallow water, 2523 at the west end, 1 in the clearly
+deep water), median 9.4 m (5-95 % 5.3-12.6 m), +3.0 m against EMODnet (22
+px); 2.3 km2 medium/high -> low, stations and false bottoms unchanged
+(`'deep'`: same). `retrieval_joint3_B0_step4.nc` (2.1.0) reflagged (bit 16
+only).
 
 **Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
 `forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on

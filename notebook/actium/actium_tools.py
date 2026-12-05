@@ -441,7 +441,7 @@ def combine(a, b, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25)
 
 
 def joint_best(o, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25), medium=(1.0, 0.5),
-               black_bottom='low', black_bottom_max=1e-3):
+               black_bottom='low', black_bottom_max=1e-3, bright_bottom='low'):
     '''
     Depth, uncertainty and confidence class of a joint fit of several dates
     (GRSshallowat.image.invert_image_multi), with the rules of `combine`:
@@ -469,13 +469,25 @@ def joint_best(o, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25)
     'deep' fixes AW1 but loses AR2 (shallow stations within 2u 9/10 -> 7/10),
     so the flag only lowers the confidence.
 
+    Bright-bottom solutions (every bottom fraction at 1, flag `bright_bottom`
+    of GRSshallowat.flags; 2026-12-06): `bright_bottom` 'low' (default),
+    'deep' or None, as `black_bottom`. On the whitened joint fit they are
+    1.5 % of the shallow water, at 5-17 m in clear water (2523 of the 2648
+    pixels at the west end, x < 479 km, without EMODnet), about 3 m deeper
+    than EMODnet where it exists; a bounded albedo (`albedo_bounds`) only
+    moves them to the bound at almost the same depth.
+
     :return: xr.Dataset with `depth`, `depth_u` (m), `confidence` (0-3,
         CONFIDENCE_LABELS), `weak_date` (0/1)
     '''
     from GRSshallowat.flags import create_mask
-    if black_bottom not in ('low', 'deep', None):
-        raise ValueError("black_bottom: 'low', 'deep' or None, got {!r}".format(black_bottom))
+    from GRSshallowat.flags import bright_bottom as bright
+    for name, v in (('black_bottom', black_bottom), ('bright_bottom', bright_bottom)):
+        if v not in ('low', 'deep', None):
+            raise ValueError("{}: 'low', 'deep' or None, got {!r}".format(name, v))
     h = depth(o, black_bottom_max if black_bottom == 'deep' else None)
+    if bright_bottom == 'deep':
+        h = h.where(~bright(o))
     u = np.sqrt(np.maximum(o.depth_sd, sd_floor) ** 2 + u_sys[0] ** 2 + (u_sys[1] * h) ** 2).where(np.isfinite(h))
     valid = np.isfinite(o.status) & (o.status >= 0)
     weak = np.isfinite(h) & (create_mask(o.flags_shallowat, tokeep=['weak_date']) == 0)
@@ -488,6 +500,8 @@ def joint_best(o, sd_floor=0.05, chi2_max=3., u_sys=(0.3, 0.2), high=(0.4, 0.25)
     if black_bottom == 'low':
         from GRSshallowat.flags import black_bottom as black
         conf = xr.where(np.isfinite(h) & black(o, black_bottom_max), 1, conf)
+    if bright_bottom == 'low':
+        conf = xr.where(np.isfinite(h) & bright(o), 1, conf)
     return xr.Dataset({'depth': h, 'depth_u': u, 'confidence': conf, 'weak_date': weak.astype('uint8')})
 
 
