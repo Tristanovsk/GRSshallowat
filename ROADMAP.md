@@ -732,8 +732,9 @@ station pixels with the B settings).
   and `actium_tools.joint_best(black_bottom='low')` by default: their depth
   is kept in the `low` class (1.5 km2 medium -> low, AR2 low, stations and
   false bottoms unchanged); `black_bottom='deep'` reads them as optically
-  deep. Next: a lower bound on the bottom albedo (sum of the fractions) as an
-  alternative, and the black bottoms of the S2 fits.
+  deep. Next: ~~a lower bound on the bottom albedo (sum of the fractions) as
+  an alternative~~ (2026-12-06: `albedo_bounds`, no gain, below), and the
+  black bottoms of the S2 fits.
 
 **σ of EnMAP in the joint fit B (2026-12-05,** hGRS 2.1.0; scratchpad
 `sigrel/sweep.py`, `sweep_abs.py`: refits of a sample of 4530 pixels, 1500
@@ -817,6 +818,48 @@ kept without `band_corr`, where `depth_sd` is calibrated. AW1 (`depth_sd`
 2.7 m at 4.5 m) still flagged. `retrieval_joint3_B0_step4.nc` (2.1.0)
 reflagged with (0.8, 0.4): `high_depth_sd` 25947 -> 4546 px, and the bit
 `black_bottom` set (4159 px; the run predates the flag).
+
+**Bounded bottom albedo (2026-12-05/06,** scratchpad `albedo/fsum.py`,
+`em_test.py`, `ab_sweep.py`; refits of a sample of 4528 pixels with the B
+settings: 1000 clearly deep, 1000 other deep, 1500 shallow with a sum of the
+fractions of 0.1-1.5, 500 black, 500 at a sum of 2, and the stations). The
+sum of the fractions (bottom albedo relative to white sand and *Zostera*) of
+B's shallow water: median 0.53, 71 % at 0.1-0.8; the good stations 0.25-0.64
+(AW, KE: about 0.3 x *Zostera*), AR1 0.016, AR2 0. Both ends are wrong in
+different ways: sums of 1.5-2 (3.3 % of the shallow water, 2523 of the 2648
+pixels at 2 at the west end, x < 479 km) are bright bottoms at 5-12 m in
+clear water (bbp550 0.01), 2.9-3.1 m deeper than EMODnet; the black ones (2.3
+%) dark bottoms at 3.3 m in turbid water (bbp550 0.07), +1.6 m. The bottom
+is systematically darker than the library (as on the Thau TriOS spectra,
+0.1-0.4): `sum_to_one` with a dark mud (0.05 at 560 nm) removes both ends
+(AR2 pure mud at 2.02 m, medium; AW1 deep; EMODnet bias +1.09 -> +0.48 m)
+but loses KE6/7 (0.28 x *Zostera* at 0.9 m, darker than any library
+material): stations 7/10. **Done:** `albedo_bounds=(a_min, a_max)` in
+GRSshallowat (albedo a times a composition summing to one, as many
+parameters as the free fractions, scipy and compiled fits). Sweep:
+
+| | B | (0, 1) | (0, 1.2) | (0, 1.5) | (0.1, 1.2) | + mud (0, 1.2) | + mud (0.1, 1.2) |
+|---|---|---|---|---|---|---|---|
+| B's sum-2 pixels still shallow (median H) | 100 % (9.3 m) | 51 % (7.9) | 92 % (8.6) | 99 % (9.2) | 92 % (8.6) | 61 % (8.1) | 61 % (8.1) |
+| B's black pixels still shallow (median H) | 100 % (3.2 m) | 100 % (3.2) | 100 % (3.2) | 100 % (3.2) | 98 % (3.1) | 78 % (3.0) | 76 % (2.9) |
+| B's other shallow pixels kept | 100 % | 99.4 | 99.9 | 99.9 | 99.9 | 91.0 | 91.1 |
+| H - EMODnet median / MdAD (m) | +1.09 / 2.39 | +0.95 / 2.38 | +1.07 / 2.39 | +1.14 / 2.47 | +1.00 / 2.36 | +0.48 / 2.24 | +0.40 / 2.20 |
+| stations within 2u | 9/10 | 9/10 | 9/10 | 9/10 | 9/10 | 9/10 | 9/10 |
+| AW1 (20 m) | 4.53 low | 4.53 low | 4.53 low | 4.53 low | 4.48 low | deep | deep |
+| AR2a/b (1.4 m) | 2.08 low | 2.08 low | 2.08 low | 2.08 low | 2.00 medium | 2.08 low | 2.04 medium |
+
+The bound does not break the degeneracy: the depth rests on the darkening or
+brightening of the water column, and the solutions move to the bound at
+almost the same depth (20-23 % of the shallow sample at a_max). Only a_max 1
+sends half of the sum-2 pixels deep. The lower bound mostly hides the
+symptom: AW1 becomes *Zostera* 0.1 at 4.48 m and would lose the flag
+`black_bottom`. The gains with the mud come from the third end-member (the
+Akaike penalty of one more parameter: AW1 deep), at the cost of 9 % of the
+shallow pixels and AW2/3 high -> medium. **Decision:** `albedo_bounds` stays
+an option of the package (default None, e.g. a_max 1 where the library is
+representative of the bottom), not used for ACTIUM; both ends are flagged
+instead: `black_bottom`, and `bright_bottom` (every fraction at its upper
+bound).
 
 **Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
 `forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on
