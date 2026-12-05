@@ -56,6 +56,26 @@ def test_retrieval_flags():
     assert bits(flags.retrieval_flags(res, depth_sd_max=(0.05, 0.)), 'high_depth_sd').sum() == 7  # all the shallow pixels
 
 
+def test_depth_sd_max_whitened():
+    # depth 2 m: depth_sd 0.6 flagged with (0.4, 0.25), not with the whitened default (0.8, 0.4)
+    res = _res(depth=[2., 2., 4.], depth_sd=[.6, 1., 1.5])
+    assert flags.retrieval_flags(res).attrs['depth_sd_max'] == list(flags.DEPTH_SD_MAX)
+    assert bits(flags.retrieval_flags(res), 'high_depth_sd').tolist() == [True, True, True]
+    # whitened fit, from the attribute band_corr (single-date retrieval saved before the attribute depth_sd_max)
+    res.attrs['band_corr'] = '(20.0, 0.9)'
+    f = flags.retrieval_flags(res)
+    assert f.attrs['depth_sd_max'] == list(flags.DEPTH_SD_MAX_WHITENED) and '0.8 m' in f.attrs['flag_descriptions'][12]
+    assert bits(f, 'high_depth_sd').tolist() == [False, True, False]   # 1.0 > 0.8; 1.5 < 0.4 x 4
+    # the attribute depth_sd_max wins over band_corr, an argument over both
+    res.attrs['depth_sd_max'] = [0.4, 0.25]
+    assert bits(flags.retrieval_flags(res), 'high_depth_sd').tolist() == [True, True, True]
+    assert bits(flags.retrieval_flags(res, depth_sd_max=(2., 0.)), 'high_depth_sd').tolist() == [False, False, False]
+    res.attrs['band_corr'] = 'none'
+    del res.attrs['depth_sd_max']
+    assert flags.default_depth_sd_max(res) == flags.DEPTH_SD_MAX
+    assert flags.default_depth_sd_max(None, True) == flags.DEPTH_SD_MAX_WHITENED
+
+
 def test_black_bottom():
     # shallow pixels: bottom fractions summing to 0 (black bottom), 0.016 (dark seagrass, ACTIUM AR1), 0.5; deep pixel
     res = _res(optically_deep=[0, 0, 0, 1], depth=[4.5, 2.1, 1., np.nan])

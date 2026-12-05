@@ -264,6 +264,17 @@ good-quality depths:
    # other thresholds on a saved retrieval
    flags = retrieval_flags(res, chi2_max=2., depth_sd_max=(0.3, 0.2))
 
+``high_depth_sd`` flags the depths whose standard deviation exceeds
+max(absolute, relative x depth), ``depth_sd_max`` (attribute of the results):
+(0.4 m, 25 %) by default, and (0.8 m, 40 %) when the fit has ``band_corr``
+(:func:`~GRSshallowat.flags.default_depth_sd_max`). The whitened ``depth_sd``
+is conservative (the depths of independent dates differ by 0.26-0.64 of what
+it predicts on ACTIUM), so the lower threshold flagged 6 of the 9 shallow
+stations whose field depth lies within the uncertainty (``depth_sd`` 0.56-0.68
+m at 0.9-2.1 m), for false bottoms that ``weak_date`` already marks; with
+(0.8 m, 40 %) none of them is flagged, 2.6 % of the shallow water is, and the
+deep station read at 4.5 m still is.
+
 ``black_bottom`` marks the shallow solutions whose bottom fractions sum to
 almost zero (below ``black_bottom_max``, 0.001): the fit darkens a turbid
 water column with a black bottom, and the depth rests on that darkening only,

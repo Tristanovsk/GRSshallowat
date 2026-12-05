@@ -1542,7 +1542,10 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     :param dtype: floating type of the results (float32 by default: 7
         significant digits, half the memory and file size of float64)
     :param flag_kw: thresholds of the flags (arguments of
-        :func:`GRSshallowat.flags.retrieval_flags`)
+        :func:`GRSshallowat.flags.retrieval_flags`); `depth_sd_max` of
+        `high_depth_sd` (attribute ``depth_sd_max``) is (0.8 m, 0.4) by
+        default with `band_corr`, whose `depth_sd` is conservative, (0.4 m,
+        0.25) otherwise (:func:`GRSshallowat.flags.default_depth_sd_max`)
     :param kw: arguments of :class:`PixelInversion`; the values of
         `fixed_iops` can also be maps: (y, x) arrays or ``DataArray``, or the
         name of a variable of `ds` (e.g. IOPs interpolated from the optically
@@ -1694,7 +1697,8 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
                       'wl_max': float(bands.center.max()), 'solver': kw.get('solver', 'scipy'),
                       'fixed_iops': ', '.join(fixed_names) if fixed_names else 'none',
                       'offset': int(with_offset), 'sd_scale': str(kw.get('sd_scale', None)),
-                      'band_corr': _corr_attr(kw.get('band_corr'))})
+                      'band_corr': _corr_attr(kw.get('band_corr')),
+                      'depth_sd_max': _depth_sd_max_attr(flag_kw, kw.get('band_corr') is not None)})
     if with_offset:
         res.attrs.update({'offset_prior': 'map' if 'offset_prior' in off_maps else kw.get('offset_prior', 0.),
                           'offset_sd': 'map' if 'offset_sd' in off_maps else
@@ -1706,6 +1710,12 @@ def invert_image(ds, endmembers, bands=None, n_jobs=None, angle_step=1., chunk_s
     res[flags.FLAG_NAME] = flags.retrieval_flags(res, bounds, **(flag_kw or {}))
     res.attrs.update(flags.flag_stats(res[flags.FLAG_NAME]))
     return res
+
+
+def _depth_sd_max_attr(flag_kw, whitened):
+    # threshold of high_depth_sd for the attributes: given in flag_kw, else the default of the fit
+    dsm = (flag_kw or {}).get('depth_sd_max')
+    return [float(v) for v in np.ravel(dsm if dsm is not None else flags.default_depth_sd_max(None, whitened))]
 
 
 def _corr_attr(spec):
@@ -1765,7 +1775,10 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
         clearly deep water gain at most 0.2 on their weakest date (99th
         percentile, ACTIUM) and are all flagged with 2, while the threshold of
         6 also flagged half of the real bottoms (stations of 0.7-1.7 m at
-        gains of 2.5-4.8); `flag_kw` overrides it
+        gains of 2.5-4.8). The threshold of `high_depth_sd` (attribute
+        `depth_sd_max`) is (0.8 m, 0.4) when a date has `band_corr`: (0.4 m,
+        0.25) flagged 6/9 of the ACTIUM shallow stations within 2u for false
+        bottoms already flagged `weak_date`; `flag_kw` overrides both
     :return: ``xarray.Dataset`` with, on (y, x): `depth`, `depth_sd`,
         `fraction` (endmember, y, x), `chi2` (joint), `chi2_deep`,
         `optically_deep`, `nfev`, `status`, `n_dates`, and on (date, y, x):
@@ -1895,6 +1908,7 @@ def invert_image_multi(datasets, endmembers, names=None, tide=None, bands=None, 
                       'offset': int(with_offset),
                       'deep_margin': float(kw['deep_margin']),
                       'date_gain_min': 2. if whitened else 2. * (1 + len(em_names) - int(bool(kw.get('sum_to_one', False)))),
+                      'depth_sd_max': _depth_sd_max_attr(flag_kw, whitened),
                       'tide': list(np.zeros(D) if tide is None else np.broadcast_to(tide, (D,)).astype(float))})
     bounds = flags.default_bounds(**kw)
     res.attrs.update({'bounds_' + p: list(b) for p, b in bounds.items()})

@@ -30,7 +30,10 @@ bit     name                  set where
 11      high_chi2             reduced chi-square of the retained fit above
                               `chi2_max`
 12      high_depth_sd         depth standard deviation above
-                              max(`depth_sd_max`), absolute and relative
+                              max(`depth_sd_max`), absolute and relative:
+                              (0.4 m, 25 %), (0.8 m, 40 %) for the whitened
+                              fits (`band_corr`), whose `depth_sd` is
+                              conservative
 13      low_bottom_share      share of the bottom in the subsurface reflectance
                               at 560 nm below `bottom_share_min`
 14      weak_date             joint fit of several dates
@@ -87,6 +90,15 @@ FLAGS = {
 
 NUMBER_OF_FLAGS = 32
 
+#: Default thresholds (absolute, m; relative) of `high_depth_sd`, with independent errors of the bands
+DEPTH_SD_MAX = (0.4, 0.25)
+#: ... and for the whitened fits (`band_corr`): their `depth_sd` is conservative (spread of the depth
+#: differences between independent dates 0.26-0.64 of the expected one), and (0.4, 0.25) flagged 6/9 of the
+#: ACTIUM shallow stations within 2u (`depth_sd` 0.56-0.68 m at 0.9-2.1 m) for 64 % of the false bottoms
+#: (all `weak_date` already); (0.8, 0.4): none of them, AW1 (20 m at 4.5 m) still flagged, 2.6 % of the
+#: shallow water flagged, 89 % of it in the low class of the uncertainty u (2026-12-05)
+DEPTH_SD_MAX_WHITENED = (0.8, 0.4)
+
 #: Parameters of :class:`GRSshallowat.image.PixelInversion` giving the bounds of the fit
 BOUND_PARAMETERS = {'depth': 'depth_bounds', 'chl': 'chl_bounds', 'ag440': 'ag440_bounds',
                     'bbp550': 'bbp550_bounds', 'anap440': 'anap440_bounds'}
@@ -129,7 +141,26 @@ def black_bottom(res, black_bottom_max=1e-3):
     return shallow & (res['fraction'].sum('endmember', min_count=1) < black_bottom_max)
 
 
-def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bottom_share_min=0.1, bound_tol=1e-3,
+def default_depth_sd_max(res, whitened=None):
+    '''
+    Default thresholds of `high_depth_sd` of a retrieval: its attribute
+    ``depth_sd_max``, else :data:`DEPTH_SD_MAX_WHITENED` for a whitened fit
+    (`whitened`, or the attribute ``band_corr`` of `res` other than 'none'),
+    else :data:`DEPTH_SD_MAX`.
+
+    :param res: ``xarray.Dataset`` of a retrieval (or None)
+    :param whitened: the fit has `band_corr` (None: from the attributes)
+    :return: (absolute, m; relative)
+    '''
+    attrs = getattr(res, 'attrs', {}) or {}
+    if whitened is None:
+        if 'depth_sd_max' in attrs:
+            return tuple(float(v) for v in np.ravel(attrs['depth_sd_max']))
+        whitened = str(attrs.get('band_corr', 'none')) != 'none'
+    return DEPTH_SD_MAX_WHITENED if whitened else DEPTH_SD_MAX
+
+
+def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=None, bottom_share_min=0.1, bound_tol=1e-3,
                     date_gain_min=None, black_bottom_max=1e-3):
     r'''
     Bit field ``flags_shallowat`` of a retrieval of
@@ -141,7 +172,12 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
         :func:`default_bounds`
     :param chi2_max: threshold of `high_chi2`
     :param depth_sd_max: (absolute, m; relative) thresholds of `high_depth_sd`:
-        flagged above max(absolute, relative x depth)
+        flagged above max(absolute, relative x depth); default: the
+        attribute ``depth_sd_max`` of `res` (set by
+        :func:`~GRSshallowat.image.invert_image` and
+        :func:`~GRSshallowat.image.invert_image_multi`), else
+        :data:`DEPTH_SD_MAX_WHITENED` when the attribute ``band_corr`` of
+        `res` is set, else :data:`DEPTH_SD_MAX`
     :param bottom_share_min: threshold of `low_bottom_share`
     :param bound_tol: fraction of the range of a parameter (in log10 for the
         IOPs) within which it is at a bound (the solvers stay strictly within
@@ -170,7 +206,10 @@ def retrieval_flags(res, bounds=None, chi2_max=3., depth_sd_max=(0.4, 0.25), bot
         return c.any('date') if 'date' in c.dims else c
 
     bottom_share = res['bottom_share'].max('date') if 'date' in res['bottom_share'].dims else res['bottom_share']
-    sd_abs, sd_rel = depth_sd_max
+    if depth_sd_max is None:
+        depth_sd_max = default_depth_sd_max(res)
+    sd_abs, sd_rel = (float(v) for v in np.ravel(depth_sd_max))
+    depth_sd_max = (sd_abs, sd_rel)
     if date_gain_min is None:
         date_gain_min = float(res.attrs.get('date_gain_min', np.nan))
     if 'chi2_gain_date' in res and np.isfinite(date_gain_min):

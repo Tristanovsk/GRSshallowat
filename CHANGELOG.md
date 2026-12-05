@@ -48,6 +48,16 @@ and the project follows [Semantic Versioning](https://semver.org/).
   `band_corr`. Not supported by `MultiDateInversion` (raises).
 
 ### Changed
+- Threshold `depth_sd_max` of the flag `high_depth_sd` by default (0.8 m,
+  40 %) for the whitened fits (`band_corr` in `invert_image`, on a date of
+  `invert_image_multi`), (0.4 m, 25 %) otherwise as before; written in the
+  attribute `depth_sd_max` of the results (the value of `flag_kw` if given)
+  and read back by `retrieval_flags`, which falls back on the attribute
+  `band_corr` (`flags.default_depth_sd_max`, `flags.DEPTH_SD_MAX`,
+  `DEPTH_SD_MAX_WHITENED`). The whitened `depth_sd` is conservative: on the
+  ACTIUM joint fit (0.4, 0.25) flagged 6/9 of the shallow stations within 2u
+  and 14.6 % of the shallow water; (0.8, 0.4) none of them, 2.6 % of the
+  shallow water (89 % of it low confidence), AW1 (20 m at 4.5 m) still flagged.
 - **invRrs >= 1.6 is required** (`git clone --branch v1.6.0`): `species='B98'` needs
   `invRrs.forward.bricaud1998_aphy_coef`, formerly only on invRrs
   `feature/fluorescence`, now merged into `release/1.6`. invRrs 1.6 adds a
