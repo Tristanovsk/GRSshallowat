@@ -668,8 +668,9 @@ Columns 5-6: std(depth) over the scaled `depth_sd` (1 = calibrated).
   0.10 m, about 35 % slower): `depth_starts` (1, 8) kept.
 - **Next:** ~~AW1: inspect the spectra of the three dates~~ (done
   2026-12-05, below); the lagoon (53 % shallow with B): accept as partly
-  unresolved on these dates; lower `sigma_rel` for
-  EnMAP until χ²ν ≈ 1; run the joint 3-scene fit with `offset=True` and
+  unresolved on these dates; ~~lower `sigma_rel` for
+  EnMAP until χ²ν ≈ 1~~ (2026-12-05: not reachable with `sigma_rel`;
+  `sigma_abs` per date gets there but adds doubtful bottoms: B's σ kept, below); run the joint 3-scene fit with `offset=True` and
   `band_corr=(20, 0.9)` per date; test S2 with the offset alone; then
   recalibrate `depth_sd_max` of the flags. `tau` / `sd_scale` stay
   diagnostics.
@@ -733,6 +734,59 @@ station pixels with the B settings).
   false bottoms unchanged); `black_bottom='deep'` reads them as optically
   deep. Next: a lower bound on the bottom albedo (sum of the fractions) as an
   alternative, and the black bottoms of the S2 fits.
+
+**σ of EnMAP in the joint fit B (2026-12-05,** hGRS 2.1.0; scratchpad
+`sigrel/sweep.py`, `sweep_abs.py`: refits of a sample of 4530 pixels, 1500
+each of the clearly deep water, of B's other deep water and of B's shallow
+water, plus the station pixels; PRISMA unchanged). With B (`sigma_abs` 3e-4,
+`sigma_rel` 0.05) the median χ²ν per date is 0.32 for EnMAP 10 June and 0.57
+for EnMAP 11 June, against 1.02 for PRISMA (whole gulf).
+
+| EnMAP σ | χ²ν E10 clear / deep / shallow | χ²ν E11 clear / deep / shallow | false bottoms (clear) | B deep → shallow | B shallow kept | stations within 2u | median `depth_sd` |
+|---|---|---|---|---|---|---|---|
+| B: abs 3e-4, rel 0.05 | 0.24 / 0.29 / 0.45 | 0.50 / 0.62 / 0.49 | 0.3 % | 0 | 100 % | 9/10 | 0.25 m |
+| rel 0.03 | 0.31 / 0.40 / 0.65 | 0.60 / 0.80 / 0.75 | 0.1 % | 1.2 % | 96.3 % | 9/10 | 0.21 m |
+| rel 0.02 | 0.35 / 0.46 / 0.78 | 0.66 / 0.90 / 0.93 | 0.1 % | 2.3 % | 95.5 % | 8/10 | 0.19 m |
+| rel 0.01 | 0.38 / 0.52 / 0.90 | 0.69 / 0.98 / 1.10 | 0.1 % | 3.9 % | 94.9 % | 7/10 | 0.17 m |
+| rel 0 | 0.39 / 0.54 / 0.94 | 0.70 / 1.01 / 1.17 | 0.1 % | 4.5 % | 94.6 % | 7/10 | 0.17 m |
+| abs 2e-4 (rel 0.05) | 0.35 / 0.44 / 0.66 | 0.83 / 0.99 / 0.65 | 0.1 % | 1.7 % | 94.9 % | 9/10 | 0.23 m |
+| abs 1.5e-4 | 0.44 / 0.55 / 0.80 | 1.12 / 1.29 / 0.76 | 0.1 % | 2.7 % | 93.1 % | 9/10 | 0.22 m |
+| abs 1e-4 | 0.57 / 0.69 / 1.00 | 1.54 / 1.69 / 0.90 | 0.3 % | 4.7 % | 92.3 % | 9/10 | 0.20 m |
+| abs 5e-5 | 0.71 / 0.88 / 1.25 | 2.24 / 2.19 / 1.03 | 1.5 % | 8.0 % | 92.9 % | 9/10 | 0.19 m |
+
+- **`sigma_rel` cannot bring EnMAP to χ²ν ≈ 1.** At these Rrs (a few 1e-3
+  sr-1) the floor `sigma_abs` dominates σ: with `sigma_rel` 0 the deep water
+  of 10 June stays at 0.39-0.54. Only the shallow pixels reach 1 (1-2 %),
+  where the model error over a bottom fills the gap; there the smaller
+  `depth_sd` drops AW2 and AW6 (0.33-0.34 m for 1.0-1.1 m, u at its floor)
+  out of 2u. The ROADMAP item "`sigma_rel` until χ²ν ≈ 1" is dropped.
+- **`sigma_abs` is the lever, and the two EnMAP dates differ.** The deep
+  water of 11 June reaches 1 at about 2e-4, while 10 June stays below 1 even
+  at 5e-5 (its noise is lower, or its band offsets absorb more of it). The
+  stations stay at 9/10 for every `sigma_abs` (`depth_sd` 0.19-0.23 m; AW1
+  read as deep at 5e-5), and the depths move little (MdAD 0.01-0.03 m against
+  B). The cost is more bottoms in B's deep water (1.7 % at 2e-4, 8 % at 5e-5;
+  in the clearly deep water 0.1 % up to 1e-4, then 1.5 %).
+- **`sigma_abs` per date, 1e-4 for 10 June and 2e-4 for 11 June** (scratchpad
+  `sigrel/sweep_pair.py`, `where.py`): χ²ν E10 0.57 / 0.70 / 0.99, E11 0.83 /
+  0.99 / 0.66 (clear / deep / shallow), PRISMA unchanged; false bottoms of the
+  clearly deep water 0.1 %, stations 9/10, MdAE 0.56 m (B 0.60), depths
+  within 0.02 m of B (MdAD), median `depth_sd` 0.21 m (B 0.25). But 6.5 % of
+  B's shallow pixels turn deep and 2.7 % (42) of B's other deep pixels turn
+  shallow, and those **do not look like real bottoms**. 30 are at the west
+  end of the grid (x < 479 km, around the strait), where EMODnet has no data
+  and there is no clearly deep mask: retrieved at 5-17 m (`depth_sd` 1-5 m),
+  with both fractions at their upper bound (sum 2, the brightest bottom
+  allowed) and χ²ν of the fit with bottom 0.8-2.6 against 0.3-1.1 with B: a
+  saturated bright bottom absorbing a misfit that B's larger σ tolerated.
+  Of the 8 with EMODnet, 5 are on the coastline (EMODnet -0.1-0.75 m,
+  retrieved 2.9-4.8 m, bottom share 0.96-0.98: a bottom, but the depth
+  disagrees), 2 at EMODnet 8.6-9.8 m are retrieved at 4.7 m, and 1 is a black
+  bottom (3 of the 42 in all). Conclusion: **B's σ is kept**. Its χ²ν < 1 on
+  EnMAP makes its uncertainties conservative, and a better-calibrated χ²ν does
+  not improve the stations, so it is not worth the doubtful bottoms. The
+  saturated fractions (sum 2) at 10-17 m belong with the bound on the bottom
+  albedo (AW1 above), here as an upper bound. Not run on the whole gulf.
 
 **Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
 `forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on
