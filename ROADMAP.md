@@ -672,7 +672,7 @@ Columns 5-6: std(depth) over the scaled `depth_sd` (1 = calibrated).
   EnMAP until χ²ν ≈ 1~~ (2026-12-05: not reachable with `sigma_rel`;
   `sigma_abs` per date gets there but adds doubtful bottoms: B's σ kept, below); run the joint 3-scene fit with `offset=True` and
   `band_corr=(20, 0.9)` per date; test S2 with the offset alone; then
-  recalibrate `depth_sd_max` of the flags. `tau` / `sd_scale` stay
+  ~~recalibrate `depth_sd_max` of the flags~~ (done 2026-12-05, below). `tau` / `sd_scale` stay
   diagnostics.
 
 **Joint fit B on the hGRS 2.1.0 scenes (2026-12-05,**
@@ -787,6 +787,36 @@ for EnMAP 11 June, against 1.02 for PRISMA (whole gulf).
   not improve the stations, so it is not worth the doubtful bottoms. The
   saturated fractions (sum 2) at 10-17 m belong with the bound on the bottom
   albedo (AW1 above), here as an upper bound. Not run on the whole gulf.
+
+**`depth_sd_max` of the flag `high_depth_sd` (2026-12-05,** joint fit B on
+2.1.0, no refit; scratchpad `sdmax/stats.py`, `cand.py`, `reflag.py`). The
+default (0.4 m, 25 %) dates from the fits with independent errors; the
+whitened `depth_sd` is conservative (spread of independent dates 0.26-0.64 of
+it, above). On B it flagged 14.6 % of the shallow water, including 6 of the 9
+shallow stations within 2u (AW4, AR1, AR2a/b, KE6, KE7: `depth_sd` 0.56-0.68
+m at 0.9-2.1 m), for 64 % of the false bottoms, all already `low` through
+`weak_date`.
+
+| `depth_sd_max` | (0.4, 0.25) | (0.6, 0.35) | (0.8, 0.4) | (0.9, 0.45) | (1.0, 0.5) |
+|---|---|---|---|---|---|
+| flagged, % of the shallow water | 14.6 | 4.9 | 2.6 | 1.7 | 1.1 |
+| % of low / medium / high flagged | 42 / 15 / 0 | 17 / 3.6 / 0 | 11 / 0.8 / 0 | 7.7 / 0.1 / 0 | 5.1 / 0 / 0 |
+| false bottoms (clearly deep) flagged | 64 % | 16 % | 3 % | 0.6 % | 0.2 % |
+| stations within 2u flagged | 6/9 | 2/9 | 0/9 | 0/9 | 0/9 |
+| flagged pixels in the low class | 62 % | 73 % | 89 % | 98 % | 100 % |
+| EMODnet MdAD kept / flagged (m) | 1.76 / 2.55 | 1.90 / 2.66 | 1.91 / 2.85 | 1.92 / 3.00 | 1.94 / 3.12 |
+
+EMODnet (0.5-10 m, 14.8 k px) hardly discriminates (MdAD about 1.9 m at any
+threshold, mostly its own coastal errors); the stations and the classes decide.
+The class rule of `joint_best` (`low` above u = max(1 m, 0.5 H), u_sys 0.3 m,
+20 %) corresponds to `depth_sd` about max(0.9 m, 0.45 H). **Done:** default
+(0.8 m, 0.4) for the whitened fits in GRSshallowat (`band_corr` in
+`invert_image` or on a date of `invert_image_multi`, attribute
+`depth_sd_max` of the results, `flags.default_depth_sd_max`); (0.4, 0.25)
+kept without `band_corr`, where `depth_sd` is calibrated. AW1 (`depth_sd`
+2.7 m at 4.5 m) still flagged. `retrieval_joint3_B0_step4.nc` (2.1.0)
+reflagged with (0.8, 0.4): `high_depth_sd` 25947 -> 4546 px, and the bit
+`black_bottom` set (4159 px; the run predates the flag).
 
 **Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
 `forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on
