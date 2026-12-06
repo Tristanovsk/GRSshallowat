@@ -867,6 +867,35 @@ px); 2.3 km2 medium/high -> low, stations and false bottoms unchanged
 (`'deep'`: same). `retrieval_joint3_B0_step4.nc` (2.1.0) reflagged (bit 16
 only).
 
+**Black and bright bottoms in the S2 fits (2026-12-06).** Checked on the
+existing runs of `actium_fusion_s2.ipynb` (19-20 November, before the 2.1.0
+IOPs and the offset per date). The joint S2 fit (3 dates, free IOPs) is
+almost all deep (2378 shallow px over the gulf, 0/10 stations within 2u),
+so the flags do not matter there. With the IOPs fixed to the hyperspectral
+fusion (whole gulf), the black bottoms are mostly false bottoms of deep
+water: S2 (0.90-0.94 of EnMAP on the same day) is darker than the model of
+the deep water, and the fit adds a black bottom at about 4 m.
+
+| whole gulf, IOPs fixed | one date | fused median |
+|---|---|---|
+| black, % of shallow (median H) | 13 % (3.9 m) | 22 % (4.0 m) |
+| black pixels deep in B | 97 % | 96 % |
+| black share of the false bottoms (clearly deep) | 64 % | 89 % |
+| bright, % of shallow (median H, vs EMODnet) | 0.6 % (7.2 m, +6.3 m) | 1.4 % (6.1 m, +5.3 m) |
+| false bottoms, clearly deep: `'low'` -> `'deep'` | 8.8 -> 3.2 % | 10.0 -> 1.1 % |
+| shallow area (km2) | 143 -> 123 | 123 -> 94 |
+| H - EMODnet median / MdAD (m) | -1.25 / 1.58 -> -1.20 / 1.51 | -0.33 / 1.55 -> -0.09 / 1.45 |
+| stations within 2u | 8/10 -> 8/10 | 7/10 -> 7/10 |
+
+The Arachtos delta runs differ: 1-4 % black (median 2.4-2.9 m), false
+bottoms already 0.2-0.6 %, and `'deep'` loses AR2a/b (real black bottom,
+1.4 m) in the one-date run (6/8 -> 4/8; fused median 7/8 either way).
+**Decision:** `actium_fusion_s2.ipynb` uses
+`joint_best(black_bottom='deep', bright_bottom='deep')` for the whole gulf
+and `'low'` for the Arachtos delta (setting `BOTTOM_ENDS`); joint fit B keeps
+`'low'`. The cause, the S2/hyperspectral level mismatch, remains: S2 rerun
+with an offset per date and the 2.1.0 hyperspectral IOPs (next steps).
+
 **Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
 `forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on
 invRrs `feature/fluorescence`; that branch is merged into invRrs
