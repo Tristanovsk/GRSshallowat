@@ -165,3 +165,6 @@ surfwater_trios.nc
 notebook/actium/data/
 # Overleaf report (separate git repository, synchronized with Overleaf)
 notebook/actium/report/
+
+# Overleaf clones of the reports (synced with scripts/*/sync.sh)
+reports/roadmap_2026-12/

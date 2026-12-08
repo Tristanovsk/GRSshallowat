@@ -1,5 +1,7 @@
 # Roadmap (draft): GRSshallowat on GRS / hGRS L2A images
 
+*The roadmap 2027 (status of 0.6.0, package family, provenance and release sets, schedule, decisions) is on Overleaf (project 6b187f65472be9f16246cb89; clone in `reports/roadmap_2026-12`, figures `scripts/roadmap_2026-12/make_figures.py`, sync `scripts/roadmap_2026-12/sync.sh`).*
+
 *Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter).*
 
 ## 0. Status and next steps (2026-11-22)
