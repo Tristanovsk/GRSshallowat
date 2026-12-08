@@ -101,7 +101,7 @@ def activity():
 
 
 #: ACTIUM figures reused (notebook/actium/report/fig)
-COLLECT = ['gulf_confidence.png', 'fusion_depth_confidence.png', 's2_vs_hyper_scatter.png', 'band_offset.png']
+COLLECT = ['fusion_depth_confidence.png', 's2_vs_hyper_scatter.png', 'band_offset.png']
 
 
 def collect():
@@ -109,6 +109,9 @@ def collect():
     for f in COLLECT:
         shutil.copy2(src / f, OUT / f'actium_{f}')
         print('copied', OUT / f'actium_{f}')
+    # joint fit B on hGRS 2.1.0 (notebook/actium/presentation/make_figures_docs.py)
+    shutil.copy2(ROOT / 'docs/source/tutorials/actium_fig/actium_jointB.png', OUT / 'actium_jointB.png')
+    print('copied', OUT / 'actium_jointB.png')
 
 
 if __name__ == '__main__':

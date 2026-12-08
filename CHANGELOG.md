@@ -6,6 +6,12 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Documentation
+- Case study *Depth and seagrass of the Amvrakikos Gulf (ACTIUM²) from PRISMA, EnMAP and
+  Sentinel-2* (`tutorials/actium`): data, workflow, joint fit of the hyperspectral scenes on hGRS 2.1.0
+  (depth, uncertainty, confidence, habitats, stations), fusion against joint fit, Sentinel-2
+  replication; figures by `notebook/actium/presentation/make_figures_docs.py`.
+
 ## [0.6.0] - 2026-12-08
 
 Image retrieval matured on the ACTIUM scenes (hGRS 2.1.0, GRS 3.1.1): flat offset, tabulated

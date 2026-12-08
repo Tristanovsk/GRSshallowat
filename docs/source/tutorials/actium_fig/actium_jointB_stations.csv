@@ -1,0 +1,13 @@
+station,field (m),H best (m),u (m),confidence,within 2u
+AW1,20.0,4.53,3.66,low,False
+AW2,1.0,0.35,0.38,high,True
+AW3,0.9,0.35,0.38,high,True
+AW4,0.9,1.06,0.67,medium,True
+AW5,2.3,0.21,0.31,high,False
+AW6,1.1,0.46,0.33,high,True
+AR1,1.7,2.14,0.85,medium,True
+AR2a,1.4,2.08,0.82,low,True
+AR2b,1.4,2.08,0.82,low,True
+DW1,16.7,,,optically deep,
+KE6,0.7,0.91,0.77,medium,True
+KE7,0.8,0.91,0.77,medium,True

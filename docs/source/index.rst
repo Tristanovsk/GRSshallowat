@@ -20,6 +20,7 @@ Tristanovsk/GRSshallowat documentation
    tutorials/forward_model
    tutorials/deep_water_models
    tutorials/thau_lagoon
+   tutorials/actium
 
 .. toctree::
    :maxdepth: 2
