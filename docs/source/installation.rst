@@ -6,7 +6,7 @@ Requirements
 
 GRSshallowat requires Python >= 3.9. The core dependencies are listed in
 ``requirements.txt`` (numpy, scipy, pandas, xarray, netCDF4, matplotlib and
-`invRrs <https://github.com/Tristanovsk/invRrs>`_ >= 1.4).
+`invRrs <https://github.com/Tristanovsk/invRrs>`_ >= 1.6).
 
 Install invRrs
 --------------
@@ -32,6 +32,36 @@ To update an existing clone: ``git -C invRrs fetch --tags && git -C invRrs check
    derives from :py:class:`invRrs.forward.ForwardModel` and gives the same
    deep water reflectance. With an older invRrs, importing GRSshallowat raises an
    ``ImportError`` asking for the update.
+
+Versions of the processing chain
+--------------------------------
+
+GRSshallowat 0.6.0 is tested with the following versions of the packages it
+depends on or reads the products of:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 15 65
+
+   * - Package
+     - Version
+     - Use
+   * - invRrs
+     - 1.6.0
+     - pure seawater, refractive index, deep water reflectance (required)
+   * - hGRS
+     - >= 2.1.0
+     - EnMAP / PRISMA L2A (:func:`~GRSshallowat.image.open_hgrs_enmap`); masks from 1.2,
+       EnMAP solar irradiance fixed in 2.1.0
+   * - GRS
+     - >= 3.1.1
+     - Sentinel-2 / Landsat L2A (:func:`~GRSshallowat.image.open_grs_l2a`); sunglint fix of 3.1.1
+   * - grstbx
+     - >= 2.9
+     - reading the GRS Zarr products (``grstbx.driver.open_zarr_image``, optional)
+   * - numba
+     - >= 0.57
+     - compiled solver ``solver='lm'`` and joint multi-date fits (optional, ``[fast]``)
 
 Install GRSshallowat
 --------------------

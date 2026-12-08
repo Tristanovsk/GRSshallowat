@@ -36,7 +36,22 @@ pure seawater and the refractive index of water.
   propagated into the simulations (original spectra also available), with
   the metadata of each measurement.
 - **Retrieval of depth and bottom composition** (linear mixture of
-  end-members) by bounded least squares, for known IOPs.
+  end-members) by bounded least squares, for known IOPs, or with the IOPs
+  (Chl, $a_g(440)$, $b_{bp}(550)$; Bricaud et al. 1995 or the Chl-dependent
+  1998 $a^*_{phy}$).
+- **Image retrieval** (`GRSshallowat.image`): per-pixel inversion of L2A
+  images of hGRS (EnMAP, PRISMA) and GRS (Sentinel-2, Landsat) with a
+  compiled Levenberg-Marquardt solver (numba), band integration on Gaussian
+  or tabulated spectral responses, depth uncertainty (Jacobian, correlated
+  band errors by whitening), flat offset of $R_{rs}$ with prior, fixed IOPs
+  with propagated uncertainty, bounded bottom albedo, optically deep test.
+- **Multi-date and multi-sensor joint fits** (`invert_image_multi`): one
+  depth (tide-corrected) and one bottom per pixel, IOPs and offset per date.
+- **Quality flags** (`flags_shallowat` bit field, as in GRS and GRSl2bgen):
+  optically deep, weak date, high depth uncertainty, black and bright
+  bottoms, fit failures.
+- **Scene fusion** (`GRSshallowat.fusion`): harmonization to common bands,
+  per-pixel statistics and repeatability as band uncertainty.
 - **Case study**: Thau lagoon (France), in situ IOPs (AC-S), TriOS and
   Sentinel-2 Rrs.
 

@@ -6,6 +6,13 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
+Image retrieval matured on the ACTIUM scenes (hGRS 2.1.0, GRS 3.1.1): flat offset, tabulated
+spectral responses and GRS reader, fusion helpers, band-correlated errors, bounded bottom albedo
+and the flags `black_bottom` and `bright_bottom`; default deep-water model `poly2_fd`; requires
+invRrs >= 1.6 (tagged v1.6.0).
+
 ### Added
 - Flag `bright_bottom` (bit 16 of `flags_shallowat`, helper
   `flags.bright_bottom`): shallow solutions whose sum of the bottom fractions
@@ -65,46 +72,6 @@ and the project follows [Semantic Versioning](https://semver.org/).
   10-30 nm, the scatter of the retrieved depth is 1.6-3.7 times `depth_sd`
   and $\sqrt{\tau}$ recovers at most a factor 1.4 (ROADMAP 3ter): use
   `band_corr`. Not supported by `MultiDateInversion` (raises).
-
-### Changed
-- Threshold `depth_sd_max` of the flag `high_depth_sd` by default (0.8 m,
-  40 %) for the whitened fits (`band_corr` in `invert_image`, on a date of
-  `invert_image_multi`), (0.4 m, 25 %) otherwise as before; written in the
-  attribute `depth_sd_max` of the results (the value of `flag_kw` if given)
-  and read back by `retrieval_flags`, which falls back on the attribute
-  `band_corr` (`flags.default_depth_sd_max`, `flags.DEPTH_SD_MAX`,
-  `DEPTH_SD_MAX_WHITENED`). The whitened `depth_sd` is conservative: on the
-  ACTIUM joint fit (0.4, 0.25) flagged 6/9 of the shallow stations within 2u
-  and 14.6 % of the shallow water; (0.8, 0.4) none of them, 2.6 % of the
-  shallow water (89 % of it low confidence), AW1 (20 m at 4.5 m) still flagged.
-- **invRrs >= 1.6 is required** (`git clone --branch v1.6.0`): `species='B98'` needs
-  `invRrs.forward.bricaud1998_aphy_coef`, formerly only on invRrs
-  `feature/fluorescence`, now merged into `release/1.6`. invRrs 1.6 adds a
-  water term by default to `poly2_fd` above the surface; `DeepWater` keeps the
-  relationship of the article (the comparison test passes `water_term=False`).
-  README and installation page updated.
-- Compiled kernels (`_kernels`, `_lm`, `_lm_multi`): `error_model='numpy'` and
-  the fast-math flags that keep inf and nan (`_kernels.JIT`), about 10 % faster
-  on the full fits, results within 1e-9 m; the whitening multiplies by the
-  blocks of the dates only (block-diagonal correlation), 1.2 times faster for
-  three dates.
-- `invert_image_multi`: `deep_margin` defaults to 0 when a date has `band_corr`
-  (in `kw` or `date_kw`), 24 otherwise as before. The margin of 24 compensated the
-  false bottoms of the unwhitened joint fit; on top of the whitening it rejects real
-  bottoms (ACTIUM, PRISMA + EnMAP 06-10 + 06-11 with an offset per date and
-  `band_corr` (20, 0.9): margin 24, 4/10 shallow stations and 15.5 % of the water
-  with a bottom; margin 0, 10/10, MdAD 0.60 m, 27.8 %, false bottoms in the clearly
-  deep water 0.6 %, all of low confidence). An explicit `deep_margin` is kept.
-- `invert_image_multi`: threshold of the flag `weak_date` (attribute
-  `date_gain_min`) 2 when a date has `band_corr`, twice the number of shared
-  parameters (6) otherwise. Whitened ACTIUM fit: the false bottoms of the clearly
-  deep water gain at most 0.2 on their weakest date (99th percentile) and are all
-  flagged with 2; with 6, the real bottoms of 5/10 shallow stations (gains
-  2.5-4.8) were flagged too and classed `low`. `flag_kw` overrides it.
-
-## [0.5.0] - 2026-11-20
-
-### Added
 - Spectrally flat offset of $R_{rs}$ fitted with the IOPs
   (`PixelInversion(offset=True)`, `solver='lm'`): one parameter $\delta$
   (sr-1) added to the band-integrated model, also in the fit without bottom,
@@ -164,6 +131,40 @@ and the project follows [Semantic Versioning](https://semver.org/).
   Raman, validation data).
 
 ### Changed
+- Threshold `depth_sd_max` of the flag `high_depth_sd` by default (0.8 m,
+  40 %) for the whitened fits (`band_corr` in `invert_image`, on a date of
+  `invert_image_multi`), (0.4 m, 25 %) otherwise as before; written in the
+  attribute `depth_sd_max` of the results (the value of `flag_kw` if given)
+  and read back by `retrieval_flags`, which falls back on the attribute
+  `band_corr` (`flags.default_depth_sd_max`, `flags.DEPTH_SD_MAX`,
+  `DEPTH_SD_MAX_WHITENED`). The whitened `depth_sd` is conservative: on the
+  ACTIUM joint fit (0.4, 0.25) flagged 6/9 of the shallow stations within 2u
+  and 14.6 % of the shallow water; (0.8, 0.4) none of them, 2.6 % of the
+  shallow water (89 % of it low confidence), AW1 (20 m at 4.5 m) still flagged.
+- **invRrs >= 1.6 is required** (`git clone --branch v1.6.0`): `species='B98'` needs
+  `invRrs.forward.bricaud1998_aphy_coef`, formerly only on invRrs
+  `feature/fluorescence`, now merged into `release/1.6`. invRrs 1.6 adds a
+  water term by default to `poly2_fd` above the surface; `DeepWater` keeps the
+  relationship of the article (the comparison test passes `water_term=False`).
+  README and installation page updated.
+- Compiled kernels (`_kernels`, `_lm`, `_lm_multi`): `error_model='numpy'` and
+  the fast-math flags that keep inf and nan (`_kernels.JIT`), about 10 % faster
+  on the full fits, results within 1e-9 m; the whitening multiplies by the
+  blocks of the dates only (block-diagonal correlation), 1.2 times faster for
+  three dates.
+- `invert_image_multi`: `deep_margin` defaults to 0 when a date has `band_corr`
+  (in `kw` or `date_kw`), 24 otherwise as before. The margin of 24 compensated the
+  false bottoms of the unwhitened joint fit; on top of the whitening it rejects real
+  bottoms (ACTIUM, PRISMA + EnMAP 06-10 + 06-11 with an offset per date and
+  `band_corr` (20, 0.9): margin 24, 4/10 shallow stations and 15.5 % of the water
+  with a bottom; margin 0, 10/10, MdAD 0.60 m, 27.8 %, false bottoms in the clearly
+  deep water 0.6 %, all of low confidence). An explicit `deep_margin` is kept.
+- `invert_image_multi`: threshold of the flag `weak_date` (attribute
+  `date_gain_min`) 2 when a date has `band_corr`, twice the number of shared
+  parameters (6) otherwise. Whitened ACTIUM fit: the false bottoms of the clearly
+  deep water gain at most 0.2 on their weakest date (99th percentile) and are all
+  flagged with 2; with 6, the real bottoms of 5/10 shallow stations (gains
+  2.5-4.8) were flagged too and classed `low`. `flag_kw` overrides it.
 - **Default deep-water model `poly2_fd`** (was `grow_pow`) in `DeepWater`
   and `ShallowWater`: invRrs 1.4.0 documents that `grow_pow` includes the
   atmospheric transmittance of its simulations (spectral bias of about -12 %

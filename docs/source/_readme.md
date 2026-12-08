@@ -10,6 +10,10 @@ the optically deep water reflectance (relationship fitted on vector radiative
 transfer computations), the optical properties of pure seawater and the
 refractive index of water.
 
+It retrieves the depth, the bottom composition and the IOPs from $R_{rs}$ spectra and from L2A images of
+hGRS (EnMAP, PRISMA) and GRS (Sentinel-2, Landsat), one date or several dates and sensors jointly, with
+uncertainties and quality flags (see {doc}`retrieval`).
+
 ```python
 import numpy as np
 import GRSshallowat as sw

@@ -248,7 +248,7 @@ scenes:
   (``n_jobs=1``, or ``backend='threads'`` with the cores of the worker),
   then concatenate the results along ``y``.
 
- :class:`~GRSshallowat.image.Bands` integrates the
+:class:`~GRSshallowat.image.Bands` integrates the
 model over Gaussian spectral responses. With ``Bands(center, fwhm,
 sza=...)`` (or ``irradiance=``), the integration is weighted by the
 downwelling irradiance, :math:`\int R_{rs} E_d S_k / \int E_d S_k`, as the
