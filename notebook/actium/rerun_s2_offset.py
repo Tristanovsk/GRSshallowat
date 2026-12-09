@@ -1,0 +1,230 @@
+'''
+ACTIUM Sentinel-2 rerun with an offset per date and the hGRS 2.1.0 IOPs
+(ROADMAP section 3ter, "S2 rerun with an offset per date and the 2.1.0
+hyperspectral IOPs"; ROADMAP_fusion phase B).
+
+The S2 runs of `actium_fusion_s2.ipynb` (whole gulf, 20 November) had no
+offset, and their fixed IOPs came from the hyperspectral fusion on hGRS 2.0
+(e186d8d). Over the deep water S2 is darker than the model with those IOPs
+(0.90-0.94 of EnMAP on the same day), and the fit adds black bottoms at about
+4 m. Here:
+
+1. The same dates as on 20 November (cached GRS L2A subsets in
+   `data/actium/fusion_s2`, same selection rules), harmonized to the median band
+   centres, fused (median), repeatability sigma + B1 down-weighted.
+2. IOPs fixed to joint fit B on hGRS 2.1.0 (`fusion_v2.1.0/retrieval_joint3_B0_step4.nc`):
+   geometric mean of its three dates; log10 sd = sqrt(mean of the per-date
+   log10 sd^2 + variance of log10 over the dates), the change of the water
+   between the dates counted in the uncertainty.
+3. Offset per date (flat, `offset=True`), Gaussian prior Rrs(1610) of the date
+   (NIR/SWIR residual of GRS) +- OFFSET_SD; for the fused median, the median
+   Rrs(1610) of the dates.
+4. Runs (in `data/actium/fusion_s2/offset_v2.1.0`):
+   - joint fit of the dates, free IOPs, offset;
+   - one date (the clearest), B IOPs, offset;
+   - fused median, B IOPs, offset;
+   - fused median, B IOPs, no offset (control: effect of the IOPs alone).
+5. Against joint fit B (reference, `joint_best` 'low'): depth MdAD, same
+   deep/shallow class, false bottoms of the clearly deep water, habitat kappa,
+   stations; black and bright bottoms; the 20 November runs scored the same way.
+
+Every run is skipped when its file exists. Run from this folder:
+    runjob -m 12G -n actium_s2_offset -- python rerun_s2_offset.py
+`--test`: a 40 x 40 pixel window of the Arachtos delta, in `offset_v2.1.0/test`.
+'''
+import sys
+import time
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import xarray as xr
+
+warnings.filterwarnings('ignore')
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import actium_tools as at  # noqa: E402
+import fusion_tools as ft  # noqa: E402
+import GRSshallowat as sw  # noqa: E402
+from GRSshallowat.image import invert_image, invert_image_multi  # noqa: E402
+from GRSshallowat.flags import black_bottom, bright_bottom  # noqa: E402
+
+S2DIR = at.DATA / 'fusion_s2'
+TEST = '--test' in sys.argv
+OUT = S2DIR / 'offset_v2.1.0' / ('test' if TEST else '')
+FB = at.DATA / 'fusion_v2.1.0' / 'retrieval_joint3_B0_step4.nc'
+PERIOD = ('2026-05-25', '2026-06-25')
+MIN_VALID = 0.6
+MAX_DATES_JOINT = 8
+B1_SIGMA = 3e-3
+OFFSET_SD = 5e-4
+IOPS = ('chl', 'ag440', 'bbp550')
+N_JOBS = 16
+EXPECTED_DATES = {'06-06 S2B', '06-13 S2A', '06-21 S2C'}   # dates of the 20 November joint fit
+enc = lambda ds: {v: {'dtype': 'float32', 'zlib': True} if ds[v].dtype.kind == 'f' else {'zlib': True}  # noqa: E731
+                 for v in ds.data_vars}
+pd.set_option('display.width', 250)
+pd.set_option('display.max_columns', 30)
+
+
+def log(*a):
+    print(time.strftime('%H:%M:%S'), *a, flush=True)
+
+
+def cached(name, make):
+    f = OUT / name
+    if not f.exists():
+        t = time.time()
+        o = make()
+        tmp = f.with_suffix('.tmp')
+        o.to_netcdf(tmp, encoding=enc(o))
+        tmp.rename(f)
+        log('{} written ({:.0f} s)'.format(name, time.time() - t))
+    return xr.load_dataset(f)
+
+
+def flags_int(o):
+    return o.assign(flags_shallowat=o.flags_shallowat.fillna(0).astype('uint32')) if 'flags_shallowat' in o else o
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    import invRrs
+    log('GRSshallowat', sw.__version__, sw.__file__, '| invRrs', invRrs.__version__, invRrs.__file__)
+
+    # 1. dates (whole-gulf caches of the notebook, same selection)
+    files = sorted(f for f in S2DIR.glob('S2_S2?_2026*.nc') if not f.stem.endswith(('_arachtos',)))
+    DATES = {}
+    for f in files:
+        sat, t = f.stem.split('_')[1:3]
+        t = pd.Timestamp(t)
+        if PERIOD[0] <= t.strftime('%Y-%m-%d') <= PERIOD[1]:
+            DATES['{:%m-%d} {}'.format(t, sat)] = xr.load_dataset(f)
+    if TEST:
+        x0, y0, x1, y1 = at.REGIONS['Arachtos delta']
+        DATES = {k: d.sel(x=slice(x0, x1), y=slice(y1, y0)).isel(x=slice(100, 140), y=slice(100, 140))
+                 for k, d in DATES.items()}
+    grid = at.grid_of(next(iter(DATES.values())))
+    CLEAR = at.clearly_deep(grid).values
+    water_any = np.zeros_like(CLEAR)
+    for d in DATES.values():
+        water_any |= np.isfinite(d.Rrs).all('wl').values
+    rows = {}
+    for k, d in DATES.items():
+        v = np.isfinite(d.Rrs).all('wl').values
+        rows[k] = {'valid water (%)': 100 * v.sum() / water_any.sum(),
+                   'Rrs560 deep (1e-3)': 1e3 * float(np.nanmedian(d.Rrs.sel(wl=560, method='nearest').values[CLEAR & v]))
+                   if (CLEAR & v).any() else np.nan,
+                   'Rrs1610 deep (1e-4)': 1e4 * float(np.nanmedian(d.Rrs_swir.values[CLEAR & v])) if (CLEAR & v).any()
+                   else np.nan}
+    qc = pd.DataFrame(rows).T
+    r = qc['Rrs560 deep (1e-3)']
+    qc['outlier'] = np.abs(r - r.median()) > 3 * 1.4826 * np.abs(r - r.median()).median()
+    qc['kept'] = (qc['valid water (%)'] >= 100 * MIN_VALID) & ~qc.outlier
+    log('dates:\n' + qc.round(2).to_string())
+    SEL = {k: d for k, d in DATES.items() if qc.kept[k]}
+    JD = list(qc[qc.kept].sort_values('valid water (%)', ascending=False).index[:MAX_DATES_JOINT])
+    if set(JD) != EXPECTED_DATES:
+        log('WARNING: dates {} differ from the 20 November run {}'.format(JD, sorted(EXPECTED_DATES)))
+    best_date = JD[0]
+
+    CEN = np.median(np.array([d.wl.values for d in SEL.values()]), axis=0)
+    FW = np.array([ft.S2_FWHM[b] for b in ft.S2_FWHM])
+    HS = {k: ft.harmonize(d[['Rrs', 'sza', 'vza', 'azi']], CEN, FW).assign(Rrs_swir=d.Rrs_swir)
+          .assign_coords(fwhm=('wl', FW)) for k, d in SEL.items()}
+    stats = ft.fusion_stats(ft.stack({k: d.drop_vars('Rrs_swir') for k, d in HS.items()}), min_n=2)
+    rep = ft.repeatability(stats, CLEAR)
+    SIG = np.sqrt(rep['MAD'].fillna(0).values ** 2 + np.r_[B1_SIGMA, np.zeros(len(CEN) - 1)] ** 2)
+    log('sigma_band (1e-4 sr-1):', np.round(1e4 * SIG, 2))
+    swir_med = xr.concat([d.Rrs_swir for d in HS.values()], 'date').median('date')
+    fused = ft.fused_input(stats, {k: d.drop_vars('Rrs_swir') for k, d in HS.items()}, FW, 'median', 2)
+    fused = fused.assign(Rrs_swir=swir_med).assign_coords(fwhm=('wl', FW))
+
+    # 2. IOPs of joint fit B (hGRS 2.1.0)
+    B = flags_int(xr.load_dataset(FB)).sel(x=grid.x, y=grid.y)
+    assert np.array_equal(B.x, grid.x) and np.array_equal(B.y, grid.y), 'grid of joint fit B differs from the S2 grid'
+    IOP, IOP_SD = {}, {}
+    for n in IOPS:
+        lg = np.log10(B[n])
+        IOP[n] = 10 ** lg.mean('date')
+        IOP_SD[n] = np.sqrt((B[n + '_log10_sd'] ** 2).mean('date') + lg.var('date'))
+    log('IOPs of joint fit B over the S2 water, median (log10 sd median):',
+        {n: (round(float(IOP[n].median()), 4), round(float(IOP_SD[n].median()), 3)) for n in IOPS})
+
+    em = sw.load_bottom().reflectance.sel(name=at.ENDMEMBERS)
+    off_kw = dict(offset=True, offset_prior='Rrs_swir', offset_sd=OFFSET_SD)
+
+    def single(ds, offset):
+        kw = dict(sigma_band=SIG, solver='lm', fixed_iops=IOP, fixed_iops_sd=IOP_SD)
+        if offset:
+            kw.update(off_kw)
+        return invert_image(ds, em, n_jobs=N_JOBS, chunk_size=200, **kw)
+
+    # 3. runs
+    R = {}
+    R['joint {} dates, free IOPs, offset'.format(len(JD))] = cached(
+        'retrieval_s2_joint_offset.nc', lambda: invert_image_multi(
+            [HS[k] for k in JD], em, names=JD, date_kw=[dict(sigma_band=SIG, offset_prior='Rrs_swir',
+                                                             offset_sd=OFFSET_SD)] * len(JD),
+            offset=True, n_jobs=N_JOBS, chunk_size=200, backend='threads'))
+    R['one date ({}), B IOPs, offset'.format(best_date)] = cached(
+        'retrieval_s2_one_Biops_offset.nc', lambda: single(HS[best_date], True))
+    R['fused median, B IOPs, offset'] = cached('retrieval_s2_fused_Biops_offset.nc', lambda: single(fused, True))
+    R['fused median, B IOPs, no offset'] = cached('retrieval_s2_fused_Biops.nc', lambda: single(fused, False))
+    OLD = {} if TEST else {'20 Nov: joint 3 dates, free IOPs': S2DIR / 'retrieval_s2_joint.nc',
+           '20 Nov: one date, e186d8d IOPs': S2DIR / 'retrieval_s2_one_hyperiops.nc',
+           '20 Nov: fused median, e186d8d IOPs': S2DIR / 'retrieval_s2_fused_hyperiops.nc'}
+    R = {**{k: xr.load_dataset(f) for k, f in OLD.items() if f.exists()}, **R}
+    R = {k: flags_int(o) for k, o in R.items()}
+
+    # 4. offsets
+    for k, o in R.items():
+        if 'offset' not in o:
+            continue
+        if 'date' in o.offset.dims:
+            v = {str(n): round(1e4 * float(np.nanmedian(o.offset.sel(date=n).values[CLEAR])), 2) for n in o.date.values}
+        else:
+            v = round(1e4 * float(np.nanmedian(o.offset.values[CLEAR])), 2)
+        log('{}: offset, median over the clearly deep water (1e-4 sr-1): {}'.format(k, v))
+
+    # 5. scores against joint fit B
+    ref = at.joint_best(B)
+    href = ref.depth.where(ref.confidence >= 2).values
+    hab_ref = ft.habitat(B).values
+    st = at.stations()
+    stz = st[st.z_field.notna() & ~st.STATION_ID.isin(['AW3', 'AR2b'])]
+    rows = {}
+    for k, o in R.items():
+        for ends in ('low', 'deep'):
+            b = at.joint_best(o, black_bottom=ends, bright_bottom=ends)
+            h = b.depth.where(b.confidence >= 2).values
+            m = np.isfinite(href) & np.isfinite(h)
+            c, cr = b.confidence.values, ref.confidence.values
+            both = np.isfinite(c) & np.isfinite(cr)
+            v = at.station_validation(stz, b)
+            e = (v['H best (m)'] - v['field (m)'])[v['field (m)'] < 3]
+            row = {'med-high both (px)': int(m.sum()),
+                   'median H - H_B (m)': np.median((h - href)[m]) if m.any() else np.nan,
+                   'MdAD (m)': np.median(np.abs(h - href)[m]) if m.any() else np.nan,
+                   'same deep/shallow (%)': 100 * np.mean((c[both] == 0) == (cr[both] == 0)),
+                   'false bottoms clear (%)': 100 * np.nanmean((c >= 1)[CLEAR & np.isfinite(c)]),
+                   'shallow (km2)': float(np.sum(c >= 1)) * 9e-4,
+                   'stations shallow retrieved': int(e.notna().sum()),
+                   'MdAE (m)': e.abs().median(), 'within 2u': int(v['within 2u'].fillna(False).sum())}
+            if ends == 'low':
+                sh = (o.optically_deep == 0).values
+                bb, br = black_bottom(o).values, bright_bottom(o).values
+                row['black (% shallow)'] = 100 * np.mean(bb[sh]) if sh.any() else np.nan
+                row['black, median H (m)'] = float(np.nanmedian(o.depth.values[sh & bb])) if (sh & bb).any() else np.nan
+                row['bright (% shallow)'] = 100 * np.mean(br[sh]) if sh.any() else np.nan
+                row['habitat kappa vs B'] = ft.kappa(hab_ref, ft.habitat(o).values)[1]
+            rows[(k, ends)] = row
+    tab = pd.DataFrame(rows).T
+    tab.index.names = ['run', 'black/bright as']
+    log('against joint fit B (hGRS 2.1.0):\n' + tab.round(2).to_string())
+    tab.to_csv(OUT / 'scores_vs_jointB.csv')
+    log('done')
+
+
+if __name__ == '__main__':
+    main()
