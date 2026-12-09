@@ -1,7 +1,38 @@
 # Roadmap (proposal): multi-sensor fusion study, ACTIUM
 
-*Proposal, 2026-11-19. Details the WP2/WP3/WP5 items of [`ROADMAP.md`](../../ROADMAP.md)
-for the Amvrakikos Gulf.*
+*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1). Details the WP2/WP3/WP5
+items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
+
+## Status (2026-12-09, GRSshallowat 0.6.1)
+
+- **Phase 0: done (20 November).** Both notebooks were run on the whole gulf.
+- **Phase A: milestone reached.** The reference product is **joint fit B**:
+  - PRISMA (2 June) and EnMAP (10 and 11 June) fitted together, with a tide-corrected depth;
+  - a flat offset per date and band errors whitened by `band_corr` (20 nm, 0.9);
+  - rerun on hGRS 2.1.0 on 5 December, with the same results (`rerun_hgrs_v210.py`, products in
+    `data/actium/fusion_v2.1.0`);
+  - 9/10 shallow stations within 2u (median absolute error 0.60 m) and 0.6 % false bottoms in the
+    clearly deep water, all of low confidence;
+  - high / medium / low confidence: 66.3 / 57.0 / 36.7 km2;
+  - habitats: 81 km2 dense seagrass, 49 km2 sparse seagrass, 24 km2 bare sediment.
+
+  Still open: the geometry test (A.2), the site end-members and the photo-quadrats (A.5).
+- **Phase B: started.** With the hyperspectral IOPs, S2 reproduces the hyperspectral depth to
+  0.08 m and the habitats with kappa 0.67 (fused median, run of 20 November). With free IOPs, it
+  sees almost no bottom. The black bottoms that S2 adds over deep water were analyzed on
+  6 December (ROADMAP.md, section 3ter).
+
+  Next: the S2/hyperspectral level mismatch, with an S2 rerun using an offset per date and the
+  2.1.0 hyperspectral IOPs; then IOPs from the optically deep neighbours.
+- **Phase D: mostly done in 0.6.0.** That release added:
+  - the `fusion` module, including `repeatability_sigma` for `sigma_band`;
+  - `Bands.from_srf` and `load_srf`;
+  - `open_grs_l2a`.
+
+  Habitat classes as an L2B output are still to do (WP6).
+- **Documentation:** the results are on Read the Docs as the case study `tutorials/actium`
+  (0.6.1, figures by `presentation/make_figures_docs.py`). The fusion and S2 sections there come
+  from the 20 November runs.
 
 ## Goal
 
@@ -20,14 +51,15 @@ Answer three questions of the ACTIUM article and of the operational chain:
 
 | Item | File | State |
 |---|---|---|
-| Shared helpers: regridding, spectral harmonization, fusion statistics, habitat classes, S2 reader, Stumpf baseline | `notebook/actium/fusion_tools.py` | written |
-| Hyperspectral fusion study | `notebook/actium/actium_fusion_hyper.ipynb` | runs end to end on the Arachtos delta (9 min); whole gulf not run |
-| Sentinel-2 replication | `notebook/actium/actium_fusion_s2.ipynb` | runs end to end on the Arachtos delta; single-spectrum S2 retrieval blocked (see Phase B.0) |
-| Products: depth, u, confidence, habitat (netCDF + GeoTIFF) | `data/actium/fusion/actium_fusion_*` | per run |
+| Shared helpers: regridding, spectral harmonization, fusion statistics, habitat classes, S2 reader, Stumpf baseline | `notebook/actium/fusion_tools.py` | written; generic parts moved to `GRSshallowat.fusion` (0.6.0) |
+| Hyperspectral fusion study | `notebook/actium/actium_fusion_hyper.ipynb` | whole gulf run (20 Nov); joint fit B rerun on hGRS 2.1.0 by `rerun_hgrs_v210.py` (5 Dec) |
+| Sentinel-2 replication | `notebook/actium/actium_fusion_s2.ipynb` | whole gulf run (20 Nov) with the hyperspectral IOPs (B.0 done); rerun with the offset per date to do |
+| Products: depth, u, confidence, habitat (netCDF + GeoTIFF) | `data/actium/fusion/actium_fusion_*`, `data/actium/fusion_v2.1.0` | per run |
+| Case study for the docs | `docs/source/tutorials/actium.rst`, figures by `presentation/make_figures_docs.py` | on Read the Docs (0.6.1) |
 
 ## Phases
 
-### Phase 0: runs (end of November 2026)
+### Phase 0: runs (end of November 2026), done 20 November
 
 - Fix the environment: the editable install of GRSshallowat in `py12` points to the old folder
   `insitu_app/GRSshallowat` (`pip install -e .` from this repository).
@@ -39,7 +71,8 @@ Answer three questions of the ACTIUM article and of the operational chain:
 ### Phase A: hyperspectral fusion, results for the article (December 2026)
 
 1. **Repeatability spectrum** (deep water, shallow flats) and outlier scenes; compare with the
-   AERONET-OC uncertainty of hGRS (MAPD of Rrs(560) 12-18 %).
+   AERONET-OC uncertainty of hGRS (MAPD of Rrs(560) 12-18 %). *Done: band offsets of
+   3-4e-4 sr-1 over the deep water, `fusion.repeatability_sigma`.*
 2. **Geometry of the fused spectrum.** The scenes differ in viewing angle (PRISMA ~2°, EnMAP
    22-27°) and azimuth: averaging spectra mixes their bidirectional and surface-transfer effects.
    Quantify with the forward model (Rrs at each scene geometry for typical IOPs, H and bottoms);
@@ -48,11 +81,15 @@ Answer three questions of the ACTIUM article and of the operational chain:
    statistics only as uncertainty.
 3. **Tide** between 2, 10 and 11 June: tide model in `invert_image_multi(tide=...)`; for the
    fused spectrum, tide-correct the retrieved depth with the mean tide of the valid scenes.
+   *Done for the joint fit (tide per date).*
 4. **Decision of the reference product** (fused median "σ spread" or joint fit), from the
-   stations, the false bottoms in the clearly deep water and the medium-high area.
+   stations, the false bottoms in the clearly deep water and the medium-high area. *Decided:
+   joint fit B (123 km2 medium-high against 78 km2 for the fused median with the spread).*
 5. **Habitats**: third end-member (*Caulerpa*) and the separability test; then the ACTIUM site
    end-members (bottom reflectances of the campaign) and the photo-quadrats (13 stations) to
-   label more than the 9 stations with a bottom type; confusion matrix and kappa.
+   label more than the 9 stations with a bottom type; confusion matrix and kappa. *Third
+   end-member done (< 1 km2 of macroalgae, separable down to about 3 m); site end-members and
+   photo-quadrats open.*
 
 Milestone: depth, uncertainty and habitat maps of the gulf from the three hyperspectral scenes,
 with the repeatability spectrum as their error budget.
@@ -130,7 +167,8 @@ with the repeatability spectrum as their error budget.
    only.
 4. Improvements to test in order of expected gain:
    - IOPs interpolated from the deep-water neighbours (per pixel) instead of scene-wide bounds;
-   - the true SRFs of S2A/B/C (GRSdriver) instead of Gaussian bands (B2 is 66 nm wide);
+   - the true SRFs of S2A/B/C (GRSdriver) instead of Gaussian bands (B2 is 66 nm wide)
+     (*available since 0.6.0*: `Bands.from_srf`);
    - the tide per date;
    - date selection by the agreement of each date with the joint fit (`chi2_date`).
 
@@ -150,7 +188,8 @@ Milestone: S2 time series of the meadows of Amvrakikos, and the method tested on
 
 ### Phase D: from notebooks to the package (in parallel, from January 2027)
 
-Move what the notebooks validated into GRSshallowat, with tests:
+Move what the notebooks validated into GRSshallowat, with tests (*done in 0.6.0 except the
+habitat classes*):
 
 - `GRSshallowat.fusion`: `band_matrix`, `harmonize`, `fusion_stats`, `repeatability`
   (independent of ACTIUM);
@@ -164,7 +203,7 @@ Move what the notebooks validated into GRSshallowat, with tests:
 1. Reference of the multi-scene information: **joint fit** (physically consistent: one depth,
    IOPs per date, own geometry and bands per scene) or **fused spectrum** (simpler, robust to an
    outlier scene, but mixes the geometries). Proposed: joint fit for the maps, fusion
-   statistics for the uncertainty and the QC.
+   statistics for the uncertainty and the QC. *Adopted: joint fit B is the reference product.*
 2. Common band set of the fusion: the broadest sensor (PRISMA, as proposed) or a fixed 10 nm grid
    shared with other studies.
 3. Acceptance criteria of the S2 replication (table of `actium_fusion_s2.ipynb`, section 7).
