@@ -533,7 +533,7 @@ invRrs >= 1.6 (tagged v1.6.0).
 
 ### Changed
 - Pure (sea)water IOPs and water refractive index now come from
-  [invRrs](https://github.com/Tristanovsk/invRrs); `shallowat.auxdata`
+  invRrs; `shallowat.auxdata`
   re-exports them for backward compatibility. Note the keyword `Salinity` of
   `iopw.get_iopw` and the update of the pure water absorption (Pope and Fry,
   1997, reference temperature 22 °C).

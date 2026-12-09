@@ -1,7 +1,7 @@
 r'''
 Semi-analytical model of the remote sensing reflectance of optically shallow
 waters (Lee et al., 1998, 1999), with the optically deep water reflectance of
-`invRrs <https://github.com/Tristanovsk/invRrs>`__.
+invRrs.
 
 The subsurface remote sensing reflectance :math:`r_{rs}` is the sum of the
 contribution of the water column and of the bottom:
@@ -38,7 +38,7 @@ except ModuleNotFoundError as err:  # pragma: no cover
     if err.name != 'invRrs.forward':
         raise
     raise ImportError('GRSshallowat needs invRrs >= 1.4 (module invRrs.forward): '
-                      'update it from https://github.com/Tristanovsk/invRrs') from err
+                      'update invRrs') from err
 
 #: Coefficients :math:`(D_0, D_1)` of the path elongation factor
 #: :math:`D_u^C = D_0 (1 + D_1 u)^{0.5}` of the water column (Lee et al., 1999)

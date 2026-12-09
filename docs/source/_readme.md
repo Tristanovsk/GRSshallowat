@@ -5,7 +5,7 @@ GRSshallowat computes the above-water remote sensing reflectance of optically
 shallow waters, where light reflected by the bottom reaches the surface, from
 the inherent optical properties (IOPs) of the water column, the bottom
 reflectance and the depth, with the semi-analytical model of Lee et al.
-(1998, 1999). It relies on [invRrs](https://github.com/Tristanovsk/invRrs) for
+(1998, 1999). It relies on invRrs for
 the optically deep water reflectance (relationship fitted on vector radiative
 transfer computations), the optical properties of pure seawater and the
 refractive index of water.

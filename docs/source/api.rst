@@ -4,7 +4,7 @@ API reference
 =============
 
 The pure water optical properties are provided by
-`invRrs <https://github.com/Tristanovsk/invRrs>`__ (:py:class:`invRrs.data.auxdata.iopw`,
+invRrs (:py:class:`invRrs.data.auxdata.iopw`,
 :py:class:`invRrs.data.water_refractive_index.auxdata.WaterRefractiveIndex`).
 
 .. autosummary::

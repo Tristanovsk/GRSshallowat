@@ -6,7 +6,7 @@ Requirements
 
 GRSshallowat requires Python >= 3.9. The core dependencies are listed in
 ``requirements.txt`` (numpy, scipy, pandas, xarray, netCDF4, matplotlib and
-`invRrs <https://github.com/Tristanovsk/invRrs>`_ >= 1.6).
+invRrs >= 1.6).
 
 Install invRrs
 --------------

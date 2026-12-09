@@ -10,7 +10,7 @@ GRSshallowat computes the above-water remote sensing reflectance of optically
 shallow waters, where light reflected by the bottom reaches the surface, from
 the inherent optical properties (IOPs) of the water column, the bottom
 reflectance and the depth. It is built on
-[invRrs](https://github.com/Tristanovsk/invRrs) for the optical properties of
+invRrs for the optical properties of
 pure seawater and the refractive index of water.
 
 📖 **Documentation:** <https://grsshallowat.readthedocs.io>
@@ -58,7 +58,7 @@ pure seawater and the refractive index of water.
 ## Installation
 
 GRSshallowat requires Python >= 3.9 and
-[invRrs](https://github.com/Tristanovsk/invRrs) >= 1.6, which is not on PyPI:
+invRrs >= 1.6, which is not on PyPI:
 
 ```bash
 git clone --branch v1.6.0 https://github.com/Tristanovsk/invRrs.git
@@ -116,7 +116,7 @@ fit['depth'], fit['fractions']
 - Lee, Z., Carder, K. L., Mobley, C. D., Steward, R. G., & Patch, J. S. (1999).
   Hyperspectral remote sensing for shallow waters. 2. Deriving bottom depths
   and water properties by optimization. *Applied Optics*, 38(18), 3831-3843.
-- invRrs, T. Harmel: https://github.com/Tristanovsk/invRrs
+- invRrs, T. Harmel
 - Lee, Z., Carder, K. L., & Arnone, R. A. (2002). Deriving inherent optical
   properties from water color: a multiband quasi-analytical algorithm for
   optically deep waters. *Applied Optics*, 41(27), 5755-5772.

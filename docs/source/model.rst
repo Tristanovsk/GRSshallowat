@@ -42,7 +42,7 @@ Optically deep water
 --------------------
 
 The remote sensing reflectance of optically deep water comes from
-`invRrs <https://github.com/Tristanovsk/invRrs>`__
+invRrs
 (:py:class:`GRSshallowat.model.DeepWater`). By default (``model='poly2_fd'``,
 since GRSshallowat 0.6), it is the relationship fitted on the reflectances
 normalized by the downwelling irradiance, a polynomial of
@@ -321,7 +321,7 @@ References
 ----------
 
 - invRrs, T. Harmel: inversion of the remote sensing reflectance of clear to
-  extremely turbid waters, https://github.com/Tristanovsk/invRrs
+  extremely turbid waters
 - Lee, Z., Carder, K. L., Mobley, C. D., Steward, R. G., & Patch, J. S. (1998).
   Hyperspectral remote sensing for shallow waters. I. A semianalytical model.
   *Applied Optics*, 37(27), 6329-6338.
