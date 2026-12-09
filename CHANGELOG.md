@@ -6,11 +6,17 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-09
+
+Documentation release: no change in behavior (docstrings and one error message reworded).
+
 ### Documentation
 - Case study *Depth and seagrass of the Amvrakikos Gulf (ACTIUM²) from PRISMA, EnMAP and
   Sentinel-2* (`tutorials/actium`): data, workflow, joint fit of the hyperspectral scenes on hGRS 2.1.0
   (depth, uncertainty, confidence, habitats, stations), fusion against joint fit, Sentinel-2
   replication; figures by `notebook/actium/presentation/make_figures_docs.py`.
+- invRrs links replaced by plain text (README, docs, docstrings, tutorials): the invRrs repository
+  is private and has no Read the Docs project for now; the `git clone` install commands are kept.
 
 ## [0.6.0] - 2026-12-08
 
