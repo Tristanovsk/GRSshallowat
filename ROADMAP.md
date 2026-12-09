@@ -1,10 +1,30 @@
 # Roadmap (draft): GRSshallowat on GRS / hGRS L2A images
 
-*The roadmap 2027 (status of 0.6.0, package family, provenance and release sets, schedule, decisions) is on Overleaf (project 6b187f65472be9f16246cb89; clone in `reports/roadmap_2026-12`, figures `scripts/roadmap_2026-12/make_figures.py`, sync `scripts/roadmap_2026-12/sync.sh`).*
+*The roadmap 2027 (status of 0.6.1, package family, provenance and release sets, schedule, decisions) is on Overleaf (project 6b187f65472be9f16246cb89; clone in `reports/roadmap_2026-12`, figures `scripts/roadmap_2026-12/make_figures.py`, sync `scripts/roadmap_2026-12/sync.sh`).*
 
-*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter).*
+*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter); status of 0.6.1 2026-12-09 (section 0).*
 
-## 0. Status and next steps (2026-11-22)
+## 0. Status and next steps (2026-11-22; updated for 0.6.1 on 2026-12-09)
+
+**Status of 0.6.1 (2026-12-09).**
+- **0.6.0 (2026-12-08):**
+  - default `poly2_fd`;
+  - flat Rrs offset with a prior;
+  - tabulated spectral responses (`Bands.from_srf`) and the GRS L2A reader;
+  - the `fusion` module;
+  - B98 a\*phy;
+  - correlated band errors (`band_corr`, whitening);
+  - bounded bottom albedo;
+  - flags `black_bottom` and `bright_bottom`;
+  - invRrs >= 1.6.
+- **0.6.1 (2026-12-09), documentation only:**
+  - ACTIUM case study on Read the Docs (`tutorials/actium`): joint fit B on hGRS 2.1.0, 9/10 shallow stations
+    within 2u, habitats, fusion against the joint fit, Sentinel-2 replication;
+  - invRrs links replaced by plain text.
+- **invRrs:** it stays private, without a Read the Docs project, while its article is under review. Only the
+  article version will be published if it is accepted.
+- **This table:** it gives the state of 2026-11-22. Items done since are marked *done* with their date or
+  release.
 
 Where each work package stands, from the GRSshallowat history and the
 related repositories (invRrs, hGRS, GRS, grstbx, GRSl2bgen, radcalnet_oc,
@@ -13,13 +33,13 @@ aqua3cs; section 3bis). The ACTIUM fusion study has its own plan:
 
 | WP | Done | Open |
 | --- | --- | --- |
-| WP0 inputs | EnMAP FWHM and angles from METADATA.XML; hGRS ≥ 1.2 water/cloud masks, `hgrs_version` checked across dates; ACTIUM reprocessed with hGRS e186d8d (17 Nov) | Reprocessing with hGRS **2.1.0** (running; EnMAP 10 June within 1.1 % of e186d8d) and S2 with GRS ≥ **3.1.1** (glint fix); PRISMA angle reader; measured Rrs uncertainty per band (WP0.3) |
-| WP1 image engine | `PixelInversion`, `invert_image` (geometry bins, forkserver workers), compiled LM solver (~20× scipy), Jacobian uncertainties scaled by max(χ²ν, 1), optically-deep test, bitmask flags, Gaussian band integration (irradiance-weighted option) | **Tabulated SRFs** (S2, Landsat); GRS L2A reader in the package; dask/`CompactGrid` interface for GRSl2bgen |
+| WP0 inputs | EnMAP FWHM and angles from METADATA.XML; hGRS ≥ 1.2 water/cloud masks, `hgrs_version` checked across dates; ACTIUM reprocessed with hGRS e186d8d (17 Nov) | Reprocessing with hGRS **2.1.0** (*done 2026-12-05*: all three scenes; EnMAP 10 June within 1.1 % of e186d8d) and S2 with GRS ≥ **3.1.1** (glint fix); PRISMA angle reader; measured Rrs uncertainty per band (WP0.3) |
+| WP1 image engine | `PixelInversion`, `invert_image` (geometry bins, forkserver workers), compiled LM solver (~20× scipy), Jacobian uncertainties scaled by max(χ²ν, 1), optically-deep test, bitmask flags, Gaussian band integration (irradiance-weighted option) | **Tabulated SRFs** (S2, Landsat) and GRS L2A reader in the package (*done, 0.6.0*); dask/`CompactGrid` interface for GRSl2bgen |
 | WP2 strategy | Multi-date joint fit (`invert_image_multi`, `weak_date`, tide per date); per-scene offset with prior; fixed IOPs with propagated uncertainty; NAP option; `poly2_fd` default; B98 a*phy; invRrs model error in σ | IOPs from the optically deep neighbours (S2 dates without hyperspectral); hierarchical time windows (bottom per season); multi-start on IOPs and fractions; Raman |
 | WP3 habitats | Akaike-weight bottom probability, habitat classes and kappa (notebooks) | Site libraries (Thau 2020, ACTIUM 2026) in `load_bottom`; third end-member; photo-quadrat labels |
 | WP4 water quality | — | `optically_shallow` flag in GRSl2bgen |
 | WP5 validation | ACTIUM: 8/10 stations within 2u (EnMAP + PRISMA); S2 with fixed IOPs within 0.12-0.13 m of the hyperspectral depth; Thau TriOS IOPs | Rerun on hGRS 2.1.0 / GRS 3.1.1 inputs; ACTIUM Optosky Rrs processed by aqua3cs (22 Nov, `/data/insitu/actium/field_trip/Rrs/optosky/aqua3cs/`, band Rrs for S2A/S2B/EnMAP with uncertainty 6-9 %): with a shallow-water term in the 3C fit (depth from the station sheet, Moreton Bay sand + seagrass), 4 shallow stations pass its validation mask (AW2, AW5, KE6, KE7; 3C/field 0.92/0.96/0.91 at 443/560/665 nm), 7 of 13 shallow spectra with the Chl-dependent a*phy of Bricaud et al. (1998) and Chl >= 0.05 (the lower bound alone changes nothing: Chl is unconstrained over the bright bottom); Optosky IDs matched by time where the GPS fix repeats (ID12 = DW1, ID13 = unnamed 4.2 m sand station, ID14 = KE7, ID5 = AW3; ID10, 20, 24 without station); TS/SL depths taken from the gulf best estimate and fitted within ±u by aqua3cs (TS 0.26-0.98 m from the Optosky spectra vs 0.56-0.73 ± 0.3-0.5 m from EnMAP + PRISMA: consistent; fit RMS 12-17 % → 2-6 % in the lagoon); TriOS (Thau) still to do |
-| WP6 operations | — | GRSl2bgen module, L3 composites, S2 archive 2016-2025 |
+| WP6 operations | ACTIUM case study in the docs (0.6.1) | GRSl2bgen module, L3 composites, S2 archive 2016-2025 |
 
 **Next steps, in order** (the first four started 2026-11-22):
 
@@ -37,12 +57,13 @@ aqua3cs; section 3bis). The ACTIUM fusion study has its own plan:
 2. **Tabulated spectral responses** in `Bands` (`Bands.from_srf`,
    `load_srf`), with the S2A/S2B MSI and Landsat 8/9 OLI responses bundled,
    so that S2 is no longer integrated on Gaussians (B2 is 66 nm wide).
+   **Done (0.6.0).**
 3. **GRS L2A reader in the package** (`open_grs_l2a`), from the notebook
    reader of the fusion study: Rrs, angles in the invRrs convention, masks,
-   glint threshold, NIR/SWIR residual as offset prior.
+   glint threshold, NIR/SWIR residual as offset prior. **Done (0.6.0).**
 4. **Fusion helpers in the package** (`GRSshallowat.fusion`: band matrix,
    harmonization, per-pixel statistics, repeatability), and the
-   repeatability spectrum as `sigma_band`.
+   repeatability spectrum as `sigma_band`. **Done (0.6.0).**
 5. Rerun the gulf and fusion notebooks on the 2.1.0 scenes; S2 with GRS ≥
    3.1.1; re-estimate band offsets; decide the reference product (joint fit
    vs fused median). *Joint fit B and band offsets rerun on 2.1.0
@@ -307,7 +328,8 @@ synthetic tests of WP1.
    - open GeoTIFF / netCDF maps for the ACTIUM deliverables.
 3. Documentation:
    - a GRSshallowat tutorial "From L2A to bathymetry and habitats": an EnMAP
-     ACTIUM scene, then S2;
+     ACTIUM scene, then S2 (the ACTIUM case study of 0.6.1 shows the results
+     and the workflow; the runnable tutorial is still to do);
    - a notebook validating on the ACTIUM stations.
 
 ## 3bis. Upstream findings (survey of 2026-11-21)
