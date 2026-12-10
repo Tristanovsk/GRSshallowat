@@ -28,6 +28,9 @@ offset, and their fixed IOPs came from the hyperspectral fusion on hGRS 2.0
      the false bottoms of the clearly deep water due to the IOP sd? (no: same fit);
    - fused median, IOPs of the EnMAP 06-11 date of B (same day as S2C), offset:
      are they due to the clearer water of the mean of the three dates?
+     (false bottoms 20 -> 6 %, all black: the mean of the dates mixes their
+     chl/CDOM partitions);
+   - the same with the gaps of EnMAP 06-11 filled with EnMAP 06-10: full area.
 5. Against joint fit B (reference, `joint_best` 'low'): depth MdAD, same
    deep/shallow class, false bottoms of the clearly deep water, habitat kappa,
    stations; black and bright bottoms; the 20 November runs scored the same way.
@@ -161,6 +164,12 @@ def main():
     # IOPs of one date of joint fit B: EnMAP 11 June, same day as S2C (50 min apart)
     IOP11 = {n: B[n].sel(date='EnMAP 06-11') for n in IOPS}
     IOP11_SD = {n: B[n + '_log10_sd'].sel(date='EnMAP 06-11') for n in IOPS}
+    # EnMAP 06-11, gaps filled with EnMAP 06-10 (same pixel, IOPs and sd of that date)
+    gap = np.isnan(IOP11['chl'])
+    IOP1110 = {n: IOP11[n].where(~gap, B[n].sel(date='EnMAP 06-10')) for n in IOPS}
+    IOP1110_SD = {n: IOP11_SD[n].where(~gap, B[n + '_log10_sd'].sel(date='EnMAP 06-10')) for n in IOPS}
+    log('EnMAP 06-11 IOPs: {} px, + {} px filled with EnMAP 06-10'.format(
+        int(np.isfinite(IOP11['chl']).sum()), int((gap & np.isfinite(IOP1110['chl'])).sum())))
     log('IOPs over the clearly deep water, median: geometric mean of B {} | EnMAP 06-11 {}'.format(
         {n: round(float(np.nanmedian(IOP[n].values[CLEAR])), 4) for n in IOPS},
         {n: round(float(np.nanmedian(IOP11[n].values[CLEAR])), 4) for n in IOPS}))
@@ -187,6 +196,8 @@ def main():
                                                      lambda: single(fused, True, exact=True))
     R['fused median, B EnMAP 06-11 IOPs, offset'] = cached(
         'retrieval_s2_fused_B0611iops_offset.nc', lambda: single(fused, True, iops=IOP11, iops_sd=IOP11_SD))
+    R['fused median, B EnMAP 06-11 (gaps 06-10) IOPs, offset'] = cached(
+        'retrieval_s2_fused_B0611f0610iops_offset.nc', lambda: single(fused, True, iops=IOP1110, iops_sd=IOP1110_SD))
     OLD = {} if TEST else {'20 Nov: joint 3 dates, free IOPs': S2DIR / 'retrieval_s2_joint.nc',
            '20 Nov: one date, e186d8d IOPs': S2DIR / 'retrieval_s2_one_hyperiops.nc',
            '20 Nov: fused median, e186d8d IOPs': S2DIR / 'retrieval_s2_fused_hyperiops.nc'}
