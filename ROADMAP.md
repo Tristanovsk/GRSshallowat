@@ -24,7 +24,8 @@
 - **S2 rerun (2026-12-09/10, section 3ter):** with an offset per date and the IOPs of joint fit B,
   the S2 depth matches B within 0.06-0.08 m (bias +0.21 -> -0.04 m). The offset changes little. With the IOPs of one
   date (EnMAP 06-11) the false bottoms of the clearly deep water fall to 6 %, all black (0.01 % read as deep);
-  averaging the IOPs over dates makes dark false bottoms (20 %).
+  averaging the IOPs over dates makes dark false bottoms (20 %). A fixed gain instead of the offset removes more
+  false bottoms (0.7 % with the offset) but degrades the stations (MdAE 0.10 -> 0.37-0.45 m): not adopted.
 - **invRrs:** it stays private, without a Read the Docs project, while its article is under review. Only the
   article version will be published if it is accepted.
 - **This table:** it gives the state of 2026-11-22. Items done since are marked *done* with their date or
@@ -977,8 +978,49 @@ with an offset per date and the 2.1.0 hyperspectral IOPs (next steps).
 - **Open:**
   - the shallow area is 100 km2 (82 km2 with the black bottoms read as deep) against 160 km2 shallow in B, and 15 %
     of the S2 shallow water is a black bottom: S2 still loses the deeper bottoms;
-  - the gain test (S2 / EnMAP 0.90-0.94 on the same day is a gain, not an offset);
+  - ~~the gain test~~ (done 2026-12-10, below);
   - IOPs from the optically deep neighbours of each date, for the S2 dates without a hyperspectral scene.
+
+**Gain instead of the offset on S2 (2026-12-10).**
+- **Setup:**
+  - fused median of the same S2 dates, IOPs of EnMAP 06-11 from joint fit B (gaps filled with 06-10);
+  - the gain is fixed, not fitted: S2 divided by it before the fit (`band_bias` = gain - 1), with no package change;
+  - per-band gain: the median ratio S2C / EnMAP 06-11 over the 152 thousand water pixels seen by both on the same
+    day (hGRS 2.1.0, band offsets of joint fit B, EnMAP harmonized to the S2 bands): 1.38, 0.91, 0.90, 0.85, 0.93 at
+    443-705 nm;
+  - it is not a clean gain: over the clearly deep water the ratio is 1.65, 1.00, 0.87, 0.84, 1.57, and B1 is higher
+    by an additive 13-17e-4 sr-1 everywhere;
+  - pins 4f6dee1 (killed by the OOM killer at 10 GB) and 1e0d58c, which frees the S2 dates before the fits (8.6 GB peak, cap 14 GB).
+
+| fused median, EnMAP 06-11 IOPs | false bottoms (%) | of which medium | MdAD vs B (m), bias | same deep/shallow (%) | shallow (km2) | stations: MdAE (m), within 2u | chi2 median, clearly deep | kappa |
+|---|---|---|---|---|---|---|---|---|
+| neither gain nor offset (control) | 5.3 / 0.17 | 135 | 0.06, -0.04 | 93 | 108 | 0.11, 7 | 1.42 | 0.60 |
+| offset | 5.8 / 0.01 | 0 | 0.06, -0.04 | 93 | 100 | 0.10, 7 | 0.89 | 0.58 |
+| per-band gain | 2.6 / 2.4 | 1984 | 0.06, -0.01 | 94 | 108 | 0.42, 7 | 1.89 | 0.56 |
+| per-band gain + offset | **0.66 / 0.01** | 2 | 0.06, -0.01 | **96** | 90 | 0.37, 7 | 0.99 | 0.60 |
+| flat gain 0.90 | 0.70 / 0.56 | 467 | 0.06, 0.00 | 96 | 96 | 0.45, 7 | 2.57 | 0.60 |
+
+(False bottoms in the clearly deep water, with the black and bright bottoms kept `'low'` / read as deep.)
+
+- **Without a gain, the offset is not needed either:** the control already has 5.3 % false bottoms, nearly all black
+  and low (0.17 % read as deep), with the same depths and stations as the offset run.
+- **A gain alone makes dark, confident false bottoms.**
+  - The false bottoms fall to 2.6 % (per band) or 0.7 % (flat), but they are dark bottoms (fractions summing to
+    0.41-0.44), not black ones, and most reach the medium class (1984 and 467 pixels). Reading black bottoms as deep
+    no longer removes them.
+  - The fit of the deep water worsens: chi2 median 1.42 -> 1.89 (per band) and 2.57 (flat).
+- **Gain + offset has the fewest false bottoms** (0.66 %, all black and low, 0.01 % read as deep) and the best
+  deep/shallow agreement (96 %). But the fitted offset doubles (1.7 -> 4.0e-4 sr-1 over the deep water) to undo the
+  gain there.
+- **Every gain degrades the stations:** MdAE 0.10-0.11 -> 0.37-0.45 m, 7 within 2u kept only through larger
+  uncertainties. The bias against B goes from -0.04 to -0.01 m: the gain is right for the shallow water as a whole,
+  not at the stations.
+- **Hence:** the S2/EnMAP difference is spectral and depends on the water (a gain over the shallows, close to 1 at
+  490 nm over the deep water, an additive excess at B1). Neither a fixed gain nor a flat offset fits it, and a fitted
+  gain per date is not justified by these runs.
+- **Decision (proposed):** S2 with the IOPs of the closest hyperspectral date, no gain, no offset (or the offset with
+  its prior, equivalent), black bottoms read as deep over the gulf: 0.17 % false bottoms, stations MdAE 0.11 m.
+  The S2/hyperspectral level difference stays an open question for the two processors (hGRS, GRS), not for the fit.
 
 **Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
 `forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on

@@ -33,9 +33,16 @@ items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
     fall to 6 %, all black and low (0.01 % read as deep): 93 % same deep/shallow class, station
     MdAE 0.10 m, 7 within 2u.
 
-  Next: S2 still finds less shallow water than B (100 against 160 km2; 15 % of it black
-  bottoms); test a gain instead of an offset (S2 / EnMAP 0.90-0.94 on the same day); then IOPs
-  from the optically deep neighbours, for the S2 dates without a hyperspectral scene.
+  - a fixed gain instead of the offset (S2C / EnMAP 06-11 per band, or flat 0.90; 2026-12-10)
+    removes more false bottoms (0.7 % with the offset) but turns them into dark, partly
+    medium-confidence bottoms without the offset, and degrades the stations (MdAE 0.10 ->
+    0.37-0.45 m): not adopted. Without a gain the offset is not needed either (control: 0.17 %
+    false bottoms with black read as deep, MdAE 0.11 m).
+
+  Next: S2 still finds less shallow water than B (about 100 against 160 km2; 15 % of it black
+  bottoms); the S2/hyperspectral level difference is spectral and goes back to the processors
+  (hGRS, GRS); IOPs from the optically deep neighbours, for the S2 dates without a hyperspectral
+  scene.
 - **Phase D: mostly done in 0.6.0.** That release added:
   - the `fusion` module, including `repeatability_sigma` for `sigma_band`;
   - `Bands.from_srf` and `load_srf`;
@@ -179,7 +186,8 @@ with the repeatability spectrum as their error budget.
    only.
 4. Improvements to test in order of expected gain:
    - *done (2026-12-10)*: offset per date (small effect); IOPs of one hyperspectral date, not
-     their mean over dates (false bottoms 20 -> 6 %);
+     their mean over dates (false bottoms 20 -> 6 %); fixed gain (fewer false bottoms, worse
+     stations: not adopted);
    - IOPs interpolated from the deep-water neighbours (per pixel) instead of scene-wide bounds;
    - the true SRFs of S2A/B/C (GRSdriver) instead of Gaussian bands (B2 is 66 nm wide)
      (*available since 0.6.0*: `Bands.from_srf`);
@@ -222,7 +230,7 @@ habitat classes*):
    shared with other studies.
 3. Acceptance criteria of the S2 replication (table of `actium_fusion_s2.ipynb`, section 7).
    Proposed (2026-12-10): S2 IOPs fixed to the closest hyperspectral date, never averaged over
-   dates; S2 black bottoms read as deep over the gulf.
+   dates; no gain, no offset needed; S2 black bottoms read as deep over the gulf.
 4. Priority of the S2 archive processing (Phase C) against the ACTIUM article schedule.
 
 ## Risks
