@@ -939,6 +939,20 @@ invRrs `feature/fluorescence`; that branch is merged into invRrs
 - `invRrs/utils.py` imports `cmocean` at import time: invRrs fails to import
   in an environment without it (the base anaconda one).
 
+## 3quater. Upstream findings: OSOAA version comparison (2026-12-10)
+
+OSOAA_profile develop 328acd0, `docs/source/tutorials/research/version_comparison.ipynb`: 5 builds (2023, Nov 22, Dec 5, develop, develop + pseudo-spherical) x 9 cases, relative change |b/a - 1|, vza <= 60.
+- **Shallow 5 m column (bottom albedo 0.3):** <= 0.002 % at every step since 2023: the shallow model's
+  references are not affected by any code change except the depth cap.
+- **Flat sea (sediment case, 550 nm):** upward L(0+) up to 5 % and sky radiance up to 10 % at sza 80 (Fresnel fix
+  of 2026-12-05); r_rs(0-) <= 0.04 %. Only runs at wind 0 are concerned.
+- **Depth cap (3ter):** not measured by the comparison (20 m columns everywhere, because the old builds stop at
+  25 m). OSOAA_profile reran its capped LUTs at 200 m and swapped them in on 2026-12-09 (91 LUTs,
+  `exe/notebook/logs/depthcap_rerun_luts.csv`). Check that `osoaa_levels.nc` and the eta/gamma fit inputs come
+  from runs dated after the swap, or from columns that were shallower than 25 m, before using them for the deep limit.
+- **Pseudo-spherical:** opt-in; < 0.2 % up to sza 60, so it does not matter for the eta/gamma fit (sza 0-80) except
+  at the highest sun zeniths (r_rs(0-) < 0.06 %).
+
 ## 4. Phasing (proposal, 2026-11-15; superseded by the next steps of section 0)
 
 | Phase | Period | Content | Milestone |

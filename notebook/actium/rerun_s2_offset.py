@@ -23,7 +23,9 @@ offset, and their fixed IOPs came from the hyperspectral fusion on hGRS 2.0
    - joint fit of the dates, free IOPs, offset;
    - one date (the clearest), B IOPs, offset;
    - fused median, B IOPs, offset;
-   - fused median, B IOPs, no offset (control: effect of the IOPs alone).
+   - fused median, B IOPs, no offset (control: effect of the IOPs alone);
+   - fused median, B IOPs exact (no propagated IOP uncertainty), offset: are
+     the false bottoms of the clearly deep water due to the IOP sd?
 5. Against joint fit B (reference, `joint_best` 'low'): depth MdAD, same
    deep/shallow class, false bottoms of the clearly deep water, habitat kappa,
    stations; black and bright bottoms; the 20 November runs scored the same way.
@@ -154,8 +156,8 @@ def main():
     em = sw.load_bottom().reflectance.sel(name=at.ENDMEMBERS)
     off_kw = dict(offset=True, offset_prior='Rrs_swir', offset_sd=OFFSET_SD)
 
-    def single(ds, offset):
-        kw = dict(sigma_band=SIG, solver='lm', fixed_iops=IOP, fixed_iops_sd=IOP_SD)
+    def single(ds, offset, exact=False):
+        kw = dict(sigma_band=SIG, solver='lm', fixed_iops=IOP, fixed_iops_sd=None if exact else IOP_SD)
         if offset:
             kw.update(off_kw)
         return invert_image(ds, em, n_jobs=N_JOBS, chunk_size=200, **kw)
@@ -171,6 +173,8 @@ def main():
         'retrieval_s2_one_Biops_offset.nc', lambda: single(HS[best_date], True))
     R['fused median, B IOPs, offset'] = cached('retrieval_s2_fused_Biops_offset.nc', lambda: single(fused, True))
     R['fused median, B IOPs, no offset'] = cached('retrieval_s2_fused_Biops.nc', lambda: single(fused, False))
+    R['fused median, B IOPs exact, offset'] = cached('retrieval_s2_fused_Biops_exact_offset.nc',
+                                                     lambda: single(fused, True, exact=True))
     OLD = {} if TEST else {'20 Nov: joint 3 dates, free IOPs': S2DIR / 'retrieval_s2_joint.nc',
            '20 Nov: one date, e186d8d IOPs': S2DIR / 'retrieval_s2_one_hyperiops.nc',
            '20 Nov: fused median, e186d8d IOPs': S2DIR / 'retrieval_s2_fused_hyperiops.nc'}
