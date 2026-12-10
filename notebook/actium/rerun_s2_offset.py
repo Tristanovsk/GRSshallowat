@@ -30,7 +30,11 @@ offset, and their fixed IOPs came from the hyperspectral fusion on hGRS 2.0
      are they due to the clearer water of the mean of the three dates?
      (false bottoms 20 -> 6 %, all black: the mean of the dates mixes their
      chl/CDOM partitions);
-   - the same with the gaps of EnMAP 06-11 filled with EnMAP 06-10: full area.
+   - the same with the gaps of EnMAP 06-11 filled with EnMAP 06-10: full area;
+   - with these IOPs, a gain instead of the offset (`band_bias`, S2 divided by the gain before
+     the fit): per band, the median ratio S2C / EnMAP 06-11 over the water seen by both on the
+     same day (hGRS 2.1.0, band offsets of joint fit B), without and with the offset; a flat
+     gain of 0.90; and the control with neither gain nor offset.
 5. Against joint fit B (reference, `joint_best` 'low'): depth MdAD, same
    deep/shallow class, false bottoms of the clearly deep water, habitat kappa,
    stations; black and bright bottoms; the 20 November runs scored the same way.
@@ -174,9 +178,23 @@ def main():
         {n: round(float(np.nanmedian(IOP[n].values[CLEAR])), 4) for n in IOPS},
         {n: round(float(np.nanmedian(IOP11[n].values[CLEAR])), 4) for n in IOPS}))
 
-    def single(ds, offset, exact=False, iops=None, iops_sd=None):
+    # gain of S2 against the hyperspectral L2A: S2C / EnMAP 06-11 (hGRS 2.1.0, band offsets of joint fit B),
+    # same day 50 min apart, EnMAP harmonized to the S2 bands; median ratio over all the water seen by both
+    s2c = xr.load_dataset(S2DIR / 'S2_S2C_20260611T092031.nc')
+    en = xr.load_dataset(at.DATA / 'hgrs_v2.1.0' / 'enmap11_gulf.nc').sel(wl=slice(432., 720.))
+    en = at.apply_offset(en, np.load(at.DATA / 'hgrs_v2.1.0' / 'band_offset_enmap11.npz')['offset'])
+    eh = ft.harmonize(en[['Rrs']], CEN, FW).Rrs.sel(x=grid.x, y=grid.y)
+    s2h = ft.harmonize(s2c[['Rrs']], CEN, FW).Rrs.sel(x=grid.x, y=grid.y)
+    both = (np.isfinite(eh).all('wl') & np.isfinite(s2h).all('wl')).values
+    GAIN = np.nanmedian(s2h.values[:, both] / eh.values[:, both], axis=1) if both.any() else np.ones(len(CEN))
+    GAIN_FLAT = 0.90
+    log('S2C / EnMAP 06-11 gain per band ({} px): {}; flat gain {}'.format(int(both.sum()), np.round(GAIN, 3), GAIN_FLAT))
+
+    def single(ds, offset, exact=False, iops=None, iops_sd=None, gain=None):
         iops, iops_sd = (IOP, IOP_SD) if iops is None else (iops, iops_sd)
         kw = dict(sigma_band=SIG, solver='lm', fixed_iops=iops, fixed_iops_sd=None if exact else iops_sd)
+        if gain is not None:
+            kw['band_bias'] = np.broadcast_to(gain, (len(CEN),)) - 1.
         if offset:
             kw.update(off_kw)
         return invert_image(ds, em, n_jobs=N_JOBS, chunk_size=200, **kw)
@@ -198,6 +216,15 @@ def main():
         'retrieval_s2_fused_B0611iops_offset.nc', lambda: single(fused, True, iops=IOP11, iops_sd=IOP11_SD))
     R['fused median, B EnMAP 06-11 (gaps 06-10) IOPs, offset'] = cached(
         'retrieval_s2_fused_B0611f0610iops_offset.nc', lambda: single(fused, True, iops=IOP1110, iops_sd=IOP1110_SD))
+    k11 = dict(iops=IOP1110, iops_sd=IOP1110_SD)
+    R['fused median, 06-11 IOPs, no offset'] = cached(
+        'retrieval_s2_fused_B0611f0610iops.nc', lambda: single(fused, False, **k11))
+    R['fused median, 06-11 IOPs, band gain'] = cached(
+        'retrieval_s2_fused_B0611f0610iops_gain.nc', lambda: single(fused, False, gain=GAIN, **k11))
+    R['fused median, 06-11 IOPs, band gain, offset'] = cached(
+        'retrieval_s2_fused_B0611f0610iops_gain_offset.nc', lambda: single(fused, True, gain=GAIN, **k11))
+    R['fused median, 06-11 IOPs, flat gain 0.90'] = cached(
+        'retrieval_s2_fused_B0611f0610iops_gainflat.nc', lambda: single(fused, False, gain=GAIN_FLAT, **k11))
     OLD = {} if TEST else {'20 Nov: joint 3 dates, free IOPs': S2DIR / 'retrieval_s2_joint.nc',
            '20 Nov: one date, e186d8d IOPs': S2DIR / 'retrieval_s2_one_hyperiops.nc',
            '20 Nov: fused median, e186d8d IOPs': S2DIR / 'retrieval_s2_fused_hyperiops.nc'}
