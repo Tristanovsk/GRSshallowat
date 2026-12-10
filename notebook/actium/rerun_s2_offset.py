@@ -150,6 +150,7 @@ def main():
     swir_med = xr.concat([d.Rrs_swir for d in HS.values()], 'date').median('date')
     fused = ft.fused_input(stats, {k: d.drop_vars('Rrs_swir') for k, d in HS.items()}, FW, 'median', 2)
     fused = fused.assign(Rrs_swir=swir_med).assign_coords(fwhm=('wl', FW))
+    del DATES, SEL, stats   # memory: only HS (the selected dates) and fused are needed below
 
     # 2. IOPs of joint fit B (hGRS 2.1.0)
     B = flags_int(xr.load_dataset(FB)).sel(x=grid.x, y=grid.y)
@@ -189,6 +190,7 @@ def main():
     GAIN = np.nanmedian(s2h.values[:, both] / eh.values[:, both], axis=1) if both.any() else np.ones(len(CEN))
     GAIN_FLAT = 0.90
     log('S2C / EnMAP 06-11 gain per band ({} px): {}; flat gain {}'.format(int(both.sum()), np.round(GAIN, 3), GAIN_FLAT))
+    del s2c, en, eh, s2h   # memory: the fits run in N_JOBS processes
 
     def single(ds, offset, exact=False, iops=None, iops_sd=None, gain=None):
         iops, iops_sd = (IOP, IOP_SD) if iops is None else (iops, iops_sd)
