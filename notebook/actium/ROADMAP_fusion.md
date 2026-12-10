@@ -1,6 +1,6 @@
 # Roadmap (proposal): multi-sensor fusion study, ACTIUM
 
-*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1). Details the WP2/WP3/WP5
+*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10. Details the WP2/WP3/WP5
 items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
 
 ## Status (2026-12-09, GRSshallowat 0.6.1)
@@ -22,8 +22,20 @@ items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
   sees almost no bottom. The black bottoms that S2 adds over deep water were analyzed on
   6 December (ROADMAP.md, section 3ter).
 
-  Next: the S2/hyperspectral level mismatch, with an S2 rerun using an offset per date and the
-  2.1.0 hyperspectral IOPs; then IOPs from the optically deep neighbours.
+  **S2 rerun done (2026-12-09/10)**, `rerun_s2_offset.py`, details in ROADMAP.md section 3ter:
+  - with an offset per date and the IOPs of joint fit B, the S2 depth matches B within
+    0.06-0.08 m; the +0.21 m bias of 20 November is gone and the habitat kappa rises from 0.38
+    to 0.58;
+  - the offset itself changes little (false bottoms 22.8 -> 20.3 %, fitted offsets 1-5e-4 sr-1);
+  - averaging the IOPs of the three hyperspectral dates makes dark false bottoms in the deep
+    water (20 %), because each date splits the absorption between chl and CDOM differently;
+  - with the IOPs of one date (EnMAP 06-11, same day as S2C; gaps from 06-10), the false bottoms
+    fall to 6 %, all black and low (0.01 % read as deep): 93 % same deep/shallow class, station
+    MdAE 0.10 m, 7 within 2u.
+
+  Next: S2 still finds less shallow water than B (100 against 160 km2; 15 % of it black
+  bottoms); test a gain instead of an offset (S2 / EnMAP 0.90-0.94 on the same day); then IOPs
+  from the optically deep neighbours, for the S2 dates without a hyperspectral scene.
 - **Phase D: mostly done in 0.6.0.** That release added:
   - the `fusion` module, including `repeatability_sigma` for `sigma_band`;
   - `Bands.from_srf` and `load_srf`;
@@ -53,7 +65,7 @@ Answer three questions of the ACTIUM article and of the operational chain:
 |---|---|---|
 | Shared helpers: regridding, spectral harmonization, fusion statistics, habitat classes, S2 reader, Stumpf baseline | `notebook/actium/fusion_tools.py` | written; generic parts moved to `GRSshallowat.fusion` (0.6.0) |
 | Hyperspectral fusion study | `notebook/actium/actium_fusion_hyper.ipynb` | whole gulf run (20 Nov); joint fit B rerun on hGRS 2.1.0 by `rerun_hgrs_v210.py` (5 Dec) |
-| Sentinel-2 replication | `notebook/actium/actium_fusion_s2.ipynb` | whole gulf run (20 Nov) with the hyperspectral IOPs (B.0 done); rerun with the offset per date to do |
+| Sentinel-2 replication | `notebook/actium/actium_fusion_s2.ipynb` | whole gulf run (20 Nov) with the hyperspectral IOPs (B.0 done); rerun with the offset per date and the IOPs of joint fit B by `rerun_s2_offset.py` (9-10 Dec, `fusion_s2/offset_v2.1.0`) |
 | Products: depth, u, confidence, habitat (netCDF + GeoTIFF) | `data/actium/fusion/actium_fusion_*`, `data/actium/fusion_v2.1.0` | per run |
 | Case study for the docs | `docs/source/tutorials/actium.rst`, figures by `presentation/make_figures_docs.py` | on Read the Docs (0.6.1) |
 
@@ -166,6 +178,8 @@ with the repeatability spectrum as their error budget.
 3. If the verdict is positive at 30 m, repeat at 20 m (`RES20 = True`), and at 10 m with B2-B4
    only.
 4. Improvements to test in order of expected gain:
+   - *done (2026-12-10)*: offset per date (small effect); IOPs of one hyperspectral date, not
+     their mean over dates (false bottoms 20 -> 6 %);
    - IOPs interpolated from the deep-water neighbours (per pixel) instead of scene-wide bounds;
    - the true SRFs of S2A/B/C (GRSdriver) instead of Gaussian bands (B2 is 66 nm wide)
      (*available since 0.6.0*: `Bands.from_srf`);
@@ -207,6 +221,8 @@ habitat classes*):
 2. Common band set of the fusion: the broadest sensor (PRISMA, as proposed) or a fixed 10 nm grid
    shared with other studies.
 3. Acceptance criteria of the S2 replication (table of `actium_fusion_s2.ipynb`, section 7).
+   Proposed (2026-12-10): S2 IOPs fixed to the closest hyperspectral date, never averaged over
+   dates; S2 black bottoms read as deep over the gulf.
 4. Priority of the S2 archive processing (Phase C) against the ACTIUM article schedule.
 
 ## Risks

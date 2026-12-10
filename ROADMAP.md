@@ -21,6 +21,10 @@
   - ACTIUM case study on Read the Docs (`tutorials/actium`): joint fit B on hGRS 2.1.0, 9/10 shallow stations
     within 2u, habitats, fusion against the joint fit, Sentinel-2 replication;
   - invRrs links replaced by plain text.
+- **S2 rerun (2026-12-09/10, section 3ter):** with an offset per date and the IOPs of joint fit B,
+  the S2 depth matches B within 0.06-0.08 m (bias +0.21 -> -0.04 m). The offset changes little. With the IOPs of one
+  date (EnMAP 06-11) the false bottoms of the clearly deep water fall to 6 %, all black (0.01 % read as deep);
+  averaging the IOPs over dates makes dark false bottoms (20 %).
 - **invRrs:** it stays private, without a Read the Docs project, while its article is under review. Only the
   article version will be published if it is accepted.
 - **This table:** it gives the state of 2026-11-22. Items done since are marked *done* with their date or
@@ -919,6 +923,62 @@ bottoms already 0.2-0.6 %, and `'deep'` loses AR2a/b (real black bottom,
 and `'low'` for the Arachtos delta (setting `BOTTOM_ENDS`); joint fit B keeps
 `'low'`. The cause, the S2/hyperspectral level mismatch, remains: S2 rerun
 with an offset per date and the 2.1.0 hyperspectral IOPs (next steps).
+
+**S2 rerun with an offset per date and the 2.1.0 IOPs (2026-12-09/10).**
+- **Setup:**
+  - script `notebook/actium/rerun_s2_offset.py`, run from pinned worktrees (GRSshallowat 503d115 to 0da7b37, package
+    code of 0.6.1; invRrs v1.6.0);
+  - products, scores and log in `data/actium/fusion_s2/offset_v2.1.0`;
+  - whole gulf, the same three S2 dates as on 20 November (06-06 S2B, 06-13 S2A, 06-21 S2C);
+  - offset per date with a prior Rrs(1610) ± 5e-4 sr-1;
+  - IOPs fixed to joint fit B on hGRS 2.1.0 instead of the e186d8d fusion.
+- **Scoring:** every run is scored against joint fit B (`joint_best`, black and bright bottoms `'low'`). False bottoms
+  are counted in the clearly deep water; the second value has the black and bright bottoms read as deep.
+
+| fused median of the S2 dates, unless noted | false bottoms (%) | MdAD vs B (m) | same deep/shallow (%) | shallow (km2) | stations: MdAE (m), within 2u | habitat kappa |
+|---|---|---|---|---|---|---|
+| 20 Nov: e186d8d fusion IOPs, no offset | 10.6 / 1.2 | 0.21 (bias +0.21) | 78 | 123 | 0.18, 6 | 0.38 |
+| B IOPs (geometric mean of 3 dates), no offset | 22.8 / 18.1 | 0.08 | 84 | 180 | 0.26, 6 | 0.55 |
+| B IOPs (mean of 3 dates), offset | 20.3 / 16.1 | 0.07 | 86 | 170 | 0.58, 7 | 0.58 |
+| same, IOPs exact (no IOP sd) | 20.3 / 16.1 | 0.08 | 86 | 170 | 0.58, 6 | 0.58 |
+| one date (06-06 S2B), B IOPs (mean), offset | 18.0 / 14.3 | 0.07 | 83 | 172 | 0.37, 7 | 0.55 |
+| **B IOPs of EnMAP 06-11, offset** | **6.0 / 0.01** | **0.06** | **93** | 97 | **0.10, 7** | 0.57 |
+| **same, gaps of 06-11 filled with 06-10** | **5.8 / 0.01** | **0.06** | **93** | 100 | **0.10, 7** | 0.58 |
+| joint fit of the 3 dates, free IOPs, offset | 0 | 0.07 | 75 | 3 | none retrieved | 0.03 |
+
+- **The offset changes little.**
+  - On the fused median it lowers the false bottoms from 22.8 to 20.3 % and adds one station within 2u.
+  - It keeps almost all the false bottoms at low confidence: 196 medium against 2389 without it.
+  - The fitted offsets over the clearly deep water are 0.9-1.4e-4 sr-1 per date in the joint fit (close to the
+    prior), 2e-4 for the fused median and 5.4e-4 for one date. They do not absorb the S2/hyperspectral level
+    difference.
+  - The joint fit with free IOPs stays almost all deep (3 km2 shallow, no station).
+- **The IOPs of joint fit B remove the +0.2 m depth bias.** MdAD against B is 0.06-0.08 m, the medium-high area in
+  common doubles, and the habitat kappa goes from 0.38 to 0.55-0.58.
+- **The geometric mean of the three dates makes false bottoms.**
+  - It gives 17-19 thousand false bottoms against 8.5 thousand on 20 November: partly dark bottoms (fractions summing
+    to 0.24, median 3.4 m) that the flag `black_bottom` misses.
+  - The IOP sd is not the cause: with the IOPs exact the fit is the same. Only `depth_sd` changes (median 0.81 ->
+    0.29 m), and 10x more of the false bottoms reach the medium class. Propagating the IOP sd is worth keeping.
+  - The cause is the averaging. Over deep water one date cannot separate chl and CDOM, and the dates split the
+    absorption differently: EnMAP 06-11 has chl 0.01 (at the lower bound) and ag440 0.31, the mean of the dates chl
+    0.54 and ag440 0.25.
+  - Averaging chl, ag440 and bbp550 separately gives a water that matches no date, too weakly absorbing in the blue;
+    the fit fills it with a dark bottom.
+- **With the IOPs of one date (EnMAP 06-11, same day as S2C):**
+  - false bottoms 6 %, all black (fractions summing to 0.00, median 4.3 m) and all low confidence, so read as deep
+    they vanish (0.01 %);
+  - 93-95 % same deep/shallow class and the best stations (MdAE 0.10 m, 7 within 2u).
+  - Filling the 78 580 pixels without 06-11 IOPs with those of 06-10 changes nothing, 5.8 %, so the gain is not
+    a loss of coverage. 35 thousand pixels covered by the mean of the dates remain without IOPs there (no EnMAP IOPs: 454 against 489 thousand pixels fitted).
+- **Decision (proposed):** fix the S2 IOPs to one consistent hyperspectral date, the closest in time (gaps from the
+  next one), with its own log10 sd, and read the S2 black bottoms as deep over the gulf. Never average the IOPs one by
+  one over dates.
+- **Open:**
+  - the shallow area is 100 km2 (82 km2 with the black bottoms read as deep) against 160 km2 shallow in B, and 15 %
+    of the S2 shallow water is a black bottom: S2 still loses the deeper bottoms;
+  - the gain test (S2 / EnMAP 0.90-0.94 on the same day is a gain, not an offset);
+  - IOPs from the optically deep neighbours of each date, for the S2 dates without a hyperspectral scene.
 
 **Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
 `forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on
