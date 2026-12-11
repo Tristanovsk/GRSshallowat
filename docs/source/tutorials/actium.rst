@@ -65,7 +65,7 @@ Workflow
    ``black_bottom``, ``bright_bottom``); habitat classes from the bottom
    fractions.
 5. **Sentinel-2**: the same model with the IOPs fixed to those of the
-   hyperspectral retrieval and their uncertainty propagated
+   hyperspectral retrieval of the closest date and their uncertainty propagated
    (``fixed_iops``, ``fixed_iops_sd``): five bands cannot constrain the depth,
    the bottom and the IOPs together.
 
@@ -306,9 +306,68 @@ the time series of the meadows, but only five bands reach the bottom.
   losing a station. In the Arachtos delta they stay at low confidence, because
   real dark bottoms exist there.
 
-The level mismatch between the two L2A processors is the next problem to solve.
-Then the IOPs must come from the optically deep neighbours of each date, so
-that Sentinel-2 can run without a hyperspectral scene.
+Rerun with the IOPs of joint fit B (December)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The same three dates were refitted on 9-10 December over the whole gulf, with
+the IOPs of joint fit B (hGRS 2.1.0) instead of the earlier fusion, and with an
+offset per date or a gain to correct the level difference. Each run is scored
+against joint fit B, with the black bottoms of Sentinel-2 read as optically deep.
+
+.. figure:: actium_fig/s2_iops.png
+   :width: 100%
+
+   Top: confidence of joint fit B and of the Sentinel-2 fused median with the
+   IOPs of B averaged over the three dates, or with those of EnMAP 11 June (the
+   day of S2C; gaps filled from 10 June). Bottom: the IOPs of each date of B
+   and their geometric mean over the clearly deep water.
+
+.. list-table:: Sentinel-2 fused median against joint fit B (runs of 9-10 December)
+   :header-rows: 1
+
+   * - IOPs of B
+     - Level correction
+     - False bottoms
+     - Depth difference, median (m)
+     - Station error, median (m)
+   * - Mean of the 3 dates
+     - none
+     - 18 %
+     - 0.08
+     - 0.27
+   * - EnMAP 11 June
+     - none
+     - 0.17 %
+     - 0.06
+     - 0.11
+   * - EnMAP 11 June
+     - offset per date
+     - 0.01 %
+     - 0.06
+     - 0.10
+   * - EnMAP 11 June
+     - gain per band and offset
+     - 0.01 %
+     - 0.06
+     - 0.20
+
+- **The IOPs of one date, not their mean.** Over deep water, each date splits
+  the absorption differently between phytoplankton and CDOM (EnMAP 11 June has
+  its chlorophyll at the lower bound). The mean of each IOP matches no date and
+  leaves dark false bottoms. The IOPs of the closest date bring them to 0.17 %,
+  with 95 % of the pixels in the same deep/shallow class as B.
+- **No level correction is needed.** With those IOPs, the offset per date stays
+  close to its prior and changes nothing. A gain (the Sentinel-2 to EnMAP ratio
+  on the same day, or a flat 0.90) degrades the stations to 0.20-0.34 m
+  (0.37-0.45 m with the black bottoms kept at low confidence): the ratio
+  depends on the band and on the water, so no gain describes it.
+- Sentinel-2 still finds less shallow water than B (about 100 against
+  160 km²): it misses the deeper bottoms.
+
+The level difference between the two L2A processors (GRS and hGRS) remains a
+question for the processors, not for the fit. The IOPs must now come from the
+optically deep neighbours of each date, so that Sentinel-2 can run without a
+hyperspectral scene.
 
 What this study shows
 ---------------------
@@ -323,7 +382,9 @@ What this study shows
 - Several scenes matter more than the spectral resolution of one scene: the joint
   fit, with an offset per date and correlated band errors, removes most of the
   false bottoms of single scenes.
-- Sentinel-2 can replicate the hyperspectral maps once its IOPs are constrained.
+- Sentinel-2 can replicate the hyperspectral maps once its IOPs are fixed to
+  those of the closest hyperspectral date (within 0.06 m of the joint fit,
+  station error 0.11 m), without any level correction.
 
 Open points
 -----------
@@ -332,7 +393,9 @@ Open points
   library: the library *Zostera* is too bright for the flat.
 - The validation of the habitats with the photo-quadrats.
 - The adjacency effect near the coast and in the lagoons.
-- The level mismatch of Sentinel-2.
+- The IOPs of Sentinel-2 dates without a hyperspectral scene, and the deeper
+  bottoms that Sentinel-2 misses.
+- The level difference between the GRS and hGRS reflectances.
 
 The plan is in the
 `roadmap <https://github.com/Tristanovsk/GRSshallowat/blob/main/ROADMAP.md>`_.
@@ -347,6 +410,8 @@ The notebooks of ``notebook/actium`` run each step:
 - ``actium_fusion_hyper.ipynb``: fusion and joint fit;
 - ``actium_fusion_s2.ipynb``: Sentinel-2;
 - ``rerun_hgrs_v210.py``: the joint fit on hGRS 2.1.0;
+- ``rerun_s2_offset.py``: the Sentinel-2 reruns with the IOPs of joint fit B;
 - ``actium_tools.py`` and ``fusion_tools.py``: shared code.
 
-The figures of this page are made by ``notebook/actium/presentation/make_figures_docs.py``.
+The figures of this page are made by ``notebook/actium/presentation/make_figures_docs.py``,
+except the December Sentinel-2 figure (``scripts/roadmap_2026-12/make_figures.py s2_iops``).
