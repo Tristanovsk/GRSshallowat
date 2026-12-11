@@ -2,11 +2,13 @@
 Figures of the roadmap 2027 of GRSshallowat (reports/roadmap_2026-12, Overleaf project 6b187f65472be9f16246cb89),
 built after the roadmap of radcalnet_oc (Overleaf 6b1877b7ce219711a3ef2910). Style of the author: Times, large fonts.
 
-    python make_figures.py [activity] [collect]
+    python make_figures.py [activity] [collect] [s2_iops]
 
 activity: commits per month and release tags in 2026 of GRSshallowat and of the packages it consumes or feeds
           (git history of ~/Dropbox/Dropbox/work/git)
 collect:  figures of the ACTIUM study (notebook/actium/report/fig) copied into figures/ (prefix actium_)
+s2_iops:  Sentinel-2 with the IOPs of joint fit B averaged over the dates or of EnMAP 11 June (confidence maps), and
+          the IOPs of each date over the clearly deep water (notebook/actium/rerun_s2_offset.py products)
 """
 import shutil
 import subprocess
@@ -114,7 +116,59 @@ def collect():
     print('copied', OUT / 'actium_jointB.png')
 
 
+def s2_iops():
+    """S2 fused median with the IOPs of joint fit B: mean of the dates against EnMAP 11 June (gaps 10 June), no offset."""
+    import xarray as xr
+    sys.path.insert(0, str(ROOT / 'notebook/actium'))
+    import actium_tools as at
+    S2 = at.DATA / 'fusion_s2' / 'offset_v2.1.0'
+    fl = lambda o: o.assign(flags_shallowat=o.flags_shallowat.fillna(0).astype('uint32'))  # noqa: E731
+    B = fl(xr.load_dataset(at.DATA / 'fusion_v2.1.0' / 'retrieval_joint3_B0_step4.nc'))
+    runs = {'joint fit B (PRISMA, EnMAP), reference': (B, 'low'),
+            'S2, IOPs of B averaged over the dates': (fl(xr.load_dataset(S2 / 'retrieval_s2_fused_Biops.nc')), 'deep'),
+            'S2, IOPs of B on EnMAP 11 June': (fl(xr.load_dataset(S2 / 'retrieval_s2_fused_B0611f0610iops.nc')), 'deep')}
+    sc = pd.read_csv(S2 / 'scores_vs_jointB.csv', index_col=[0, 1])
+    scores = [None, sc.loc[('fused median, B IOPs, no offset', 'deep')],
+              sc.loc[('fused median, 06-11 IOPs, no offset', 'deep')]]
+    clear = at.clearly_deep(B.depth.rio.write_crs(at.CRS).rio.set_spatial_dims('x', 'y')).values
+    st = at.stations()
+    fig = plt.figure(figsize=(20, 10.5), constrained_layout=True)
+    gs = fig.add_gridspec(2, 3, height_ratios=[1.45, 1])
+    for i, ((title, (o, ends)), s) in enumerate(zip(runs.items(), scores)):
+        ax = fig.add_subplot(gs[0, i])
+        best = at.joint_best(o, black_bottom=ends, bright_bottom=ends)
+        im = ax.imshow(best.confidence, extent=at.extent(o), cmap=at.CONFIDENCE_CMAP, vmin=-0.5, vmax=3.5,
+                       interpolation='nearest')
+        at.show_stations(ax, st[st.z_field.notna()], labels=False)
+        ax.set_xticks([]), ax.set_yticks([])
+        sub = '' if s is None else '\nfalse bottoms {:.2g} %, $|H-H_B|$ {:.2f} m, stations {:.2f} m'.format(
+            s['false bottoms clear (%)'], s['MdAD (m)'], s['MdAE (m)'])
+        ax.set_title(title + sub, fontsize=15)
+    cb = fig.colorbar(im, ax=fig.axes[:3], shrink=0.8, aspect=30)
+    cb.set_ticks(range(len(at.CONFIDENCE_LABELS)))
+    cb.set_ticklabels(at.CONFIDENCE_LABELS)
+    names = {'chl': 'Chl (mg m$^{-3}$)', 'ag440': '$a_g(440)$ (m$^{-1}$)', 'bbp550': '$b_{bp}(550)$ (m$^{-1}$)'}
+    colors = {'PRISMA 06-02': 'tab:green', 'EnMAP 06-10': 'tab:blue', 'EnMAP 06-11': 'tab:red'}
+    for i, (n, lab) in enumerate(names.items()):
+        ax = fig.add_subplot(gs[1, i])
+        lg = np.log10(B[n].where(B[n] > 0))
+        series = {str(d): lg.sel(date=d).values[clear] for d in B.date.values}
+        series['geometric mean of the dates'] = lg.mean('date').values[clear]
+        lo, hi = np.percentile(np.concatenate([v[np.isfinite(v)] for v in series.values()]), [0.5, 99.5])
+        bins = np.linspace(lo - 0.05, hi + 0.05, 70)   # the outliers (a few pixels at the bounds) are left out
+        for k, v in series.items():
+            ax.hist(v[np.isfinite(v)], bins=bins, histtype='step', lw=3 if 'mean' in k else 2, density=True,
+                    color=colors.get(k, 'k'), ls='--' if 'mean' in k else '-', label=k)
+        ax.set_xlim(bins[0], bins[-1])
+        ax.set_xlabel('log$_{10}$ ' + lab)
+        ax.set_yticks([])
+        if i == 0:
+            ax.set_title('IOPs of joint fit B over the clearly deep water', loc='left', fontsize=15)
+            ax.legend(loc='upper left', fontsize=12, frameon=False)
+    save(fig, 'actium_s2_iops')
+
+
 if __name__ == '__main__':
-    todo = sys.argv[1:] or ['activity', 'collect']
+    todo = sys.argv[1:] or ['activity', 'collect', 's2_iops']
     for name in todo:
         globals()[name]()
