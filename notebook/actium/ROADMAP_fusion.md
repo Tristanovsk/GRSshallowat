@@ -33,14 +33,13 @@ items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
     fall to 6 %, all black and low (0.01 % read as deep): 93 % same deep/shallow class, station
     MdAE 0.10 m, 7 within 2u.
 
-  ![S2 with the IOPs of joint fit B averaged over the dates or of EnMAP 06-11](report/fig/s2_iops.png)
+  ![S2 with the IOPs of joint fit B averaged over the dates or of EnMAP 06-11](../../docs/source/tutorials/actium_fig/s2_iops.png)
 
   *Top: confidence of joint fit B and of the S2 fused median (no offset, black bottoms read as
   deep) with the IOPs of B averaged over the three dates (18 % false bottoms, stations 0.27 m) or
   of EnMAP 06-11 (0.17 %, 0.11 m). Bottom: chl, ag440 and bbp550 of each date of B and their
   geometric mean over the clearly deep water: the mean matches no date. Figure:
-  `scripts/roadmap_2026-12/make_figures.py s2_iops` (roadmap 2027, Fig. 5); `report/fig` is not
-  versioned.*
+  `scripts/roadmap_2026-12/make_figures.py s2_iops` (roadmap 2027, Fig. 5).*
 
   - a fixed gain instead of the offset (S2C / EnMAP 06-11 per band, or flat 0.90; 2026-12-10)
     removes more false bottoms (0.7 % with the offset) but turns them into dark, partly
