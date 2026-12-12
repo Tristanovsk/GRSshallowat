@@ -35,6 +35,12 @@ offset, and their fixed IOPs came from the hyperspectral fusion on hGRS 2.0
      the fit): per band, the median ratio S2C / EnMAP 06-11 over the water seen by both on the
      same day (hGRS 2.1.0, band offsets of joint fit B), without and with the offset; a flat
      gain of 0.90; and the control with neither gain nor offset.
+   - IOPs from the optically deep neighbours, for S2 dates without a hyperspectral scene
+     (no offset, no gain): log10 IOPs of the neighbour pixels spread by a normalized Gaussian
+     average (NB_SCALES, the first scale that reaches a pixel), log10 sd = sqrt(local variance +
+     mean fit sd^2). Neighbours: the clearly deep water (EMODnet) or the pixels optically deep
+     in the S2 fit with free IOPs (no bathymetry). IOPs: those of that free fit (deep water
+     without bottom), or, as a control of the interpolation alone, those of EnMAP 06-11.
 5. Against joint fit B (reference, `joint_best` 'low'): depth MdAD, same
    deep/shallow class, false bottoms of the clearly deep water, habitat kappa,
    stations; black and bright bottoms; the 20 November runs scored the same way.
@@ -71,6 +77,9 @@ B1_SIGMA = 3e-3
 OFFSET_SD = 5e-4
 IOPS = ('chl', 'ag440', 'bbp550')
 N_JOBS = 16
+NB_SCALES = (2000., 8000.)   # m, Gaussian sd of the deep-neighbour interpolation
+NB_MIN_WEIGHT = 0.02         # share of the kernel on neighbour pixels to accept a scale
+NB_CHI2_MAX = 3.             # optically deep neighbours of the free fit: chi2_deep below
 EXPECTED_DATES = {'06-06 S2B', '06-13 S2A', '06-21 S2C'}   # dates of the 20 November joint fit
 enc = lambda ds: {v: {'dtype': 'float32', 'zlib': True} if ds[v].dtype.kind == 'f' else {'zlib': True}  # noqa: E731
                  for v in ds.data_vars}
@@ -227,6 +236,49 @@ def main():
         'retrieval_s2_fused_B0611f0610iops_gain_offset.nc', lambda: single(fused, True, gain=GAIN, **k11))
     R['fused median, 06-11 IOPs, flat gain 0.90'] = cached(
         'retrieval_s2_fused_B0611f0610iops_gainflat.nc', lambda: single(fused, False, gain=GAIN_FLAT, **k11))
+    # IOPs from the optically deep neighbours (no offset, no gain)
+    from scipy.ndimage import gaussian_filter
+    px = float(abs(grid.x[1] - grid.x[0]))
+
+    def neighbours(iops, iops_sd, mask):
+        out, out_sd = {}, {}
+        for n in IOPS:
+            lg = np.log10(np.asarray(iops[n], dtype=float))
+            s2 = np.asarray(iops_sd[n], dtype=float) ** 2
+            m = mask & np.isfinite(lg) & np.isfinite(s2)
+            v, sd = np.full(lg.shape, np.nan), np.full(lg.shape, np.nan)
+            for L in NB_SCALES:
+                g = lambda a: gaussian_filter(np.where(m, a, 0.), L / px, mode='constant')  # noqa: E731
+                w = g(np.ones_like(lg))
+                ok = np.isnan(v) & (w >= NB_MIN_WEIGHT)
+                w = np.maximum(w, 1e-12)
+                mu = g(lg) / w
+                var = np.clip(g(lg ** 2) / w - mu ** 2, 0., None)
+                v[ok], sd[ok] = mu[ok], np.sqrt(var + g(s2) / w)[ok]
+            rest = np.isnan(v)
+            v[rest], sd[rest] = np.median(lg[m]), np.sqrt(np.var(lg[m]) + np.median(s2[m]))
+            out[n] = xr.DataArray(10 ** v, coords={'y': grid.y, 'x': grid.x}, dims=('y', 'x'))
+            out_sd[n] = xr.DataArray(sd, coords={'y': grid.y, 'x': grid.x}, dims=('y', 'x'))
+        return out, out_sd
+
+    F = R['fused median, free IOPs'] = cached(
+        'retrieval_s2_fused_free.nc', lambda: invert_image(fused, em, n_jobs=N_JOBS, chunk_size=200,
+                                                           sigma_band=SIG, solver='lm'))
+    fdeep = (F.optically_deep == 1).values & (F.chi2_deep < NB_CHI2_MAX).values
+    log('free fit: optically deep {:.1f} % of the water, {:.1f} % of the clearly deep water; IOPs over the '
+        'clearly deep water, median: {}'.format(
+            100 * np.mean(fdeep[np.isfinite(F.chi2.values)]), 100 * np.mean(fdeep[CLEAR]),
+            {n: round(float(np.nanmedian(F[n].values[CLEAR & fdeep])), 4) for n in IOPS}))
+    FS, FS_SD = {n: F[n] for n in IOPS}, {n: F[n + '_log10_sd'] for n in IOPS}
+    NB = {'06-11 IOPs of the clearly deep neighbours': ('retrieval_s2_fused_nb_B0611_clear.nc',
+                                                         neighbours(IOP1110, IOP1110_SD, CLEAR)),
+          'S2 IOPs of the clearly deep neighbours': ('retrieval_s2_fused_nb_S2_clear.nc',
+                                                     neighbours(FS, FS_SD, CLEAR & fdeep)),
+          'S2 IOPs of the optically deep neighbours': ('retrieval_s2_fused_nb_S2_od.nc',
+                                                       neighbours(FS, FS_SD, fdeep))}
+    for k, (f, (iops, sd)) in NB.items():
+        R['fused median, ' + k] = cached(f, lambda: single(fused, False, iops=iops, iops_sd=sd))
+
     OLD = {} if TEST else {'20 Nov: joint 3 dates, free IOPs': S2DIR / 'retrieval_s2_joint.nc',
            '20 Nov: one date, e186d8d IOPs': S2DIR / 'retrieval_s2_one_hyperiops.nc',
            '20 Nov: fused median, e186d8d IOPs': S2DIR / 'retrieval_s2_fused_hyperiops.nc'}
@@ -247,6 +299,17 @@ def main():
     ref = at.joint_best(B)
     href = ref.depth.where(ref.confidence >= 2).values
     hab_ref = ft.habitat(B).values
+    # deep-neighbour IOPs against those of EnMAP 06-11 (gaps 06-10): log10 difference, median and MdAD
+    shB = (ref.confidence >= 2).values
+    rows = {}
+    for k, (f, (iops, sd)) in NB.items():
+        for where, msk in (('B shallow, medium-high', shB), ('clearly deep', CLEAR)):
+            for n in IOPS:
+                d = (np.log10(iops[n]) - np.log10(IOP1110[n])).values[msk]
+                d = d[np.isfinite(d)]
+                rows[(k, where, n)] = {'median dlog10': np.median(d), 'MdAD log10': np.median(np.abs(d)),
+                                       'median sd log10': float(np.nanmedian(sd[n].values[msk])), 'px': d.size}
+    log('deep-neighbour IOPs against EnMAP 06-11:\n' + pd.DataFrame(rows).T.round(3).to_string())
     st = at.stations()
     stz = st[st.z_field.notna() & ~st.STATION_ID.isin(['AW3', 'AR2b'])]
     rows = {}
