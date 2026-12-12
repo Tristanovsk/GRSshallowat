@@ -1,9 +1,9 @@
 # Roadmap (proposal): multi-sensor fusion study, ACTIUM
 
-*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10. Details the WP2/WP3/WP5
+*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 2026-12-12. Details the WP2/WP3/WP5
 items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
 
-## Status (2026-12-09, GRSshallowat 0.6.1)
+## Status (2026-12-12, GRSshallowat 0.6.2)
 
 - **Phase 0: done (20 November).** Both notebooks were run on the whole gulf.
 - **Phase A: milestone reached.** The reference product is **joint fit B**:
@@ -58,8 +58,11 @@ items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
 
   Habitat classes as an L2B output are still to do (WP6).
 - **Documentation:** the results are on Read the Docs as the case study `tutorials/actium`
-  (0.6.1, figures by `presentation/make_figures_docs.py`). The fusion and S2 sections there come
-  from the 20 November runs.
+  (0.6.1, figures by `presentation/make_figures_docs.py`). The fusion section and the first S2
+  part come from the 20 November runs. 0.6.2 (2026-12-12) added the S2 rerun of 9-10 December
+  with the IOPs of joint fit B: the S2 IOP figure (`actium_fig/s2_iops.png`, by
+  `scripts/roadmap_2026-12/make_figures.py s2_iops`) and a table against B, with the black
+  bottoms read as deep (IOPs of EnMAP 06-11: 0.17 % false bottoms, station MdAE 0.11 m).
 
 ## Goal
 
@@ -82,7 +85,7 @@ Answer three questions of the ACTIUM article and of the operational chain:
 | Hyperspectral fusion study | `notebook/actium/actium_fusion_hyper.ipynb` | whole gulf run (20 Nov); joint fit B rerun on hGRS 2.1.0 by `rerun_hgrs_v210.py` (5 Dec) |
 | Sentinel-2 replication | `notebook/actium/actium_fusion_s2.ipynb` | whole gulf run (20 Nov) with the hyperspectral IOPs (B.0 done); rerun with the offset per date and the IOPs of joint fit B by `rerun_s2_offset.py` (9-10 Dec, `fusion_s2/offset_v2.1.0`) |
 | Products: depth, u, confidence, habitat (netCDF + GeoTIFF) | `data/actium/fusion/actium_fusion_*`, `data/actium/fusion_v2.1.0` | per run |
-| Case study for the docs | `docs/source/tutorials/actium.rst`, figures by `presentation/make_figures_docs.py` | on Read the Docs (0.6.1) |
+| Case study for the docs | `docs/source/tutorials/actium.rst`, figures by `presentation/make_figures_docs.py` | on Read the Docs (0.6.1; S2 rerun in 0.6.2) |
 
 ## Phases
 
