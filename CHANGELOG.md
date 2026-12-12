@@ -6,6 +6,17 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-12
+
+Documentation release: no change in the package.
+
+### Documentation
+- ACTIUM case study (`tutorials/actium`): Sentinel-2 rerun of 9-10 December with the IOPs of joint
+  fit B (hGRS 2.1.0): figure of the confidence with the IOPs averaged over the dates or of EnMAP
+  11 June and of the IOPs of each date over the deep water (`actium_fig/s2_iops.png`), table against
+  joint fit B; the IOPs of the closest date, not their mean, and no offset or gain needed
+  (false bottoms 0.17 %, station error 0.11 m). Conclusions, open points and reproducing updated.
+
 ## [0.6.1] - 2026-12-09
 
 Documentation release: no change in behavior (docstrings and one error message reworded).
