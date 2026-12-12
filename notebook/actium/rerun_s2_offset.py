@@ -264,7 +264,7 @@ def main():
     # free IOPs on one date or the fused median: 5 bands for 3 IOPs + depth + 2 fractions is not fitted
     # (status -1); one end-member (white sand, fraction 1 with sum_to_one) leaves 4 parameters, so that the
     # test of the optically deep water (fit of the 3 IOPs without bottom) runs and gives the deep IOPs
-    F = R['fused median, free IOPs, sand only'] = cached(
+    F = cached(   # source of the IOPs only, not scored (one end-member: no habitat)
         'retrieval_s2_fused_free_sand.nc', lambda: invert_image(fused, em.isel(name=[0]), n_jobs=N_JOBS,
                                                                 chunk_size=200, sigma_band=SIG, solver='lm',
                                                                 sum_to_one=True))
