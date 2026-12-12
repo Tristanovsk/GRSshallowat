@@ -2,7 +2,7 @@
 
 *The roadmap 2027 (status of 0.6.2, package family, provenance and release sets, schedule, decisions) is on Overleaf (project 6b187f65472be9f16246cb89; clone in `reports/roadmap_2026-12`, figures `scripts/roadmap_2026-12/make_figures.py`, sync `scripts/roadmap_2026-12/sync.sh`).*
 
-*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter); status of 0.6.1 2026-12-09 and of 0.6.2 2026-12-12 (section 0).*
+*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter); status of 0.6.1 2026-12-09 and of 0.6.2 2026-12-12 (section 0); deep-neighbour IOPs for S2 2026-12-12 (section 3ter).*
 
 ## 0. Status and next steps (2026-11-22; updated for 0.6.1 on 2026-12-09 and 0.6.2 on 2026-12-12)
 
@@ -29,6 +29,11 @@
   date (EnMAP 06-11) the false bottoms of the clearly deep water fall to 6 %, all black (0.01 % read as deep);
   averaging the IOPs over dates makes dark false bottoms (20 %). A fixed gain instead of the offset removes more
   false bottoms (0.7 % with the offset) but degrades the stations (MdAE 0.10 -> 0.37-0.45 m): not adopted.
+- **IOPs from the deep neighbours for S2 (2026-12-12, section 3ter):** not a substitute for the IOPs of a
+  hyperspectral date. Interpolated from the clearly deep water, the EnMAP 06-11 IOPs are too low over the flats
+  (bias +0.13 m, stations 0.24 m against 0.11 m). S2 alone puts the deep-water absorption on chl instead of
+  CDOM (5 bands): 6.3 % false bottoms. Without bathymetry the "deep" neighbours include the flats: 50-60 %.
+  Next: the partition of the closest hyperspectral date with one free turbidity factor.
 - **invRrs:** it stays private, without a Read the Docs project, while its article is under review. Only the
   article version will be published if it is accepted.
 - **This table:** it gives the state of 2026-11-22. Items done since are marked *done* with their date or
@@ -43,7 +48,7 @@ aqua3cs; section 3bis). The ACTIUM fusion study has its own plan:
 | --- | --- | --- |
 | WP0 inputs | EnMAP FWHM and angles from METADATA.XML; hGRS ≥ 1.2 water/cloud masks, `hgrs_version` checked across dates; ACTIUM reprocessed with hGRS e186d8d (17 Nov) | Reprocessing with hGRS **2.1.0** (*done 2026-12-05*: all three scenes; EnMAP 10 June within 1.1 % of e186d8d) and S2 with GRS ≥ **3.1.1** (glint fix); PRISMA angle reader; measured Rrs uncertainty per band (WP0.3) |
 | WP1 image engine | `PixelInversion`, `invert_image` (geometry bins, forkserver workers), compiled LM solver (~20× scipy), Jacobian uncertainties scaled by max(χ²ν, 1), optically-deep test, bitmask flags, Gaussian band integration (irradiance-weighted option) | **Tabulated SRFs** (S2, Landsat) and GRS L2A reader in the package (*done, 0.6.0*); dask/`CompactGrid` interface for GRSl2bgen |
-| WP2 strategy | Multi-date joint fit (`invert_image_multi`, `weak_date`, tide per date); per-scene offset with prior; fixed IOPs with propagated uncertainty; NAP option; `poly2_fd` default; B98 a*phy; invRrs model error in σ | IOPs from the optically deep neighbours (S2 dates without hyperspectral); hierarchical time windows (bottom per season); multi-start on IOPs and fractions; Raman |
+| WP2 strategy | Multi-date joint fit (`invert_image_multi`, `weak_date`, tide per date); per-scene offset with prior; fixed IOPs with propagated uncertainty; NAP option; `poly2_fd` default; B98 a*phy; invRrs model error in σ | IOPs for the S2 dates without hyperspectral (deep neighbours tested 2026-12-12, not sufficient; next: partition of the closest hyperspectral date + one turbidity factor); hierarchical time windows (bottom per season); multi-start on IOPs and fractions; Raman |
 | WP3 habitats | Akaike-weight bottom probability, habitat classes and kappa (notebooks) | Site libraries (Thau 2020, ACTIUM 2026) in `load_bottom`; third end-member; photo-quadrat labels |
 | WP4 water quality | — | `optically_shallow` flag in GRSl2bgen |
 | WP5 validation | ACTIUM: 8/10 stations within 2u (EnMAP + PRISMA); S2 with fixed IOPs within 0.12-0.13 m of the hyperspectral depth; Thau TriOS IOPs | Rerun on hGRS 2.1.0 / GRS 3.1.1 inputs; ACTIUM Optosky Rrs processed by aqua3cs (22 Nov, `/data/insitu/actium/field_trip/Rrs/optosky/aqua3cs/`, band Rrs for S2A/S2B/EnMAP with uncertainty 6-9 %): with a shallow-water term in the 3C fit (depth from the station sheet, Moreton Bay sand + seagrass), 4 shallow stations pass its validation mask (AW2, AW5, KE6, KE7; 3C/field 0.92/0.96/0.91 at 443/560/665 nm), 7 of 13 shallow spectra with the Chl-dependent a*phy of Bricaud et al. (1998) and Chl >= 0.05 (the lower bound alone changes nothing: Chl is unconstrained over the bright bottom); Optosky IDs matched by time where the GPS fix repeats (ID12 = DW1, ID13 = unnamed 4.2 m sand station, ID14 = KE7, ID5 = AW3; ID10, 20, 24 without station); TS/SL depths taken from the gulf best estimate and fitted within ±u by aqua3cs (TS 0.26-0.98 m from the Optosky spectra vs 0.56-0.73 ± 0.3-0.5 m from EnMAP + PRISMA: consistent; fit RMS 12-17 % → 2-6 % in the lagoon); TriOS (Thau) still to do |
@@ -982,7 +987,8 @@ with an offset per date and the 2.1.0 hyperspectral IOPs (next steps).
   - the shallow area is 100 km2 (82 km2 with the black bottoms read as deep) against 160 km2 shallow in B, and 15 %
     of the S2 shallow water is a black bottom: S2 still loses the deeper bottoms;
   - ~~the gain test~~ (done 2026-12-10, below);
-  - IOPs from the optically deep neighbours of each date, for the S2 dates without a hyperspectral scene.
+  - ~~IOPs from the optically deep neighbours of each date~~ (done 2026-12-12, below: not a substitute for
+    the IOPs of a hyperspectral date).
 
 **Gain instead of the offset on S2 (2026-12-10).**
 - **Setup:**
@@ -1024,6 +1030,56 @@ with an offset per date and the 2.1.0 hyperspectral IOPs (next steps).
 - **Decision (proposed):** S2 with the IOPs of the closest hyperspectral date, no gain, no offset (or the offset with
   its prior, equivalent), black bottoms read as deep over the gulf: 0.17 % false bottoms, stations MdAE 0.11 m.
   The S2/hyperspectral level difference stays an open question for the two processors (hGRS, GRS), not for the fit.
+
+**IOPs from the optically deep neighbours for S2 (2026-12-12).**
+- **Question:** can S2 run without a hyperspectral scene, with IOPs taken from the optically deep water
+  around each shallow pixel?
+- **Setup:**
+  - `rerun_s2_offset.py`, pins 5d841c4 / ea9cf04 (test window) and e133bf6 (whole gulf; package code of
+    0.6.2 = 0.6.1), invRrs v1.6.0; products in `fusion_s2/offset_v2.1.0`, log in `run.log`;
+  - fused median of the same S2 dates, no offset, no gain;
+  - deep IOPs of S2: a free fit of the fused median with one end-member (white sand, `sum_to_one`). The full
+    model (3 IOPs, depth, 2 fractions) has more parameters than the 5 S2 bands (status -1, nothing fitted);
+    with 4 parameters the test of the optically deep water runs and its pixels return the IOPs of the fit
+    without bottom;
+  - interpolation: log10 IOPs of the neighbour pixels spread by a normalized Gaussian average (2 km, then
+    8 km for the pixels still too far), log10 sd = sqrt(local variance + mean fit sd^2);
+  - neighbours: the clearly deep water (EMODnet, bathymetry known), or the pixels optically deep in the S2
+    free fit (no bathymetry);
+  - control of the interpolation alone: the EnMAP 06-11 IOPs of joint fit B (gaps 06-10), kept only on the
+    clearly deep neighbours and interpolated the same way.
+
+| fused median, no offset, no gain | false bottoms (%) | MdAD vs B (m), bias | same deep/shallow (%) | shallow (km2) | stations: MdAE (m), within 2u | kappa |
+|---|---|---|---|---|---|---|
+| EnMAP 06-11 IOPs at each pixel (reference run, above) | 5.3 / 0.17 | 0.06, -0.04 | 93 | 108 | 0.11, 7 | 0.60 |
+| EnMAP 06-11 IOPs of the clearly deep neighbours (control) | 3.4 / 0.09 | 0.21, +0.13 | 77 | 190 | 0.24, 7 | 0.47 |
+| S2 IOPs of the clearly deep neighbours | 7.1 / 6.3 | 0.17, +0.07 | 67 | 260 | 0.19, 7 | 0.29 |
+| S2 IOPs of the optically deep neighbours (no bathymetry) | 60 / 50 | 0.12, +0.09 | 48 | 318 | 0.10, 7 | 0.13 |
+
+(False bottoms in the clearly deep water with the black and bright bottoms kept `'low'` / read as deep; the
+other columns with them kept `'low'`.)
+
+- **The water over the flats is not the water of the deep gulf.** Even with the hyperspectral IOPs (control),
+  those of the deep neighbours are lower than the local ones over the medium-high shallow water of B: log10
+  difference -1.76 (chl, partly the lower bound of 06-11 over deep water), -0.47 (ag440), -0.87 (bbp550). A
+  clearer water puts the bottom deeper: bias +0.13 m against B, stations 0.11 -> 0.24 m, 190 against 108 km2
+  shallow. The false bottoms stay low (0.09 % read as deep).
+- **S2 alone cannot retrieve the deep-water IOPs.** Over the clearly deep water its fit without bottom gives
+  chl 22.5, ag440 0.048, bbp550 0.026 against 0.01, 0.31 and 0.013 for EnMAP 06-11 on the same day: with five
+  bands the absorption goes to phytoplankton instead of CDOM (log10 difference +3.1 for chl, -1.8 for ag440),
+  and the sand-only fit calls only 56 % of the clearly deep water optically deep. Interpolated into the
+  shallows, these IOPs give 6.3 % false bottoms that reading the black bottoms as deep does not remove, and
+  kappa 0.29.
+- **Without bathymetry the neighbours are not deep.** The S2 free fit calls 94 % of the water optically deep,
+  flats included: their IOPs absorb the bottom signal, and the fit then finds false bottoms over half of the
+  clearly deep water.
+- **Hence:** the IOPs of the deep neighbours are not a substitute for the IOPs of a hyperspectral date at
+  ACTIUM, neither from the hyperspectral fit (water of the flats different, +0.13 m) nor from S2 (chl/CDOM
+  partition lost with five bands).
+- **Next (proposed):** for S2 dates without a hyperspectral scene, keep the chl/CDOM/particle partition of the
+  closest hyperspectral date and fit one free turbidity factor per pixel (common scale of the three IOPs,
+  log10 prior from the deep neighbours); or take the partition from a sensor with more bands on the same day
+  (OLCI). Test on the three S2 dates against the reference run.
 
 **Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
 `forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on

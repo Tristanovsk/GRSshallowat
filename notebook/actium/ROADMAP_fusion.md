@@ -1,6 +1,6 @@
 # Roadmap (proposal): multi-sensor fusion study, ACTIUM
 
-*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 2026-12-12. Details the WP2/WP3/WP5
+*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12. Details the WP2/WP3/WP5
 items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
 
 ## Status (2026-12-12, GRSshallowat 0.6.2)
@@ -49,8 +49,22 @@ items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
 
   Next: S2 still finds less shallow water than B (about 100 against 160 km2; 15 % of it black
   bottoms); the S2/hyperspectral level difference is spectral and goes back to the processors
-  (hGRS, GRS); IOPs from the optically deep neighbours, for the S2 dates without a hyperspectral
-  scene.
+  (hGRS, GRS).
+
+  - IOPs from the optically deep neighbours (2026-12-12), for the S2 dates without a
+    hyperspectral scene: **not a substitute** for the IOPs of a hyperspectral date (fused median,
+    no offset; false bottoms with the black bottoms read as deep):
+    - EnMAP 06-11 IOPs of the clearly deep water, interpolated (control): 0.09 % false bottoms,
+      but the water over the flats is more turbid than in the deep gulf, so the depth is biased
+      +0.13 m against B, stations MdAE 0.24 m (0.11 m with the local IOPs), kappa 0.47;
+    - S2 IOPs of the clearly deep water: with five bands the fit without bottom puts the
+      absorption on chl (22.5) instead of CDOM (EnMAP: chl 0.01, ag440 0.31): 6.3 % false
+      bottoms, kappa 0.29;
+    - without bathymetry, the S2 "optically deep" pixels include the flats: 50 % false bottoms.
+
+  Next: S2 still finds less shallow water than B; for the dates without a hyperspectral scene,
+  the chl/CDOM/particle partition of the closest hyperspectral date with one free turbidity
+  factor per pixel (prior from the deep neighbours), or the partition from OLCI on the same day.
 - **Phase D: mostly done in 0.6.0.** That release added:
   - the `fusion` module, including `repeatability_sigma` for `sigma_band`;
   - `Bands.from_srf` and `load_srf`;
@@ -183,7 +197,7 @@ with the repeatability spectrum as their error budget.
    1-2 m; medium-high pixels 12 694 -> 10 685. The hyperspectral Chl-a is unconstrained over the
    shallow bottom (median log10 sd 254, capped at 1.15): the first-order propagation is only
    indicative there. Next: IOPs from the deep-water neighbours for the dates without
-   hyperspectral data, and the change of the water between the periods in the IOP sd.* `PixelInversion` needs more
+   hyperspectral data (*tested 2026-12-12: not sufficient, see the status*), and the change of the water between the periods in the IOP sd.* `PixelInversion` needs more
    valid bands than parameters; with 3 IOPs, the depth and 2 fractions it has 6 for the 5 S2
    bands, so one date or the fused median cannot be inverted at all. Add IOPs fixed per pixel
    (from the deep-water neighbours or the multi-date fit) or tied to one parameter (turbidity,
@@ -241,7 +255,9 @@ habitat classes*):
    shared with other studies.
 3. Acceptance criteria of the S2 replication (table of `actium_fusion_s2.ipynb`, section 7).
    Proposed (2026-12-10): S2 IOPs fixed to the closest hyperspectral date, never averaged over
-   dates; no gain, no offset needed; S2 black bottoms read as deep over the gulf.
+   dates; no gain, no offset needed; S2 black bottoms read as deep over the gulf. The IOPs of
+   the deep neighbours alone are not enough for the dates without a hyperspectral scene
+   (2026-12-12).
 4. Priority of the S2 archive processing (Phase C) against the ACTIUM article schedule.
 
 ## Risks
