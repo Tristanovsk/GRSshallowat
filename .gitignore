@@ -168,3 +168,4 @@ notebook/actium/report/
 
 # Overleaf clones of the reports (synced with scripts/*/sync.sh)
 reports/roadmap_2026-12/
+reports/proposals_2027/

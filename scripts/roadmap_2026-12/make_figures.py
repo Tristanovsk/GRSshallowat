@@ -168,7 +168,73 @@ def s2_iops():
     save(fig, 'actium_s2_iops')
 
 
+def s2_no_hyper():
+    """S2 fused median with the IOPs of another date (PRISMA 2 June): without factor, with a turbidity factor per
+    pixel, with the factor of the optically deep water spread to the shallows; the factors, and the stations."""
+    import xarray as xr
+    sys.path.insert(0, str(ROOT / 'notebook/actium'))
+    import actium_tools as at
+    S2 = at.DATA / 'fusion_s2' / 'offset_v2.1.0'
+    fl = lambda o: o.assign(flags_shallowat=o.flags_shallowat.fillna(0).astype('uint32'))  # noqa: E731
+    ld = lambda f: fl(xr.load_dataset(S2 / f))  # noqa: E731
+    sc = pd.read_csv(S2 / 'scores_vs_jointB.csv', index_col=[0, 1])
+    runs = {'PRISMA 2 June IOPs': ('retrieval_s2_fused_P0602iops.nc', 'fused median, PRISMA 06-02 IOPs'),
+            'x factor k per pixel': ('retrieval_s2_fused_tf_P0602.nc',
+                                     'fused median, PRISMA 06-02 IOPs x turbidity factor'),
+            'x factor $k_d$ of the deep water': ('retrieval_s2_fused_tfd_P0602_od.nc',
+                                                 'fused median, PRISMA 06-02 IOPs x k of the optically deep water')}
+    st = at.stations()
+    stz = st[st.z_field.notna() & ~st.STATION_ID.isin(['AW3', 'AR2b'])]
+    fig = plt.figure(figsize=(20, 11), constrained_layout=True)
+    gs = fig.add_gridspec(2, 3, height_ratios=[1.45, 1])
+    O = {}
+    for i, (title, (f, key)) in enumerate(runs.items()):
+        o = O[title] = ld(f)
+        s = sc.loc[(key, 'deep')]
+        ax = fig.add_subplot(gs[0, i])
+        best = at.joint_best(o, black_bottom='deep', bright_bottom='deep')
+        im = ax.imshow(best.confidence, extent=at.extent(o), cmap=at.CONFIDENCE_CMAP, vmin=-0.5, vmax=3.5,
+                       interpolation='nearest')
+        at.show_stations(ax, stz, labels=False)
+        ax.set_xticks([]), ax.set_yticks([])
+        ax.set_title('S2, {}\nfalse bottoms {:.2g} %, $|H-H_B|$ {:.2f} m, stations {:.2f} m'.format(
+            title, s['false bottoms clear (%)'], s['MdAD (m)'], s['MdAE (m)']), fontsize=15)
+    cb = fig.colorbar(im, ax=fig.axes[:3], shrink=0.8, aspect=30)
+    cb.set_ticks(range(len(at.CONFIDENCE_LABELS)))
+    cb.set_ticklabels(at.CONFIDENCE_LABELS)
+    for i, (title, lab) in enumerate((('x factor k per pixel', 'per pixel: $\\log_{10} k$'),
+                                      ('x factor $k_d$ of the deep water',
+                                       'of the optically deep water, spread: $\\log_{10} k_d$'))):
+        ax = fig.add_subplot(gs[1, i])
+        im = ax.imshow(O[title].log10_k.where(np.isfinite(O[title].chi2)), extent=at.extent(O[title]), cmap='RdBu_r', vmin=-0.6, vmax=0.6,
+                       interpolation='nearest')
+        ax.set_xticks([]), ax.set_yticks([])
+        ax.set_title('turbidity factor ' + lab, fontsize=15)
+        fig.colorbar(im, ax=ax, shrink=0.85)
+    ax = fig.add_subplot(gs[1, 2])
+    ref = fl(xr.load_dataset(S2 / 'retrieval_s2_fused_B0611f0610iops.nc'))
+    cases = {'EnMAP 11 June (same day)': ref, **{('PRISMA 2 June' if i == 0 else k): O[k] for i, k in enumerate(O)}}
+    colors = ['0.4', 'tab:orange', 'tab:blue', 'tab:red']
+    err = {}
+    for k, o in cases.items():
+        v = at.station_validation(stz, at.joint_best(o, black_bottom='low', bright_bottom='low'))
+        e = (v['H best (m)'] - v['field (m)']).where(v['field (m)'] < 3)
+        err[k] = pd.Series(e.values, index=stz.STATION_ID.values)
+    err = pd.DataFrame(err).dropna(how='all')
+    x = np.arange(len(err))
+    w = 0.8 / err.shape[1]
+    for j, (k, c) in enumerate(zip(err, colors)):
+        ax.bar(x + (j - (err.shape[1] - 1) / 2) * w, err[k].values, w, color=c, label=k)
+    ax.axhline(0, color='k', lw=0.8)
+    ax.set_xticks(x, [f'{s}\n{z:.1f} m' for s, z in zip(err.index, stz.set_index('STATION_ID').z_field[err.index])])
+    ax.set_ylabel('$H - H_{field}$ (m)')
+    ax.set_title('stations (no bar: not retrieved)', fontsize=15)
+    ax.set_ylim(min(-0.8, np.nanmin(err.values) - 0.05), max(0.6, np.nanmax(err.values) + 0.3))
+    ax.legend(fontsize=11, frameon=False, loc='upper right', ncol=2)
+    save(fig, 'actium_s2_no_hyper')
+
+
 if __name__ == '__main__':
-    todo = sys.argv[1:] or ['activity', 'collect', 's2_iops']
+    todo = sys.argv[1:] or ['activity', 'collect', 's2_iops', 's2_no_hyper']
     for name in todo:
         globals()[name]()
