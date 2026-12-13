@@ -41,6 +41,13 @@ offset, and their fixed IOPs came from the hyperspectral fusion on hGRS 2.0
      mean fit sd^2). Neighbours: the clearly deep water (EMODnet) or the pixels optically deep
      in the S2 fit with free IOPs (no bathymetry). IOPs: those of that free fit (deep water
      without bottom), or, as a control of the interpolation alone, those of EnMAP 06-11.
+   - turbidity factor, for the same dates: the chl/CDOM/particle partition of a hyperspectral date
+     times one factor k per pixel on the three IOPs, profiled over TF_GRID (log10 k; parabola at the
+     minimum of the cost of the retained model), then fitted with the IOPs times k. Partitions: the
+     06-11 IOPs of the clearly deep neighbours (does k recover the more turbid water over the flats?),
+     the 06-11 IOPs per pixel (does k drift from 1 where the IOPs are right?), PRISMA 06-02 per pixel
+     (another date, 4-19 days from the S2 dates), and that one without k. Also: chl and ag440 of the
+     deep neighbours, bbp550 free (a turbidity of the particles only, fitted).
 5. Against joint fit B (reference, `joint_best` 'low'): depth MdAD, same
    deep/shallow class, false bottoms of the clearly deep water, habitat kappa,
    stations; black and bright bottoms; the 20 November runs scored the same way.
@@ -80,6 +87,7 @@ N_JOBS = 16
 NB_SCALES = (2000., 8000.)   # m, Gaussian sd of the deep-neighbour interpolation
 NB_MIN_WEIGHT = 0.02         # share of the kernel on neighbour pixels to accept a scale
 NB_CHI2_MAX = 3.             # optically deep neighbours of the free fit: chi2_deep below
+TF_GRID = np.arange(-0.5, 1.26, 0.25)   # log10 of the turbidity factor, profiled
 EXPECTED_DATES = {'06-06 S2B', '06-13 S2A', '06-21 S2C'}   # dates of the 20 November joint fit
 enc = lambda ds: {v: {'dtype': 'float32', 'zlib': True} if ds[v].dtype.kind == 'f' else {'zlib': True}  # noqa: E731
                  for v in ds.data_vars}
@@ -283,6 +291,70 @@ def main():
     for k, (f, (iops, sd)) in NB.items():
         R['fused median, ' + k] = cached(f, lambda: single(fused, False, iops=iops, iops_sd=sd))
 
+    # turbidity factor: the chl/CDOM/particle partition of a hyperspectral date, times one factor k per
+    # pixel on the three IOPs (no offset, no gain). Not a parameter of the fit: profiled over TF_GRID
+    # (log10 k), cost of the retained model min(chi2 with bottom + Akaike penalty, chi2 without), parabola
+    # through the lowest grid point and its neighbours (edges: the grid point), then a final fit with the
+    # IOPs times k; log10 sd of k (curvature, delta chi2 = 1) added in quadrature to that of the IOPs.
+    wl_fit = fused.Rrs.sel(wl=slice(None, 720.))
+    nb = np.isfinite(wl_fit).sum('wl').values.astype(float)
+    n_sh = 1 + len(em.name)   # depth + fractions (all IOPs fixed)
+    (OUT / 'tf').mkdir(exist_ok=True)
+
+    def turbidity(tag, iops, iops_sd):
+        cost = []
+        for j, lk in enumerate(TF_GRID):
+            o = cached('tf/retrieval_s2_fused_tf_{}_{:+.2f}.nc'.format(tag, lk), lambda: single(
+                fused, False, iops={n: iops[n] * 10 ** lk for n in IOPS}, iops_sd=iops_sd))
+            c_sh = o.chi2.values * np.maximum(nb - n_sh, 1) + 2 * n_sh
+            cost.append(np.fmin(c_sh, o.chi2_deep.values * nb))
+            del o
+        cost = np.array(cost)
+        ok = np.isfinite(cost).all(0)
+        i = np.where(ok, np.argmin(np.where(np.isfinite(cost), cost, np.inf), 0), 0)
+        h = TF_GRID[1] - TF_GRID[0]
+        inner = ok & (i > 0) & (i < len(TF_GRID) - 1)
+        ii = np.clip(i, 1, len(TF_GRID) - 2)
+        cm, c0, cp = (np.take_along_axis(cost, (ii + d)[None], 0)[0] for d in (-1, 0, 1))
+        a = (cm - 2 * c0 + cp) / (2 * h ** 2)
+        lk = np.where(inner & (a > 0), TF_GRID[ii] + np.where(a > 0, (cm - cp) / (4 * a * h + 1e-30), 0.), TF_GRID[i])
+        lk = np.clip(lk, TF_GRID[0], TF_GRID[-1])
+        lk_sd = np.where(inner & (a > 0), 1 / np.sqrt(np.where(a > 0, a, np.inf)), h)
+        lk, lk_sd = np.where(ok, lk, np.nan), np.where(ok, lk_sd, np.nan)
+        LK = xr.DataArray(lk, coords={'y': grid.y, 'x': grid.x}, dims=('y', 'x'))
+        sd_k = xr.DataArray(lk_sd, coords={'y': grid.y, 'x': grid.x}, dims=('y', 'x'))
+        out = {n: (iops[n] * 10 ** LK).where(np.isfinite(LK)) for n in IOPS}
+        out_sd = {n: np.sqrt(iops_sd[n] ** 2 + sd_k ** 2) for n in IOPS}
+        edge = ok & ~inner
+        log('turbidity factor {}: log10 k median {:.2f} (shallow medium-high of B {:.2f}, clearly deep {:.2f}); '
+            'at a grid edge {:.1f} % of the pixels; log10 sd median {:.2f}'.format(
+                tag, np.nanmedian(lk), np.nanmedian(lk[SHB]), np.nanmedian(lk[CLEAR]), 100 * edge.sum() / ok.sum(),
+                np.nanmedian(lk_sd)))
+        return out, out_sd, LK
+
+    ref0 = at.joint_best(B)
+    SHB = (ref0.confidence >= 2).values
+    TFP = {'06-11 IOPs of the clearly deep neighbours': ('nb0611', NB['06-11 IOPs of the clearly deep neighbours'][1]),
+           '06-11 IOPs': ('B0611', (IOP1110, IOP1110_SD)),
+           'PRISMA 06-02 IOPs': ('P0602', ({n: B[n].sel(date='PRISMA 06-02') for n in IOPS},
+                                           {n: B[n + '_log10_sd'].sel(date='PRISMA 06-02') for n in IOPS}))}
+    R['fused median, PRISMA 06-02 IOPs'] = cached(
+        'retrieval_s2_fused_P0602iops.nc', lambda: single(fused, False, iops=TFP['PRISMA 06-02 IOPs'][1][0],
+                                                          iops_sd=TFP['PRISMA 06-02 IOPs'][1][1]))
+    TF = {}
+    for k, (tag, (iops, sd)) in TFP.items():
+        iops_k, sd_k, LK = turbidity(tag, iops, sd)
+        TF[k + ' x k'] = iops_k
+        R['fused median, {} x turbidity factor'.format(k)] = cached(
+            'retrieval_s2_fused_tf_{}.nc'.format(tag), lambda: single(fused, False, iops=iops_k, iops_sd=sd_k)
+            .assign(log10_k=LK.astype('float32')))
+    # particles only: chl and ag440 of the deep neighbours, bbp550 free
+    nbi, nbs = NB['06-11 IOPs of the clearly deep neighbours'][1]
+    R['fused median, 06-11 chl, ag440 of the clearly deep neighbours, bbp550 free'] = cached(
+        'retrieval_s2_fused_nb0611_bbpfree.nc', lambda: invert_image(
+            fused, em, n_jobs=N_JOBS, chunk_size=200, sigma_band=SIG, solver='lm',
+            fixed_iops={n: nbi[n] for n in ('chl', 'ag440')}, fixed_iops_sd={n: nbs[n] for n in ('chl', 'ag440')}))
+
     OLD = {} if TEST else {'20 Nov: joint 3 dates, free IOPs': S2DIR / 'retrieval_s2_joint.nc',
            '20 Nov: one date, e186d8d IOPs': S2DIR / 'retrieval_s2_one_hyperiops.nc',
            '20 Nov: fused median, e186d8d IOPs': S2DIR / 'retrieval_s2_fused_hyperiops.nc'}
@@ -313,7 +385,14 @@ def main():
                 d = d[np.isfinite(d)]
                 rows[(k, where, n)] = {'median dlog10': np.median(d), 'MdAD log10': np.median(np.abs(d)),
                                        'median sd log10': float(np.nanmedian(sd[n].values[msk])), 'px': d.size}
-    log('deep-neighbour IOPs against EnMAP 06-11:\n' + pd.DataFrame(rows).T.round(3).to_string())
+    for k, iops in TF.items():
+        for where, msk in (('B shallow, medium-high', shB), ('clearly deep', CLEAR)):
+            for n in IOPS:
+                d = (np.log10(iops[n]) - np.log10(IOP1110[n])).values[msk]
+                d = d[np.isfinite(d)]
+                rows[(k, where, n)] = {'median dlog10': np.median(d), 'MdAD log10': np.median(np.abs(d)),
+                                       'median sd log10': np.nan, 'px': d.size}
+    log('deep-neighbour and turbidity-factor IOPs against EnMAP 06-11:\n' + pd.DataFrame(rows).T.round(3).to_string())
     st = at.stations()
     stz = st[st.z_field.notna() & ~st.STATION_ID.isin(['AW3', 'AR2b'])]
     rows = {}
