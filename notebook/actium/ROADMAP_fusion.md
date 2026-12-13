@@ -1,6 +1,6 @@
 # Roadmap (proposal): multi-sensor fusion study, ACTIUM
 
-*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12. Details the WP2/WP3/WP5
+*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12, turbidity factor 2026-12-13. Details the WP2/WP3/WP5
 items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
 
 ## Status (2026-12-12, GRSshallowat 0.6.2)
@@ -61,10 +61,24 @@ items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
       absorption on chl (22.5) instead of CDOM (EnMAP: chl 0.01, ag440 0.31): 6.3 % false
       bottoms, kappa 0.29;
     - without bathymetry, the S2 "optically deep" pixels include the flats: 50 % false bottoms.
+  - Turbidity factor (2026-12-13): the IOPs of a hyperspectral date (or of its deep neighbours)
+    times one factor k per pixel, common to the three IOPs, profiled over log10 k from -0.5 to
+    1.25 and refitted (ROADMAP section 3ter):
+    - over the deep water k is well determined (log10 sd 0.09) and right (-0.06 against the
+      06-11 IOPs, +0.23 for the clearer 06-02 water). It removes the false and black bottoms
+      with every partition: PRISMA 06-02 (4-19 days from the S2 dates) goes from 30 to 1 %
+      false bottoms, same class 65 -> 95 %, kappa 0.26 -> 0.56, stations 0.36 -> 0.27 m;
+    - over the shallows k is not determined by the 5 bands: it goes to the lower edge of the
+      grid (log10 -0.5), even with the 06-11 IOPs at each pixel (bias -0.04 -> +0.04 m,
+      stations 0.11 -> 0.13 m). With the deep-neighbour IOPs it does not bring back the turbid
+      water of the flats: bias +0.14 m, stations 0.23 m;
+    - bbp550 free with chl and ag440 of the deep neighbours: no better (stations 0.28 m, 3-12 %
+      false bottoms).
 
   Next: S2 still finds less shallow water than B; for the dates without a hyperspectral scene,
-  the chl/CDOM/particle partition of the closest hyperspectral date with one free turbidity
-  factor per pixel (prior from the deep neighbours), or the partition from OLCI on the same day.
+  k fitted over the optically deep water only and spread to the shallows (or bounded, k >= 1,
+  next to the flats) on the partition of the closest hyperspectral date, or the partition from
+  OLCI on the same day.
 - **Phase D: mostly done in 0.6.0.** That release added:
   - the `fusion` module, including `repeatability_sigma` for `sigma_band`;
   - `Bands.from_srf` and `load_srf`;
@@ -197,7 +211,7 @@ with the repeatability spectrum as their error budget.
    1-2 m; medium-high pixels 12 694 -> 10 685. The hyperspectral Chl-a is unconstrained over the
    shallow bottom (median log10 sd 254, capped at 1.15): the first-order propagation is only
    indicative there. Next: IOPs from the deep-water neighbours for the dates without
-   hyperspectral data (*tested 2026-12-12: not sufficient, see the status*), and the change of the water between the periods in the IOP sd.* `PixelInversion` needs more
+   hyperspectral data (*tested 2026-12-12: not sufficient; turbidity factor 2026-12-13: removes the false bottoms, not the bias over the flats; see the status*), and the change of the water between the periods in the IOP sd.* `PixelInversion` needs more
    valid bands than parameters; with 3 IOPs, the depth and 2 fractions it has 6 for the 5 S2
    bands, so one date or the fused median cannot be inverted at all. Add IOPs fixed per pixel
    (from the deep-water neighbours or the multi-date fit) or tied to one parameter (turbidity,
@@ -257,7 +271,8 @@ habitat classes*):
    Proposed (2026-12-10): S2 IOPs fixed to the closest hyperspectral date, never averaged over
    dates; no gain, no offset needed; S2 black bottoms read as deep over the gulf. The IOPs of
    the deep neighbours alone are not enough for the dates without a hyperspectral scene
-   (2026-12-12).
+   (2026-12-12); a turbidity factor per pixel on the IOPs of another date removes their false
+   bottoms but not the bias over the flats (2026-12-13).
 4. Priority of the S2 archive processing (Phase C) against the ACTIUM article schedule.
 
 ## Risks
