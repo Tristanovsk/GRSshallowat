@@ -1,9 +1,9 @@
 # Roadmap (proposal): multi-sensor fusion study, ACTIUM
 
-*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12, turbidity factor and deep-water factor 2026-12-13. Details the WP2/WP3/WP5
+*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12, turbidity factor, deep-water factor and 0.6.3 2026-12-13. Details the WP2/WP3/WP5
 items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
 
-## Status (2026-12-12, GRSshallowat 0.6.2)
+## Status (2026-12-13, GRSshallowat 0.6.3)
 
 - **Phase 0: done (20 November).** Both notebooks were run on the whole gulf.
 - **Phase A: milestone reached.** The reference product is **joint fit B**:
@@ -102,7 +102,15 @@ items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
   part come from the 20 November runs. 0.6.2 (2026-12-12) added the S2 rerun of 9-10 December
   with the IOPs of joint fit B: the S2 IOP figure (`actium_fig/s2_iops.png`, by
   `scripts/roadmap_2026-12/make_figures.py s2_iops`) and a table against B, with the black
-  bottoms read as deep (IOPs of EnMAP 06-11: 0.17 % false bottoms, station MdAE 0.11 m).
+  bottoms read as deep (IOPs of EnMAP 06-11: 0.17 % false bottoms, station MdAE 0.11 m). 0.6.3
+  (2026-12-13) added the S2 dates without a hyperspectral scene: a subsection and a table against
+  B for the IOPs of the deep neighbours, the turbidity factor per pixel and the factor of the
+  optically deep water (PRISMA 06-02 x k_d: 0.78 % false bottoms, depth within 0.09 m of B, the
+  shallowest stations 0.4-0.5 m too shallow).
+- **Meeting deck (2026-12-13):** `presentation/actium_meeting_2026-12.pptx` (20 slides, built by
+  `presentation/make_presentation_meeting.py`, helpers in `presentation/deck_tools.py`) for the
+  partners' meeting: results to date, open problems, options and questions. The S2 figure
+  without a hyperspectral scene is `scripts/roadmap_2026-12/make_figures.py s2_no_hyper`.
 
 ## Goal
 
@@ -125,7 +133,8 @@ Answer three questions of the ACTIUM article and of the operational chain:
 | Hyperspectral fusion study | `notebook/actium/actium_fusion_hyper.ipynb` | whole gulf run (20 Nov); joint fit B rerun on hGRS 2.1.0 by `rerun_hgrs_v210.py` (5 Dec) |
 | Sentinel-2 replication | `notebook/actium/actium_fusion_s2.ipynb` | whole gulf run (20 Nov) with the hyperspectral IOPs (B.0 done); rerun with the offset per date and the IOPs of joint fit B by `rerun_s2_offset.py` (9-10 Dec, `fusion_s2/offset_v2.1.0`) |
 | Products: depth, u, confidence, habitat (netCDF + GeoTIFF) | `data/actium/fusion/actium_fusion_*`, `data/actium/fusion_v2.1.0` | per run |
-| Case study for the docs | `docs/source/tutorials/actium.rst`, figures by `presentation/make_figures_docs.py` | on Read the Docs (0.6.1; S2 rerun in 0.6.2) |
+| Meeting deck, December 2026 | `presentation/make_presentation_meeting.py` -> `actium_meeting_2026-12.pptx` (not in git) | built 13 Dec |
+| Case study for the docs | `docs/source/tutorials/actium.rst`, figures by `presentation/make_figures_docs.py` | on Read the Docs (0.6.1; S2 rerun in 0.6.2; S2 dates without hyperspectral in 0.6.3) |
 
 ## Phases
 
