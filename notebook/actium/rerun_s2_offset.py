@@ -48,6 +48,10 @@ offset, and their fixed IOPs came from the hyperspectral fusion on hGRS 2.0
      the 06-11 IOPs per pixel (does k drift from 1 where the IOPs are right?), PRISMA 06-02 per pixel
      (another date, 4-19 days from the S2 dates), and that one without k. Also: chl and ag440 of the
      deep neighbours, bbp550 free (a turbidity of the particles only, fitted).
+   - deep-water factor: k of the pixels that the fit with k calls optically deep (where k is determined),
+     among the clearly deep water or all of them (no bathymetry), spread to the other pixels like the
+     deep-neighbour IOPs (NB_SCALES), times the partition of the pixel (06-11, PRISMA 06-02; the 06-11 deep
+     neighbours with the clearly deep water only).
 5. Against joint fit B (reference, `joint_best` 'low'): depth MdAD, same
    deep/shallow class, false bottoms of the clearly deep water, habitat kappa,
    stations; black and bright bottoms; the 20 November runs scored the same way.
@@ -248,23 +252,26 @@ def main():
     from scipy.ndimage import gaussian_filter
     px = float(abs(grid.x[1] - grid.x[0]))
 
+    def spread(lg, s2, mask):
+        '''log10 values and variances of the `mask` pixels spread by a normalized Gaussian average (NB_SCALES)'''
+        m = mask & np.isfinite(lg) & np.isfinite(s2)
+        v, sd = np.full(lg.shape, np.nan), np.full(lg.shape, np.nan)
+        for L in NB_SCALES:
+            g = lambda a: gaussian_filter(np.where(m, a, 0.), L / px, mode='constant')  # noqa: E731
+            w = g(np.ones_like(lg))
+            ok = np.isnan(v) & (w >= NB_MIN_WEIGHT)
+            w = np.maximum(w, 1e-12)
+            mu = g(lg) / w
+            var = np.clip(g(lg ** 2) / w - mu ** 2, 0., None)
+            v[ok], sd[ok] = mu[ok], np.sqrt(var + g(s2) / w)[ok]
+        rest = np.isnan(v)
+        v[rest], sd[rest] = np.median(lg[m]), np.sqrt(np.var(lg[m]) + np.median(s2[m]))
+        return v, sd
+
     def neighbours(iops, iops_sd, mask):
         out, out_sd = {}, {}
         for n in IOPS:
-            lg = np.log10(np.asarray(iops[n], dtype=float))
-            s2 = np.asarray(iops_sd[n], dtype=float) ** 2
-            m = mask & np.isfinite(lg) & np.isfinite(s2)
-            v, sd = np.full(lg.shape, np.nan), np.full(lg.shape, np.nan)
-            for L in NB_SCALES:
-                g = lambda a: gaussian_filter(np.where(m, a, 0.), L / px, mode='constant')  # noqa: E731
-                w = g(np.ones_like(lg))
-                ok = np.isnan(v) & (w >= NB_MIN_WEIGHT)
-                w = np.maximum(w, 1e-12)
-                mu = g(lg) / w
-                var = np.clip(g(lg ** 2) / w - mu ** 2, 0., None)
-                v[ok], sd[ok] = mu[ok], np.sqrt(var + g(s2) / w)[ok]
-            rest = np.isnan(v)
-            v[rest], sd[rest] = np.median(lg[m]), np.sqrt(np.var(lg[m]) + np.median(s2[m]))
+            v, sd = spread(np.log10(np.asarray(iops[n], dtype=float)), np.asarray(iops_sd[n], dtype=float) ** 2, mask)
             out[n] = xr.DataArray(10 ** v, coords={'y': grid.y, 'x': grid.x}, dims=('y', 'x'))
             out_sd[n] = xr.DataArray(sd, coords={'y': grid.y, 'x': grid.x}, dims=('y', 'x'))
         return out, out_sd
@@ -330,7 +337,7 @@ def main():
             'at a grid edge {:.1f} % of the pixels; log10 sd median {:.2f}'.format(
                 tag, np.nanmedian(lk), np.nanmedian(lk[SHB]), np.nanmedian(lk[CLEAR]), 100 * edge.sum() / ok.sum(),
                 np.nanmedian(lk_sd)))
-        return out, out_sd, LK
+        return out, out_sd, LK, sd_k
 
     ref0 = at.joint_best(B)
     SHB = (ref0.confidence >= 2).values
@@ -343,11 +350,31 @@ def main():
                                                           iops_sd=TFP['PRISMA 06-02 IOPs'][1][1]))
     TF = {}
     for k, (tag, (iops, sd)) in TFP.items():
-        iops_k, sd_k, LK = turbidity(tag, iops, sd)
+        iops_k, sd_k, LK, LKSD = turbidity(tag, iops, sd)
         TF[k + ' x k'] = iops_k
-        R['fused median, {} x turbidity factor'.format(k)] = cached(
+        o = R['fused median, {} x turbidity factor'.format(k)] = cached(
             'retrieval_s2_fused_tf_{}.nc'.format(tag), lambda: single(fused, False, iops=iops_k, iops_sd=sd_k)
             .assign(log10_k=LK.astype('float32')))
+        # deep-water factor: k kept where the fit with k calls the water optically deep (k determined there),
+        # among the clearly deep water (bathymetry) or not, spread to the other pixels like the deep-neighbour
+        # IOPs; the partition of the pixel times that k, log10 sd of the spread k added in quadrature
+        od = (o.optically_deep == 1).values & (o.chi2_deep < NB_CHI2_MAX).values
+        for mk, mask in (('clear', CLEAR & od), ('od', od)):
+            if tag == 'nb0611' and mk == 'od':
+                continue
+            v, vsd = spread(LK.values, LKSD.values ** 2, mask)
+            kd = xr.DataArray(v, coords={'y': grid.y, 'x': grid.x}, dims=('y', 'x'))
+            kd_sd = xr.DataArray(vsd, coords={'y': grid.y, 'x': grid.x}, dims=('y', 'x'))
+            iops_d = {n: iops[n] * 10 ** kd for n in IOPS}
+            sd_d = {n: np.sqrt(sd[n] ** 2 + kd_sd ** 2) for n in IOPS}
+            name = '{} x k of the {} deep water'.format(k, 'clearly' if mk == 'clear' else 'optically')
+            log('{}: {} source px; spread log10 k median: shallow medium-high of B {:.2f}, clearly deep {:.2f}; '
+                'log10 sd median {:.2f}'.format(name, int(mask.sum()), np.nanmedian(v[SHB]), np.nanmedian(v[CLEAR]),
+                                                np.nanmedian(vsd[SHB])))
+            TF[name] = iops_d
+            R['fused median, ' + name] = cached(
+                'retrieval_s2_fused_tfd_{}_{}.nc'.format(tag, mk), lambda: single(fused, False, iops=iops_d, iops_sd=sd_d)
+                .assign(log10_k=kd.astype('float32')))
     # particles only: chl and ag440 of the deep neighbours, bbp550 free
     nbi, nbs = NB['06-11 IOPs of the clearly deep neighbours'][1]
     R['fused median, 06-11 chl, ag440 of the clearly deep neighbours, bbp550 free'] = cached(
