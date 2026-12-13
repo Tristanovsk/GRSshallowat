@@ -6,6 +6,18 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-13
+
+Documentation release: no change in the package.
+
+### Documentation
+- ACTIUM case study (`tutorials/actium`): new subsection *Dates without a hyperspectral scene*
+  (Sentinel-2 runs of 12-13 December): IOPs of the deep water interpolated into the shallows, the
+  IOPs of another date times a turbidity factor per pixel, and that factor fitted over the
+  optically deep water and spread to the shallows (right maps with the IOPs of another date, no
+  bathymetry needed; the shallowest stations 0.4-0.5 m too shallow); table against joint fit B.
+  Open points and reproducing updated.
+
 ## [0.6.2] - 2026-12-12
 
 Documentation release: no change in the package.
