@@ -52,6 +52,10 @@ offset, and their fixed IOPs came from the hyperspectral fusion on hGRS 2.0
      among the clearly deep water or all of them (no bathymetry), spread to the other pixels like the
      deep-neighbour IOPs (NB_SCALES), times the partition of the pixel (06-11, PRISMA 06-02; the 06-11 deep
      neighbours with the clearly deep water only).
+   - habitat turbidity: bbp550 of these IOPs times one factor per habitat class (bare, sparse, dense seagrass)
+     and depth bin of joint fit B (habitat and depth known independently of the S2 fit), profiled on
+     HF_GRID over the summed cost of each group, then a final fit (PRISMA 06-02 and the 06-11 deep
+     neighbours, each with its k_d).
 5. Against joint fit B (reference, `joint_best` 'low'): depth MdAD, same
    deep/shallow class, false bottoms of the clearly deep water, habitat kappa,
    stations; black and bright bottoms; the 20 November runs scored the same way.
@@ -92,6 +96,8 @@ NB_SCALES = (2000., 8000.)   # m, Gaussian sd of the deep-neighbour interpolatio
 NB_MIN_WEIGHT = 0.02         # share of the kernel on neighbour pixels to accept a scale
 NB_CHI2_MAX = 3.             # optically deep neighbours of the free fit: chi2_deep below
 TF_GRID = np.arange(-0.5, 1.26, 0.25)   # log10 of the turbidity factor, profiled
+HF_GRID = np.arange(-1., 1.01, 0.25)    # log10 of the factor on bbp550 per habitat class and depth, profiled
+HF_MIN_PX = 200                         # pixels of a habitat group to fit its factor
 EXPECTED_DATES = {'06-06 S2B', '06-13 S2A', '06-21 S2C'}   # dates of the 20 November joint fit
 enc = lambda ds: {v: {'dtype': 'float32', 'zlib': True} if ds[v].dtype.kind == 'f' else {'zlib': True}  # noqa: E731
                  for v in ds.data_vars}
@@ -348,7 +354,7 @@ def main():
     R['fused median, PRISMA 06-02 IOPs'] = cached(
         'retrieval_s2_fused_P0602iops.nc', lambda: single(fused, False, iops=TFP['PRISMA 06-02 IOPs'][1][0],
                                                           iops_sd=TFP['PRISMA 06-02 IOPs'][1][1]))
-    TF = {}
+    TF, TFD = {}, {}
     for k, (tag, (iops, sd)) in TFP.items():
         iops_k, sd_k, LK, LKSD = turbidity(tag, iops, sd)
         TF[k + ' x k'] = iops_k
@@ -372,9 +378,61 @@ def main():
                 'log10 sd median {:.2f}'.format(name, int(mask.sum()), np.nanmedian(v[SHB]), np.nanmedian(v[CLEAR]),
                                                 np.nanmedian(vsd[SHB])))
             TF[name] = iops_d
+            TFD[(tag, mk)] = (name, iops_d, sd_d)
             R['fused median, ' + name] = cached(
                 'retrieval_s2_fused_tfd_{}_{}.nc'.format(tag, mk), lambda: single(fused, False, iops=iops_d, iops_sd=sd_d)
                 .assign(log10_k=kd.astype('float32')))
+    # habitat turbidity: bbp550 of the IOPs x k_d times one factor per habitat class (bare, sparse, dense seagrass)
+    # and depth bin (0-1, 1-2, > 2 m) of joint fit B, the habitat and depth known independently of the S2 fit;
+    # other pixels (optically deep, low confidence, macroalgae) factor 1. The factor of a group is profiled on
+    # HF_GRID: cost of the retained model summed over the pixels of the group (all fitted at each grid value),
+    # parabola at the minimum; then a final fit.
+    HAB = ft.habitat(B).values
+    HB = ref0.depth.where(ref0.confidence >= 2).values
+    groups = {}
+    for c, cn in ((1, 'bare'), (2, 'sparse'), (3, 'dense')):
+        for b, (lo, hi) in enumerate(((0., 1.), (1., 2.), (2., 99.))):
+            groups['{} {:g}-{:g} m'.format(cn, lo, hi) if hi < 99 else '{} > {:g} m'.format(cn, lo)] = \
+                (HAB == c) & (HB >= lo) & (HB < hi)
+    (OUT / 'hab').mkdir(exist_ok=True)
+    for (tag, mk) in (('P0602', 'od'), ('nb0611', 'clear')):
+        name, iops_d, sd_d = TFD[(tag, mk)]
+        cost = []
+        for lf in HF_GRID:
+            o = cached('hab/retrieval_s2_fused_hab_{}_{}_{:+.2f}.nc'.format(tag, mk, lf), lambda: single(
+                fused, False, iops={**iops_d, 'bbp550': iops_d['bbp550'] * 10 ** lf}, iops_sd=sd_d))
+            c_sh = o.chi2.values * np.maximum(nb - n_sh, 1) + 2 * n_sh
+            cost.append(np.fmin(c_sh, o.chi2_deep.values * nb))
+            del o
+        cost = np.array(cost)
+        allok = np.isfinite(cost).all(0)
+        LF = np.zeros(HAB.shape)
+        rows = {}
+        h = HF_GRID[1] - HF_GRID[0]
+        for g, m in groups.items():
+            m = m & allok
+            if m.sum() < HF_MIN_PX:
+                continue
+            C = cost[:, m].sum(1)
+            i = int(np.argmin(C))
+            if 0 < i < len(HF_GRID) - 1:
+                a = (C[i - 1] - 2 * C[i] + C[i + 1]) / (2 * h ** 2)
+                lf = HF_GRID[i] + (C[i - 1] - C[i + 1]) / (4 * a * h) if a > 0 else HF_GRID[i]
+            else:
+                lf = HF_GRID[i]
+            LF[m] = lf
+            rows[g] = {'px': int(m.sum()), 'log10 f': round(float(lf), 3), 'at edge': not 0 < i < len(HF_GRID) - 1,
+                       **{'{:+.2f}'.format(v): round(float((C[j] - C.min()) / m.sum()), 3)
+                          for j, v in enumerate(HF_GRID)}}
+        log('habitat turbidity, {}: log10 factor on bbp550 per group and cost curve (summed cost minus its minimum, '
+            'per pixel):\n{}'.format(name, pd.DataFrame(rows).T.to_string()))
+        LFa = xr.DataArray(LF, coords={'y': grid.y, 'x': grid.x}, dims=('y', 'x'))
+        iops_h = {**iops_d, 'bbp550': iops_d['bbp550'] * 10 ** LFa}
+        TF[name + ', habitat factor on bbp550'] = iops_h
+        R['fused median, {}, habitat factor on bbp550'.format(name)] = cached(
+            'retrieval_s2_fused_hab_{}_{}.nc'.format(tag, mk), lambda: single(fused, False, iops=iops_h, iops_sd=sd_d)
+            .assign(log10_f_habitat=LFa.astype('float32')))
+
     # particles only: chl and ag440 of the deep neighbours, bbp550 free
     nbi, nbs = NB['06-11 IOPs of the clearly deep neighbours'][1]
     R['fused median, 06-11 chl, ag440 of the clearly deep neighbours, bbp550 free'] = cached(
