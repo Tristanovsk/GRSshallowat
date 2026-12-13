@@ -1,12 +1,12 @@
 # Roadmap (draft): GRSshallowat on GRS / hGRS L2A images
 
-*The roadmap 2027 (status of 0.6.2, package family, provenance and release sets, schedule, decisions) is on Overleaf (project 6b187f65472be9f16246cb89; clone in `reports/roadmap_2026-12`, figures `scripts/roadmap_2026-12/make_figures.py`, sync `scripts/roadmap_2026-12/sync.sh`).*
+*The roadmap 2027 (status of 0.6.3, package family, provenance and release sets, schedule, decisions) is on Overleaf (project 6b187f65472be9f16246cb89; clone in `reports/roadmap_2026-12`, figures `scripts/roadmap_2026-12/make_figures.py`, sync `scripts/roadmap_2026-12/sync.sh`).*
 
-*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter); status of 0.6.1 2026-12-09 and of 0.6.2 2026-12-12 (section 0); deep-neighbour IOPs for S2 2026-12-12 and turbidity factor and deep-water factor 2026-12-13 (section 3ter).*
+*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter); status of 0.6.1 2026-12-09, of 0.6.2 2026-12-12 and of 0.6.3 2026-12-13 (section 0); deep-neighbour IOPs for S2 2026-12-12 and turbidity factor and deep-water factor 2026-12-13 (section 3ter).*
 
-## 0. Status and next steps (2026-11-22; updated for 0.6.1 on 2026-12-09 and 0.6.2 on 2026-12-12)
+## 0. Status and next steps (2026-11-22; updated for 0.6.1 on 2026-12-09, 0.6.2 on 2026-12-12 and 0.6.3 on 2026-12-13)
 
-**Status of 0.6.2 (2026-12-12).**
+**Status of 0.6.3 (2026-12-13).**
 - **0.6.0 (2026-12-08):**
   - default `poly2_fd`;
   - flat Rrs offset with a prior;
@@ -24,6 +24,10 @@
 - **0.6.2 (2026-12-12), documentation only:** the S2 rerun with the IOPs of joint fit B in the ACTIUM case study
   (figure `actium_fig/s2_iops.png`, table against B): IOPs of the closest date, not their mean; no offset or gain
   needed (false bottoms 0.17 % with black bottoms read as deep, station MdAE 0.11 m).
+- **0.6.3 (2026-12-13), documentation only:** the S2 dates without a hyperspectral scene in the ACTIUM case
+  study (subsection and table against B): IOPs of the deep water interpolated, the IOPs of another date times a
+  turbidity factor per pixel, and that factor fitted over the optically deep water and spread (right maps with
+  the IOPs of another date, no bathymetry; the shallowest stations 0.4-0.5 m too shallow).
 - **S2 rerun (2026-12-09/10, section 3ter):** with an offset per date and the IOPs of joint fit B,
   the S2 depth matches B within 0.06-0.08 m (bias +0.21 -> -0.04 m). The offset changes little. With the IOPs of one
   date (EnMAP 06-11) the false bottoms of the clearly deep water fall to 6 %, all black (0.01 % read as deep);
@@ -64,7 +68,7 @@ aqua3cs; section 3bis). The ACTIUM fusion study has its own plan:
 | WP3 habitats | Akaike-weight bottom probability, habitat classes and kappa (notebooks) | Site libraries (Thau 2020, ACTIUM 2026) in `load_bottom`; third end-member; photo-quadrat labels |
 | WP4 water quality | — | `optically_shallow` flag in GRSl2bgen |
 | WP5 validation | ACTIUM: 8/10 stations within 2u (EnMAP + PRISMA); S2 with fixed IOPs within 0.12-0.13 m of the hyperspectral depth; Thau TriOS IOPs | Rerun on hGRS 2.1.0 / GRS 3.1.1 inputs; ACTIUM Optosky Rrs processed by aqua3cs (22 Nov, `/data/insitu/actium/field_trip/Rrs/optosky/aqua3cs/`, band Rrs for S2A/S2B/EnMAP with uncertainty 6-9 %): with a shallow-water term in the 3C fit (depth from the station sheet, Moreton Bay sand + seagrass), 4 shallow stations pass its validation mask (AW2, AW5, KE6, KE7; 3C/field 0.92/0.96/0.91 at 443/560/665 nm), 7 of 13 shallow spectra with the Chl-dependent a*phy of Bricaud et al. (1998) and Chl >= 0.05 (the lower bound alone changes nothing: Chl is unconstrained over the bright bottom); Optosky IDs matched by time where the GPS fix repeats (ID12 = DW1, ID13 = unnamed 4.2 m sand station, ID14 = KE7, ID5 = AW3; ID10, 20, 24 without station); TS/SL depths taken from the gulf best estimate and fitted within ±u by aqua3cs (TS 0.26-0.98 m from the Optosky spectra vs 0.56-0.73 ± 0.3-0.5 m from EnMAP + PRISMA: consistent; fit RMS 12-17 % → 2-6 % in the lagoon); TriOS (Thau) still to do |
-| WP6 operations | ACTIUM case study in the docs (0.6.1; S2 rerun in 0.6.2) | GRSl2bgen module, L3 composites, S2 archive 2016-2025 |
+| WP6 operations | ACTIUM case study in the docs (0.6.1; S2 rerun in 0.6.2, S2 dates without hyperspectral in 0.6.3) | GRSl2bgen module, L3 composites, S2 archive 2016-2025 |
 
 **Next steps, in order** (the first four started 2026-11-22):
 
@@ -353,7 +357,7 @@ synthetic tests of WP1.
    - open GeoTIFF / netCDF maps for the ACTIUM deliverables.
 3. Documentation:
    - a GRSshallowat tutorial "From L2A to bathymetry and habitats": an EnMAP
-     ACTIUM scene, then S2 (the ACTIUM case study of 0.6.1 and 0.6.2 shows the
+     ACTIUM scene, then S2 (the ACTIUM case study of 0.6.1 to 0.6.3 shows the
      results and the workflow; the runnable tutorial is still to do);
    - a notebook validating on the ACTIUM stations.
 
