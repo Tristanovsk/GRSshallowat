@@ -2,7 +2,7 @@
 
 *The roadmap 2027 (status of 0.6.2, package family, provenance and release sets, schedule, decisions) is on Overleaf (project 6b187f65472be9f16246cb89; clone in `reports/roadmap_2026-12`, figures `scripts/roadmap_2026-12/make_figures.py`, sync `scripts/roadmap_2026-12/sync.sh`).*
 
-*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter); status of 0.6.1 2026-12-09 and of 0.6.2 2026-12-12 (section 0); deep-neighbour IOPs for S2 2026-12-12 and turbidity factor 2026-12-13 (section 3ter).*
+*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter); status of 0.6.1 2026-12-09 and of 0.6.2 2026-12-12 (section 0); deep-neighbour IOPs for S2 2026-12-12 and turbidity factor and deep-water factor 2026-12-13 (section 3ter).*
 
 ## 0. Status and next steps (2026-11-22; updated for 0.6.1 on 2026-12-09 and 0.6.2 on 2026-12-12)
 
@@ -40,6 +40,12 @@
   kappa 0.26 -> 0.56, stations 0.36 -> 0.27 m). Over the shallows k is not constrained by the 5 bands (it goes
   to the lower edge, log10 -0.5, even with the right IOPs) and does not correct the flats: with the deep-neighbour
   IOPs the bias stays +0.14 m, stations 0.23 m. Next: k from the optically deep water, spread to the shallows.
+- **Deep-water factor for S2 (2026-12-13, section 3ter):** k fitted where the water is optically deep and spread
+  to the shallows works for the maps, without bathymetry: with the IOPs of another date (PRISMA 06-02) the IOPs
+  over the shallows come within 0.03-0.09 log10 of 06-11 (ag440, bbp550), bias -0.03 m, MdAD 0.09 m, 96 % same
+  class, 0.8 % false bottoms (30 % without k). The stations get worse (0.48 m, 5 stations, against 0.27 m with k
+  per pixel): the shallowest (0.7-0.9 m) come out 0.4-0.5 m too shallow. The turbid flats are not corrected
+  (k about 1 there). Proposed for the S2 dates without a hyperspectral scene; next: the time series.
 - **invRrs:** it stays private, without a Read the Docs project, while its article is under review. Only the
   article version will be published if it is accepted.
 - **This table:** it gives the state of 2026-11-22. Items done since are marked *done* with their date or
@@ -54,7 +60,7 @@ aqua3cs; section 3bis). The ACTIUM fusion study has its own plan:
 | --- | --- | --- |
 | WP0 inputs | EnMAP FWHM and angles from METADATA.XML; hGRS ≥ 1.2 water/cloud masks, `hgrs_version` checked across dates; ACTIUM reprocessed with hGRS e186d8d (17 Nov) | Reprocessing with hGRS **2.1.0** (*done 2026-12-05*: all three scenes; EnMAP 10 June within 1.1 % of e186d8d) and S2 with GRS ≥ **3.1.1** (glint fix); PRISMA angle reader; measured Rrs uncertainty per band (WP0.3) |
 | WP1 image engine | `PixelInversion`, `invert_image` (geometry bins, forkserver workers), compiled LM solver (~20× scipy), Jacobian uncertainties scaled by max(χ²ν, 1), optically-deep test, bitmask flags, Gaussian band integration (irradiance-weighted option) | **Tabulated SRFs** (S2, Landsat) and GRS L2A reader in the package (*done, 0.6.0*); dask/`CompactGrid` interface for GRSl2bgen |
-| WP2 strategy | Multi-date joint fit (`invert_image_multi`, `weak_date`, tide per date); per-scene offset with prior; fixed IOPs with propagated uncertainty; NAP option; `poly2_fd` default; B98 a*phy; invRrs model error in σ | IOPs for the S2 dates without hyperspectral (deep neighbours tested 2026-12-12, not sufficient; turbidity factor per pixel 2026-12-13: removes the false bottoms, not the bias over the flats; next: factor from the deep water spread to the shallows); hierarchical time windows (bottom per season); multi-start on IOPs and fractions; Raman |
+| WP2 strategy | Multi-date joint fit (`invert_image_multi`, `weak_date`, tide per date); per-scene offset with prior; fixed IOPs with propagated uncertainty; NAP option; `poly2_fd` default; B98 a*phy; invRrs model error in σ | IOPs for the S2 dates without hyperspectral (deep neighbours tested 2026-12-12, not sufficient; turbidity factor per pixel 2026-12-13: removes the false bottoms, not the bias over the flats; factor of the deep water spread to the shallows 2026-12-13: maps right with another date, stations 0.48 m; next: time series with it); hierarchical time windows (bottom per season); multi-start on IOPs and fractions; Raman |
 | WP3 habitats | Akaike-weight bottom probability, habitat classes and kappa (notebooks) | Site libraries (Thau 2020, ACTIUM 2026) in `load_bottom`; third end-member; photo-quadrat labels |
 | WP4 water quality | — | `optically_shallow` flag in GRSl2bgen |
 | WP5 validation | ACTIUM: 8/10 stations within 2u (EnMAP + PRISMA); S2 with fixed IOPs within 0.12-0.13 m of the hyperspectral depth; Thau TriOS IOPs | Rerun on hGRS 2.1.0 / GRS 3.1.1 inputs; ACTIUM Optosky Rrs processed by aqua3cs (22 Nov, `/data/insitu/actium/field_trip/Rrs/optosky/aqua3cs/`, band Rrs for S2A/S2B/EnMAP with uncertainty 6-9 %): with a shallow-water term in the 3C fit (depth from the station sheet, Moreton Bay sand + seagrass), 4 shallow stations pass its validation mask (AW2, AW5, KE6, KE7; 3C/field 0.92/0.96/0.91 at 443/560/665 nm), 7 of 13 shallow spectra with the Chl-dependent a*phy of Bricaud et al. (1998) and Chl >= 0.05 (the lower bound alone changes nothing: Chl is unconstrained over the bright bottom); Optosky IDs matched by time where the GPS fix repeats (ID12 = DW1, ID13 = unnamed 4.2 m sand station, ID14 = KE7, ID5 = AW3; ID10, 20, 24 without station); TS/SL depths taken from the gulf best estimate and fitted within ±u by aqua3cs (TS 0.26-0.98 m from the Optosky spectra vs 0.56-0.73 ± 0.3-0.5 m from EnMAP + PRISMA: consistent; fit RMS 12-17 % → 2-6 % in the lagoon); TriOS (Thau) still to do |
@@ -996,7 +1002,9 @@ with an offset per date and the 2.1.0 hyperspectral IOPs (next steps).
   - ~~IOPs from the optically deep neighbours of each date~~ (done 2026-12-12, below: not a substitute for
     the IOPs of a hyperspectral date);
   - ~~turbidity factor on the IOPs of a hyperspectral date~~ (done 2026-12-13, below: removes the false
-    bottoms, not the bias over the flats).
+    bottoms, not the bias over the flats);
+  - ~~factor of the deep water spread to the shallows~~ (done 2026-12-13, below: maps right with the IOPs of
+    another date, stations worse).
 
 **Gain instead of the offset on S2 (2026-12-10).**
 - **Setup:**
@@ -1136,7 +1144,56 @@ other columns with them kept `'low'`.)
   date, not for the depth over water that differs from the deep gulf.
 - **Next (proposed):** k fitted only where the water is optically deep (well determined there) and spread to the
   shallows like the deep-neighbour IOPs, or a lower bound (k >= 1) next to the flats; the turbid water that only
-  exists over the flats still needs a hyperspectral date (or OLCI).
+  exists over the flats still needs a hyperspectral date (or OLCI). *First option tested 2026-12-13 (below).*
+
+**Deep-water factor for S2 (2026-12-13).**
+- **Question:** k is determined over the optically deep water only: spread from there, does it give the IOPs of
+  the shallows on the S2 dates?
+- **Setup:**
+  - `rerun_s2_offset.py`, pin 06e3ebc (package code of 0.6.2), invRrs v1.6.0; the profiles of k of the run above
+    (cached in `tf/`); products `retrieval_s2_fused_tfd_*.nc` (with the spread `log10_k`), log in `run.log`;
+  - source pixels: those optically deep (chi2_deep < 3) in the fit with k per pixel, among the clearly deep
+    water (EMODnet) or all of them (no bathymetry: 265 000-356 000 px against 73 000-84 000);
+  - log10 k of the source pixels spread by the normalized Gaussian average of the deep-neighbour IOPs (2 then
+    8 km), log10 sd = sqrt(local variance + mean sd^2) added in quadrature to that of the IOPs; then the
+    partition of the pixel times that k, fixed (no offset, no gain);
+  - partitions: the 06-11 IOPs at each pixel, PRISMA 06-02 at each pixel, the 06-11 IOPs of the clearly deep
+    neighbours (clearly deep water only).
+
+| fused median, no offset, no gain | false bottoms (%) | MdAD vs B (m), bias | same deep/shallow (%) | shallow (km2) | stations: MdAE (m), within 2u | kappa |
+|---|---|---|---|---|---|---|
+| EnMAP 06-11 IOPs at each pixel (reference run) | 5.3 / 0.17 | 0.06, -0.04 | 93 | 108 | 0.11, 7 | 0.60 |
+| EnMAP 06-11 x k of the clearly deep water | 0.56 / 0.25 | 0.06, -0.03 | 95 | 106 | 0.25, 6 | 0.62 |
+| EnMAP 06-11 x k of the optically deep water | 0.70 / 0.16 | 0.06, -0.03 | 95 | 99 | 0.15, 7 | 0.57 |
+| PRISMA 06-02 IOPs at each pixel | 30 / 30 | 0.09, +0.03 | 65 | 224 | 0.36, 5 | 0.26 |
+| PRISMA 06-02 x k per pixel | 1.0 / 1.0 | 0.13, +0.06 | 95 | 104 | 0.27, 6 | 0.56 |
+| PRISMA 06-02 x k of the clearly deep water | 0.87 / 0.86 | 0.11, -0.05 | 95 | 106 | 0.52, 5 | 0.47 |
+| PRISMA 06-02 x k of the optically deep water | 0.79 / 0.78 | 0.09, -0.03 | 96 | 105 | 0.48, 5 | 0.50 |
+| 06-11 IOPs of the clearly deep neighbours x k of the clearly deep water | 0.47 / 0.13 | 0.21, +0.13 | 83 | 171 | 0.22, 7 | 0.45 |
+
+(As above: false bottoms with the black and bright bottoms kept `'low'` / read as deep, other columns `'low'`.)
+
+- **Spread from the deep water, k gives the right turbidity to another date.** With PRISMA 06-02, the spread
+  log10 k is +0.21 over the medium-high shallow water of B (+0.28 over the clearly deep water), where k per pixel
+  went to the lower edge (-0.50): ag440 and bbp550 over the shallows within +0.09 / +0.02 log10 of 06-11 (-0.55 /
+  -0.63 with k per pixel). The map follows B: bias -0.03 m, MdAD 0.09 m, 96 % same class, 105 km2 shallow, 0.8 %
+  false bottoms (30 % without k), kappa 0.50.
+- **No bathymetry needed:** the optically deep pixels of the fit with k (flats included) give the same k as the
+  clearly deep water (+0.19 against +0.21 over the shallows) and equal or better scores.
+- **With the right partition it costs little:** 06-11 x k of the optically deep water, MdAD 0.06 m, stations
+  0.15 m (0.11 m without k), false bottoms 0.70 / 0.16 % (5.3 / 0.17 %).
+- **The stations get worse with another date:** 0.48-0.52 m over 5 stations, against 0.27 m with k per pixel
+  and 0.36 m without k. The shallowest stations (AW4, KE6, KE7, 0.7-0.9 m) come out 0.4-0.5 m too shallow (within
+  0.15 m with 06-11): scaled up, the 06-02 partition (chl +0.9 log10 over the shallows against 06-11) attenuates
+  too much over the shallowest bottoms. The flats differ from the deep water in partition, not only in turbidity.
+- **The turbid flats are not corrected:** with the deep-neighbour IOPs k is about 1 over the shallows (-0.07):
+  bias +0.13 m, stations 0.22 m, as without k.
+- **Hence (proposed):** for the S2 dates without a hyperspectral scene, the partition of the closest
+  hyperspectral date times the k of the optically deep water, spread (no bathymetry): right maps and deep/shallow
+  split, <1 % false bottoms; the station error of the shallowest bottoms (about 0.5 m) is the cost of the
+  partition change, to be checked over more dates.
+- **Next:** the S2 time series with this configuration, scored on the dates that have a hyperspectral scene
+  (partition from another date); the chl/CDOM partition from OLCI on the same day for the shallowest bottoms.
 
 **Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
 `forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on

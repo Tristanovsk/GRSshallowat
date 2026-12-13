@@ -1,6 +1,6 @@
 # Roadmap (proposal): multi-sensor fusion study, ACTIUM
 
-*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12, turbidity factor 2026-12-13. Details the WP2/WP3/WP5
+*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12, turbidity factor and deep-water factor 2026-12-13. Details the WP2/WP3/WP5
 items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
 
 ## Status (2026-12-12, GRSshallowat 0.6.2)
@@ -75,10 +75,22 @@ items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
     - bbp550 free with chl and ag440 of the deep neighbours: no better (stations 0.28 m, 3-12 %
       false bottoms).
 
-  Next: S2 still finds less shallow water than B; for the dates without a hyperspectral scene,
-  k fitted over the optically deep water only and spread to the shallows (or bounded, k >= 1,
-  next to the flats) on the partition of the closest hyperspectral date, or the partition from
-  OLCI on the same day.
+  - Deep-water factor (2026-12-13): k kept where the fit with k calls the water optically deep
+    (where it is determined), spread to the shallows like the deep-neighbour IOPs, times the
+    partition of the pixel (ROADMAP section 3ter):
+    - with another date (PRISMA 06-02) the maps follow B: spread log10 k +0.21 over the
+      shallows, ag440 and bbp550 there within 0.1 log10 of 06-11, bias -0.03 m, MdAD 0.09 m,
+      96 % same class, 0.8 % false bottoms (30 % without k);
+    - no bathymetry needed: the optically deep pixels of the fit give the same k;
+    - the stations get worse (0.48 m over 5, against 0.27 m with k per pixel): the shallowest
+      (0.7-0.9 m) come out 0.4-0.5 m too shallow, as the 06-02 partition scaled up attenuates
+      too much there; with the same-day partition, 0.15 m (0.11 m without k);
+    - the turbid flats are not corrected (k about 1 there with the deep-neighbour IOPs).
+
+  Next: S2 still finds less shallow water than B. Proposed for the dates without a hyperspectral
+  scene: the partition of the closest hyperspectral date times the k of the optically deep water,
+  spread; then the S2 time series, scored on the dates with a hyperspectral scene, and the
+  partition from OLCI on the same day for the shallowest bottoms.
 - **Phase D: mostly done in 0.6.0.** That release added:
   - the `fusion` module, including `repeatability_sigma` for `sigma_band`;
   - `Bands.from_srf` and `load_srf`;
@@ -211,7 +223,7 @@ with the repeatability spectrum as their error budget.
    1-2 m; medium-high pixels 12 694 -> 10 685. The hyperspectral Chl-a is unconstrained over the
    shallow bottom (median log10 sd 254, capped at 1.15): the first-order propagation is only
    indicative there. Next: IOPs from the deep-water neighbours for the dates without
-   hyperspectral data (*tested 2026-12-12: not sufficient; turbidity factor 2026-12-13: removes the false bottoms, not the bias over the flats; see the status*), and the change of the water between the periods in the IOP sd.* `PixelInversion` needs more
+   hyperspectral data (*tested 2026-12-12: not sufficient; turbidity factor 2026-12-13: removes the false bottoms, not the bias over the flats; factor of the deep water spread: maps right, shallowest stations 0.4-0.5 m too shallow; see the status*), and the change of the water between the periods in the IOP sd.* `PixelInversion` needs more
    valid bands than parameters; with 3 IOPs, the depth and 2 fractions it has 6 for the 5 S2
    bands, so one date or the fused median cannot be inverted at all. Add IOPs fixed per pixel
    (from the deep-water neighbours or the multi-date fit) or tied to one parameter (turbidity,
@@ -272,7 +284,9 @@ habitat classes*):
    dates; no gain, no offset needed; S2 black bottoms read as deep over the gulf. The IOPs of
    the deep neighbours alone are not enough for the dates without a hyperspectral scene
    (2026-12-12); a turbidity factor per pixel on the IOPs of another date removes their false
-   bottoms but not the bias over the flats (2026-12-13).
+   bottoms but not the bias over the flats (2026-12-13); proposed: the partition of the closest
+   hyperspectral date times the factor of the optically deep water, spread (maps right, <1 %
+   false bottoms, stations 0.48 m; 2026-12-13).
 4. Priority of the S2 archive processing (Phase C) against the ACTIUM article schedule.
 
 ## Risks

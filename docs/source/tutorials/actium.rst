@@ -365,9 +365,75 @@ against joint fit B, with the black bottoms of Sentinel-2 read as optically deep
   160 km²): it misses the deeper bottoms.
 
 The level difference between the two L2A processors (GRS and hGRS) remains a
-question for the processors, not for the fit. The IOPs must now come from the
-optically deep neighbours of each date, so that Sentinel-2 can run without a
-hyperspectral scene.
+question for the processors, not for the fit.
+
+Dates without a hyperspectral scene (December)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Most Sentinel-2 dates have no hyperspectral scene, so their IOPs have to come
+from elsewhere. Five bands cannot fit the three IOPs together with the depth and
+the bottom, and the deep-water fit of Sentinel-2 alone puts the absorption on
+phytoplankton instead of CDOM. Three ways were tested on 12-13 December. To
+stand in for a date without its own scene, the IOPs of EnMAP 11 June were kept
+only over the deep water, or the IOPs of PRISMA 2 June (4 to 19 days from the
+Sentinel-2 dates) were used:
+
+- **IOPs of the deep water, interpolated into the shallows.** The water over the
+  flats is more turbid than in the deep gulf: the bottom comes out too deep.
+- **The IOPs of another date times one turbidity factor** :math:`k` per pixel,
+  common to the three IOPs. It removes the false bottoms, but over the shallows
+  the five bands cannot separate :math:`k` from the depth and the bottom.
+- **The same factor fitted over the optically deep water only**, where it is
+  well determined, and spread to the shallows. It needs no bathymetry: the pixels
+  that the fit calls optically deep are enough.
+
+.. list-table:: Sentinel-2 fused median against joint fit B, without the IOPs of its own day (runs of 12-13 December)
+   :header-rows: 1
+
+   * - IOPs
+     - False bottoms
+     - Depth difference, median (m)
+     - Station error, median (m)
+   * - EnMAP 11 June (same day, reference)
+     - 0.17 %
+     - 0.06
+     - 0.11
+   * - EnMAP 11 June of the deep water, interpolated
+     - 0.09 %
+     - 0.21
+     - 0.24
+   * - PRISMA 2 June
+     - 30 %
+     - 0.09
+     - 0.36
+   * - PRISMA 2 June, factor per pixel
+     - 1.0 %
+     - 0.13
+     - 0.27
+   * - PRISMA 2 June, factor of the deep water
+     - 0.78 %
+     - 0.09
+     - 0.50
+   * - EnMAP 11 June, factor of the deep water
+     - 0.16 %
+     - 0.06
+     - 0.15
+
+- **The factor of the deep water gives the maps of another date.** It raises the
+  IOPs of 2 June by a factor of about 1.6, which brings the CDOM and the
+  particles over the shallows within 0.1 in :math:`\log_{10}` of those of
+  11 June. The depth then follows B (median difference 0.09 m, 96 % of the pixels
+  in the same deep/shallow class), with fewer than 1 % false bottoms.
+- **The shallowest stations suffer.** At 0.7 to 0.9 m, three stations come out
+  0.4 to 0.5 m too shallow: over the flats, the water differs from the deep
+  water in its chlorophyll/CDOM partition, not only in its turbidity. With the
+  partition of the same day, the factor costs little (0.11 to 0.15 m).
+- **No factor fixes the turbid flats** when the IOPs themselves come from the
+  deep water.
+
+Proposed for the Sentinel-2 time series: the IOPs of the closest hyperspectral
+date times the factor of the optically deep water. The error over the shallowest
+bottoms still has to be checked over more dates.
 
 What this study shows
 ---------------------
@@ -393,8 +459,9 @@ Open points
   library: the library *Zostera* is too bright for the flat.
 - The validation of the habitats with the photo-quadrats.
 - The adjacency effect near the coast and in the lagoons.
-- The IOPs of Sentinel-2 dates without a hyperspectral scene, and the deeper
-  bottoms that Sentinel-2 misses.
+- The IOPs of Sentinel-2 dates without a hyperspectral scene over the
+  shallowest bottoms (the chlorophyll/CDOM partition of the flats), and the
+  deeper bottoms that Sentinel-2 misses.
 - The level difference between the GRS and hGRS reflectances.
 
 The plan is in the
@@ -410,7 +477,7 @@ The notebooks of ``notebook/actium`` run each step:
 - ``actium_fusion_hyper.ipynb``: fusion and joint fit;
 - ``actium_fusion_s2.ipynb``: Sentinel-2;
 - ``rerun_hgrs_v210.py``: the joint fit on hGRS 2.1.0;
-- ``rerun_s2_offset.py``: the Sentinel-2 reruns with the IOPs of joint fit B;
+- ``rerun_s2_offset.py``: the Sentinel-2 reruns with the IOPs of joint fit B, and without those of their day (deep neighbours, turbidity factor);
 - ``actium_tools.py`` and ``fusion_tools.py``: shared code.
 
 The figures of this page are made by ``notebook/actium/presentation/make_figures_docs.py``,
