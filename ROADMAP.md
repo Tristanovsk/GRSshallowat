@@ -2,7 +2,7 @@
 
 *The roadmap 2027 (status of 0.6.3, package family, provenance and release sets, schedule, decisions) is on Overleaf (project 6b187f65472be9f16246cb89; clone in `reports/roadmap_2026-12`, figures `scripts/roadmap_2026-12/make_figures.py`, sync `scripts/roadmap_2026-12/sync.sh`).*
 
-*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter); status of 0.6.1 2026-12-09, of 0.6.2 2026-12-12 and of 0.6.3 2026-12-13 (section 0); deep-neighbour IOPs for S2 2026-12-12 and turbidity factor and deep-water factor 2026-12-13 (section 3ter).*
+*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter); status of 0.6.1 2026-12-09, of 0.6.2 2026-12-12 and of 0.6.3 2026-12-13 (section 0); deep-neighbour IOPs for S2 2026-12-12, turbidity factor and deep-water factor 2026-12-13 and habitat turbidity 2026-12-14 (section 3ter).*
 
 ## 0. Status and next steps (2026-11-22; updated for 0.6.1 on 2026-12-09, 0.6.2 on 2026-12-12 and 0.6.3 on 2026-12-13)
 
@@ -50,6 +50,13 @@
   class, 0.8 % false bottoms (30 % without k). The stations get worse (0.48 m, 5 stations, against 0.27 m with k
   per pixel): the shallowest (0.7-0.9 m) come out 0.4-0.5 m too shallow. The turbid flats are not corrected
   (k about 1 there). Proposed for the S2 dates without a hyperspectral scene; next: the time series.
+- **Habitat turbidity for S2 (2026-12-14, section 3ter):** a weak signal. One factor on bbp550 per habitat
+  class (bare, sparse, dense seagrass) and depth bin of joint fit B, on top of k_d, fitted per group over the
+  whole image (determined, unlike k per pixel). With PRISMA 06-02 x k_d no habitat difference (log10 f -0.09
+  to +0.18), stations 0.48 -> 0.42 m. With the deep-neighbour IOPs the turbid flats get more bbp over bare and
+  sparse sediment (x1.7) than over dense seagrass (x1.1), the expected direction: bias +0.13 -> +0.09 m, MdAD
+  0.21 -> 0.17 m, stations unchanged (0.22 m); the cost curves are shallow at 0-1 m. Habitat and depth not yet
+  separated (depth-only control); a habitat factor needs in situ calibration (SPM, turbidity per habitat).
 - **invRrs:** it stays private, without a Read the Docs project, while its article is under review. Only the
   article version will be published if it is accepted.
 - **This table:** it gives the state of 2026-11-22. Items done since are marked *done* with their date or
@@ -64,7 +71,7 @@ aqua3cs; section 3bis). The ACTIUM fusion study has its own plan:
 | --- | --- | --- |
 | WP0 inputs | EnMAP FWHM and angles from METADATA.XML; hGRS ≥ 1.2 water/cloud masks, `hgrs_version` checked across dates; ACTIUM reprocessed with hGRS e186d8d (17 Nov) | Reprocessing with hGRS **2.1.0** (*done 2026-12-05*: all three scenes; EnMAP 10 June within 1.1 % of e186d8d) and S2 with GRS ≥ **3.1.1** (glint fix); PRISMA angle reader; measured Rrs uncertainty per band (WP0.3) |
 | WP1 image engine | `PixelInversion`, `invert_image` (geometry bins, forkserver workers), compiled LM solver (~20× scipy), Jacobian uncertainties scaled by max(χ²ν, 1), optically-deep test, bitmask flags, Gaussian band integration (irradiance-weighted option) | **Tabulated SRFs** (S2, Landsat) and GRS L2A reader in the package (*done, 0.6.0*); dask/`CompactGrid` interface for GRSl2bgen |
-| WP2 strategy | Multi-date joint fit (`invert_image_multi`, `weak_date`, tide per date); per-scene offset with prior; fixed IOPs with propagated uncertainty; NAP option; `poly2_fd` default; B98 a*phy; invRrs model error in σ | IOPs for the S2 dates without hyperspectral (deep neighbours tested 2026-12-12, not sufficient; turbidity factor per pixel 2026-12-13: removes the false bottoms, not the bias over the flats; factor of the deep water spread to the shallows 2026-12-13: maps right with another date, stations 0.48 m; next: time series with it); hierarchical time windows (bottom per season); multi-start on IOPs and fractions; Raman |
+| WP2 strategy | Multi-date joint fit (`invert_image_multi`, `weak_date`, tide per date); per-scene offset with prior; fixed IOPs with propagated uncertainty; NAP option; `poly2_fd` default; B98 a*phy; invRrs model error in σ | IOPs for the S2 dates without hyperspectral (deep neighbours tested 2026-12-12, not sufficient; turbidity factor per pixel 2026-12-13: removes the false bottoms, not the bias over the flats; factor of the deep water spread to the shallows 2026-12-13: maps right with another date, stations 0.48 m; habitat factor on bbp550 2026-12-14: weak, bias over the turbid flats +0.13 -> +0.09 m; next: time series with it); hierarchical time windows (bottom per season); multi-start on IOPs and fractions; Raman |
 | WP3 habitats | Akaike-weight bottom probability, habitat classes and kappa (notebooks) | Site libraries (Thau 2020, ACTIUM 2026) in `load_bottom`; third end-member; photo-quadrat labels |
 | WP4 water quality | — | `optically_shallow` flag in GRSl2bgen |
 | WP5 validation | ACTIUM: 8/10 stations within 2u (EnMAP + PRISMA); S2 with fixed IOPs within 0.12-0.13 m of the hyperspectral depth; Thau TriOS IOPs | Rerun on hGRS 2.1.0 / GRS 3.1.1 inputs; ACTIUM Optosky Rrs processed by aqua3cs (22 Nov, `/data/insitu/actium/field_trip/Rrs/optosky/aqua3cs/`, band Rrs for S2A/S2B/EnMAP with uncertainty 6-9 %): with a shallow-water term in the 3C fit (depth from the station sheet, Moreton Bay sand + seagrass), 4 shallow stations pass its validation mask (AW2, AW5, KE6, KE7; 3C/field 0.92/0.96/0.91 at 443/560/665 nm), 7 of 13 shallow spectra with the Chl-dependent a*phy of Bricaud et al. (1998) and Chl >= 0.05 (the lower bound alone changes nothing: Chl is unconstrained over the bright bottom); Optosky IDs matched by time where the GPS fix repeats (ID12 = DW1, ID13 = unnamed 4.2 m sand station, ID14 = KE7, ID5 = AW3; ID10, 20, 24 without station); TS/SL depths taken from the gulf best estimate and fitted within ±u by aqua3cs (TS 0.26-0.98 m from the Optosky spectra vs 0.56-0.73 ± 0.3-0.5 m from EnMAP + PRISMA: consistent; fit RMS 12-17 % → 2-6 % in the lagoon); TriOS (Thau) still to do |
@@ -1008,7 +1015,9 @@ with an offset per date and the 2.1.0 hyperspectral IOPs (next steps).
   - ~~turbidity factor on the IOPs of a hyperspectral date~~ (done 2026-12-13, below: removes the false
     bottoms, not the bias over the flats);
   - ~~factor of the deep water spread to the shallows~~ (done 2026-12-13, below: maps right with the IOPs of
-    another date, stations worse).
+    another date, stations worse);
+  - ~~turbidity factor per habitat class~~ (done 2026-12-14, below: weak signal, in the expected direction
+    over the turbid flats; depth-only control and in situ calibration to do).
 
 **Gain instead of the offset on S2 (2026-12-10).**
 - **Setup:**
@@ -1198,6 +1207,66 @@ other columns with them kept `'low'`.)
   partition change, to be checked over more dates.
 - **Next:** the S2 time series with this configuration, scored on the dates that have a hyperspectral scene
   (partition from another date); the chl/CDOM partition from OLCI on the same day for the shallowest bottoms.
+
+**Habitat turbidity for S2 (2026-12-14).**
+- **Question:** seagrass canopies damp currents and waves and trap sediment, so the water over a meadow should be
+  less turbid than over bare sediment at the same depth. Known from elsewhere, can the habitat constrain the
+  turbidity that the 5 S2 bands cannot separate from the depth and the bottom over the flats?
+- **What the data showed before the test:**
+  - in situ turbidity (R1-R3) is higher at the seagrass stations (2.1-6.8) than at the two sand stations (about
+    2.0), but the seagrass stations are 0.7-1.1 m deep and near the delta and the outlets: confounded;
+  - joint fit B (medium-high confidence, 0-1 m) has bbp550 0.23 over dense seagrass against 0.12 m-1 over bare
+    sediment (ag440 1.9 against 0.73), 10-20 times the deep gulf: the fit compensates a dark bottom with the
+    water, it does not measure the turbidity.
+- **Setup:**
+  - `rerun_s2_offset.py`, pin 5fdb610 (package code of 0.6.3), invRrs v1.6.0; products
+    `retrieval_s2_fused_hab_*.nc` (with `log10_f_habitat`), profiles in `hab/`, log in `run.log`;
+  - groups: habitat class of joint fit B (`ft.habitat`: bare, sparse, dense) x depth bin of B (0-1, 1-2, > 2 m,
+    confidence >= 2), at least 200 px; other pixels (optically deep, low confidence, macroalgae) factor 1;
+  - bbp550 of the IOPs x k_d times 10^f per group, chl and ag440 unchanged; f profiled on log10 -1 to +1 (step
+    0.25) by the cost of the retained model summed over the group, parabola at the minimum; then a final fit;
+  - two partitions: PRISMA 06-02 x k of the optically deep water (the proposed configuration) and the 06-11 IOPs
+    of the clearly deep neighbours x k of the clearly deep water (the turbid-flats case).
+
+| group (B) | px (P0602) | log10 f, PRISMA 06-02 x k_d | log10 f, deep neighbours x k_d |
+|---|---|---|---|
+| bare 0-1 m | 13 333 | -0.09 | +0.24 (shallow curve) |
+| sparse 0-1 m | 27 487 | -0.06 | +0.22 (shallow) |
+| sparse 1-2 m | 400 | -0.15 | +0.39 (shallow) |
+| dense 0-1 m | 28 545 | -0.07 | +0.04 (shallow) |
+| dense 1-2 m | 9 991 | +0.05 | -0.61 (nearly flat: not determined) |
+| bare / sparse / dense > 2 m | 2 903 / 2 107 / 951 | +0.18 / +0.11 / +0.01 | +0.03 / +0.02 / 0.00 |
+
+| fused median, no offset, no gain | false bottoms (%) | MdAD vs B (m), bias | same deep/shallow (%) | shallow (km2) | stations: MdAE (m), within 2u | kappa |
+|---|---|---|---|---|---|---|
+| EnMAP 06-11 IOPs at each pixel (reference run) | 5.3 / 0.17 | 0.06, -0.04 | 93 | 108 | 0.11, 7 | 0.60 |
+| PRISMA 06-02 x k of the optically deep water | 0.79 / 0.78 | 0.09, -0.03 | 96 | 105 | 0.48, 5 | 0.50 |
+| ... x habitat factor on bbp550 | 0.79 / 0.78 | 0.10, +0.02 | 95 | 104 | 0.42, 5 | 0.50 |
+| 06-11 IOPs of the clearly deep neighbours x k of the clearly deep water | 0.47 / 0.13 | 0.21, +0.13 | 83 | 171 | 0.22, 7 | 0.45 |
+| ... x habitat factor on bbp550 | 0.47 / 0.13 | 0.17, +0.09 | 83 | 171 | 0.22, 7 | 0.45 |
+
+(As above: false bottoms with the black and bright bottoms kept `'low'` / read as deep, other columns `'low'`;
+with the black bottoms read as deep the PRISMA stations go 0.50 -> 0.40 m over 4.)
+
+- **The factor of a group is determined** where the factor per pixel was not: with PRISMA 06-02 the summed cost
+  rises steeply on both sides in every group, most toward more turbid water.
+- **With PRISMA 06-02 x k_d no habitat difference:** dense seagrass and bare sediment at 0-1 m get the same factor
+  (-0.07 and -0.09 log10, about 15-20 % less bbp than k_d gives). The shallowest stations come out a little less
+  shallow (KE6 -0.41 -> -0.33 m, KE7 -0.51 -> -0.43 m, AW2 -0.53 -> -0.37 m; AW4 and AW6 unchanged), far from the
+  0.11 m of the same-day partition: their error is the partition (chl/CDOM), not the particles.
+- **With the deep-neighbour IOPs the expected direction, weakly:** over the turbid flats the spectra want more
+  particles over bare and sparse sediment (x1.7) than over dense seagrass (x1.1), a 0.2 log10 difference. Bias
+  over the flats +0.13 -> +0.09 m, MdAD 0.21 -> 0.17 m; same class, shallow area, false bottoms and stations
+  unchanged. The cost curves are shallow at 0-1 m (0.2-0.7 per pixel over the whole range): loosely determined.
+- **Caveats:** habitat and depth bins come from B, which also scores the maps (the stations are the independent
+  check); habitat and depth are not separated (a factor per depth bin alone could give the same gain); the
+  canopy and the epiphytes can add particles too.
+- **Hence:** not adopted as a fitted correction. The S2 spectra show the effect only weakly; the factor per
+  habitat needs in situ calibration: SPM with blanks and volumes, turbidity over meadows and bare sediment at
+  equal depth, the IOP filters, wind and waves on the image dates. Kept as a line of the proposals 2027
+  (habitat-conditioned turbidity, `reports/proposals_2027`).
+- **Next:** the depth-only control (same test, depth bins only); the habitat from a source independent of B
+  (multi-date S2 composite, photo-quadrats); the in situ calibration.
 
 **Bricaud 1998 a*phy (fluorescence).** Resolved 2026-12-03:
 `forward.bricaud1998_aphy_coef`, on which `species='B98'` relies, was only on

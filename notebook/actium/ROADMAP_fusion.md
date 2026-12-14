@@ -1,6 +1,6 @@
 # Roadmap (proposal): multi-sensor fusion study, ACTIUM
 
-*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12, turbidity factor, deep-water factor and 0.6.3 2026-12-13. Details the WP2/WP3/WP5
+*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12, turbidity factor, deep-water factor and 0.6.3 2026-12-13, habitat turbidity 2026-12-14. Details the WP2/WP3/WP5
 items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
 
 ## Status (2026-12-13, GRSshallowat 0.6.3)
@@ -86,6 +86,18 @@ items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
       (0.7-0.9 m) come out 0.4-0.5 m too shallow, as the 06-02 partition scaled up attenuates
       too much there; with the same-day partition, 0.15 m (0.11 m without k);
     - the turbid flats are not corrected (k about 1 there with the deep-neighbour IOPs).
+
+  - Habitat turbidity (2026-12-14): seagrass traps sediment, so less turbid water over the
+    meadows; one factor on bbp550 per habitat class and depth bin of joint fit B, on top of k_d,
+    fitted per group over the whole image (ROADMAP section 3ter):
+    - the factor of a group is determined, unlike k per pixel;
+    - with PRISMA 06-02 x k_d no habitat difference (log10 f -0.09 to +0.18); the shallowest
+      stations a little less shallow (0.48 -> 0.42 m over 5), still the partition error;
+    - with the deep-neighbour IOPs the expected direction, weakly: more particles over bare and
+      sparse flats (x1.7) than over dense seagrass (x1.1); bias +0.13 -> +0.09 m, MdAD 0.21 ->
+      0.17 m, stations unchanged (0.22 m); shallow cost curves at 0-1 m;
+    - not adopted as a fitted correction: needs the depth-only control, a habitat source
+      independent of B and in situ calibration (SPM, turbidity per habitat at equal depth, wind).
 
   Next: S2 still finds less shallow water than B. Proposed for the dates without a hyperspectral
   scene: the partition of the closest hyperspectral date times the k of the optically deep water,
@@ -232,7 +244,7 @@ with the repeatability spectrum as their error budget.
    1-2 m; medium-high pixels 12 694 -> 10 685. The hyperspectral Chl-a is unconstrained over the
    shallow bottom (median log10 sd 254, capped at 1.15): the first-order propagation is only
    indicative there. Next: IOPs from the deep-water neighbours for the dates without
-   hyperspectral data (*tested 2026-12-12: not sufficient; turbidity factor 2026-12-13: removes the false bottoms, not the bias over the flats; factor of the deep water spread: maps right, shallowest stations 0.4-0.5 m too shallow; see the status*), and the change of the water between the periods in the IOP sd.* `PixelInversion` needs more
+   hyperspectral data (*tested 2026-12-12: not sufficient; turbidity factor 2026-12-13: removes the false bottoms, not the bias over the flats; factor of the deep water spread: maps right, shallowest stations 0.4-0.5 m too shallow; habitat factor on bbp550 2026-12-14: weak, bias over the turbid flats +0.13 -> +0.09 m; see the status*), and the change of the water between the periods in the IOP sd.* `PixelInversion` needs more
    valid bands than parameters; with 3 IOPs, the depth and 2 fractions it has 6 for the 5 S2
    bands, so one date or the fused median cannot be inverted at all. Add IOPs fixed per pixel
    (from the deep-water neighbours or the multi-date fit) or tied to one parameter (turbidity,
@@ -295,7 +307,9 @@ habitat classes*):
    (2026-12-12); a turbidity factor per pixel on the IOPs of another date removes their false
    bottoms but not the bias over the flats (2026-12-13); proposed: the partition of the closest
    hyperspectral date times the factor of the optically deep water, spread (maps right, <1 %
-   false bottoms, stations 0.48 m; 2026-12-13).
+   false bottoms, stations 0.48 m; 2026-12-13). A factor on the particles per habitat class
+   (2026-12-14) is only weakly supported by the S2 spectra: kept for in situ calibration, not
+   fitted.
 4. Priority of the S2 archive processing (Phase C) against the ACTIUM article schedule.
 
 ## Risks
