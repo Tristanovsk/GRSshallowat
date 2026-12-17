@@ -6,6 +6,15 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Near infrared up to 880 nm (optional, defaults unchanged): `phyto_absorption`, `iop_model` and the inversions are
+  defined above 800 nm, where the phytoplankton absorption is zero (it was NaN: the datasets of invRrs end at 800 nm,
+  below 1e-18 m2 mg-1).
+- `image.S2_NIR_BANDS` (740, 783, 865 nm), to add to `S2_SHALLOW_BANDS` in `open_grs_l2a`.
+- `open_hgrs_enmap(wl_exclude=)`: ranges left out of `wl_range`, the oxygen A-band (755-775 nm,
+  `image.EXCLUDED_RANGES`) by default. No effect with the default `wl_range=(400, 750)`; `wl_exclude=None` gives the
+  former behaviour with a wider range.
+
 ## [0.7.0] - 2026-12-20
 
 New shallow-water form fitted on OSOAA, opt-in: the default stays `shallow='lee1999'`, with the

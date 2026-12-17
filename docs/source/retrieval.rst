@@ -157,6 +157,13 @@ dark water, EnMAP reflectances of hGRS 2.x may still be biased (VNIR below
 the Rayleigh path, VNIR/SWIR detector offset): down-weight these bands with
 ``sigma_band`` or fit an ``offset``.
 
+**Near infrared (up to 880 nm).** Optional: ``wl_range=(400, 880)`` for EnMAP
+(755-775 nm left out, ``wl_exclude``), ``bands=S2_SHALLOW_BANDS + S2_NIR_BANDS``
+for Sentinel-2. Water absorbs 2-5 m\ :sup:`-1` there: the bottom is seen
+above about 1 m only, and elsewhere these bands constrain the offset (residual
+glint) and the backscattering. Fit the ``offset`` and raise ``sigma_band`` in
+the near infrared, where the errors of the atmospheric correction are correlated.
+
 **Phytoplankton absorption and model error.** The default
 :math:`a^*_{phy}` (Bricaud et al., 1995) corresponds to Chl about 17 mg
 m\ :sup:`-3`; for clear sites use ``species='B98'`` (Bricaud et al., 1998),
