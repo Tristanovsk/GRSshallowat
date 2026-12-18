@@ -30,7 +30,7 @@ import numpy as np
 import xarray as xr
 
 from . import _kernels, _lm, _lm_multi, flags
-from .model import DU_BOTTOM, DU_COLUMN, ShallowWater, _BottomMixture, _pure_water, phyto_absorption
+from .model import ShallowWater, _BottomMixture, _pure_water, phyto_absorption
 
 FWHM_TO_SIGMA = 1 / (2 * np.sqrt(2 * np.log(2)))
 
@@ -885,13 +885,16 @@ class PixelInversion:
         '''
         Subsurface reflectance of the column and of the bottom on the fine grid.
         '''
-        a, bb = self.iops(x)
-        m = self.model
-        K_C, K_B = m.attenuation(a, bb)
-        H = x[self.i_depth]
-        rrs_column = m.rrs_deep(a, bb, wl=self.bands.wl_hr) * (1 - np.exp(-K_C * H))
-        rrs_bottom = (self.mix.fractions(x[self.i_depth + 1:]) @ self.rho_pi) * np.exp(-K_B * H)
-        return rrs_column, rrs_bottom
+        x = np.asarray(x, dtype=float)
+        m, d = self.model, self.model.deep
+        k = self.n_iop
+        rhob = self.mix.fractions(x[self.i_depth + 1:]) @ self.rho_pi
+        relation = _kernels.POLY2 if d.model == 'poly2_fd' else _kernels.GROW_POW
+        illum = np.broadcast_to(np.asarray(d.illumination(self.bands.wl_hr), dtype=float), self.bands.wl_hr.shape)
+        return _kernels.column_bottom_np(10. ** x[:k], float(x[self.i_depth]), rhob, self.aw, self.bbw, self._A,
+                                         self._Bs, relation, np.asarray(d.B, dtype=float), illum, int(m.level),
+                                         float(m.eta), float(m.gamma), float(m.mu_s), float(m.mu_v),
+                                         *self._shape_ext())
 
     def evaluate(self, x, jac=False):
         '''
@@ -922,7 +925,13 @@ class PixelInversion:
         return kernel(10. ** x[:k], float(depth), deep, np.ascontiguousarray(rhob), drhob, self.aw, self.bbw,
                       self._A, self._Bs, relation, np.asarray(d.B, dtype=float), np.ascontiguousarray(illum),
                       int(m.level), float(m.eta), float(m.gamma), float(m.mu_s), float(m.mu_v),
-                      np.asarray(DU_COLUMN, dtype=float), np.asarray(DU_BOTTOM, dtype=float), bool(jac))
+                      *self._shape_ext(), bool(jac))
+
+    def _shape_ext(self):
+        # form and coefficients of the shallow water terms, and the inputs per wavelength of the form
+        # 'osoaa2026' (GRSshallowat._kernels), at the current geometry of the model
+        m = self.model
+        return m.kernel_shape(), m.kernel_ext(self.bands.wl_hr, self._Bs, self.bbw)
 
     def forward(self, x):
         '''
@@ -1159,7 +1168,7 @@ class PixelInversion:
         hr = self.bands.wl_hr
         illum = np.ascontiguousarray(np.broadcast_to(np.asarray(d.illumination(hr), dtype=float), hr.shape))
         model = (self.aw, self.bbw, self._A, self._Bs, np.ascontiguousarray(self.rho_pi), illum,
-                 np.asarray(d.B, dtype=float), np.asarray(DU_COLUMN, dtype=float), np.asarray(DU_BOTTOM, dtype=float))
+                 np.asarray(d.B, dtype=float), *self._shape_ext())
         scal = (_kernels.POLY2 if d.model == 'poly2_fd' else _kernels.GROW_POW, int(m.level), float(m.eta),
                 float(m.gamma), float(m.mu_s), float(m.mu_v))
         return model, scal
@@ -1304,7 +1313,12 @@ class MultiDateInversion:
         B = np.zeros((D, 3))
         for d, a in enumerate(arrays):
             B[d, :len(a[0][6])] = a[0][6]
-        self._model = (cat(0), cat(1), cat(2), cat(3), cat(4), cat(5), B, arrays[0][0][7], arrays[0][0][8])
+        shapes = [a[0][7] for a in arrays]
+        if any(not np.array_equal(sh, shapes[0]) for sh in shapes[1:]):
+            raise ValueError('the dates must have the same shallow water form and coefficients (shallow, '
+                             'minnaert_k, transfer)')
+        # ext: inputs of the form F4 per wavelength, (0, n) for lee1999, concatenated like the fine grids
+        self._model = (cat(0), cat(1), cat(2), cat(3), cat(4), cat(5), B, shapes[0], cat(8))
         sc = [a[1] for a in arrays]
         self._scal = (sc[0][0], sc[0][1], *(np.array([c[j] for c in sc], dtype=float) for j in range(2, 6)))
         M = np.zeros((self.b0[-1], self.h0[-1]))

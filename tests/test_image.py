@@ -104,7 +104,10 @@ def test_pixel_inversion_nap(endmembers):
 
 
 OPTIONS = [dict(), dict(level=0), dict(model='poly2_fd'), dict(model='grow_pow_k_fd', level=0),
-           dict(sum_to_one=True), dict(albedo_bounds=(0.1, 1.5)), dict(nap=True), dict(transfer='lee2002')]
+           dict(sum_to_one=True), dict(albedo_bounds=(0.1, 1.5)), dict(nap=True), dict(transfer='lee2002'),
+           dict(transfer='osoaa_eued'), dict(shallow='osoaa2026'), dict(shallow='osoaa2026', transfer='osoaa_eued'),
+           dict(shallow='osoaa2026', minnaert_k=0.7, level=0, nap=True),
+           dict(shallow='osoaa2026', minnaert_k=1.4, model='grow_pow_k_fd', level=0)]
 
 
 def _x(inv, deep=False):
@@ -201,7 +204,8 @@ def test_lm_fractions_jac(n_em):
 
 @needs_numba
 @pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True), dict(albedo_bounds=(0.1, 1.5)), dict(nap=True),
-                                     dict(model='poly2_fd'), dict(level=0)])
+                                     dict(model='poly2_fd'), dict(level=0), dict(shallow='osoaa2026'),
+                                     dict(shallow='osoaa2026', transfer='osoaa_eued', minnaert_k=0.7)])
 def test_fit_lm_matches_scipy(endmembers, options):
     # compiled Levenberg-Marquardt: same solution as scipy, shallow and optically deep water
     inv = {s: PixelInversion(Bands(CENTER, FWHM), endmembers, sza=20., vza=28., azi=134., solver=s, **options)
@@ -270,7 +274,8 @@ def test_invert_image_flags(inversion, endmembers):
 
 
 @needs_numba
-@pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True), dict(albedo_bounds=(0.1, 1.5))])
+@pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True), dict(albedo_bounds=(0.1, 1.5)),
+                                     dict(shallow='osoaa2026', transfer='osoaa_eued')])
 def test_multi_date_one_date_is_single_date(endmembers, options):
     # with one date, the joint fit is the single-date fit of solver='lm'
     from GRSshallowat.image import MultiDateInversion
@@ -288,12 +293,13 @@ def test_multi_date_one_date_is_single_date(endmembers, options):
 
 
 @needs_numba
-def test_multi_date_joint_fit(endmembers):
+@pytest.mark.parametrize('options', [dict(), dict(shallow='osoaa2026')])
+def test_multi_date_joint_fit(endmembers, options):
     # two sensors (bands, geometry), one depth and bottom, different waters; tide of the second date
     from GRSshallowat.image import MultiDateInversion
     bands = [Bands(CENTER, FWHM), Bands(np.arange(425., 746., 10.), 9.)]
     geom = [dict(sza=20., vza=28., azi=134.), dict(sza=22., vza=2., azi=60.)]
-    inv = [PixelInversion(b, endmembers, solver='lm', **g) for b, g in zip(bands, geom)]
+    inv = [PixelInversion(b, endmembers, solver='lm', **g, **options) for b, g in zip(bands, geom)]
     tide = [0., 0.2]
     multi = MultiDateInversion(inv, tide=tide, names=['a', 'b'])
     H, f = 1.8, [0.6, 0.4]

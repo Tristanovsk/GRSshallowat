@@ -29,6 +29,9 @@ import threading
 import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 
+from . import osoaa2026
+from . import _kernels
+
 from invRrs.data.auxdata import iopw
 from invRrs.data.water_refractive_index.auxdata import WaterRefractiveIndex
 try:
@@ -690,9 +693,28 @@ class ShallowWater:
         'osoaa', fitted on OSOAA as a function of the sun and viewing zenith
         angles (:func:`transfer_coefficients`, sza 0-80°, vza 0-60°; for vza
         60-62.4° the coefficients at 60° are used), updated by
-        :meth:`set_geometry`; 'lee2002', constant `eta` and `gamma` (Lee et
-        al., 2002); None (default): 'osoaa', or 'lee2002' if `eta` or `gamma`
-        is given
+        :meth:`set_geometry`; 'osoaa_eued', the same written on the
+        irradiance reflectance over a bottom (:data:`GRSshallowat.osoaa2026.TRANSFER_EUED`:
+        the bottom term is reflected back by the surface as a diffuse flux,
+        within 1.7 % of OSOAA over bright bottoms against up to 8 % for
+        'osoaa'); 'lee2002', constant `eta` and `gamma` (Lee et al., 2002);
+        None (default): 'osoaa', or 'lee2002' if `eta` or `gamma` is given
+    :param shallow: form of the column and bottom terms: 'lee1999' (default,
+        Lee et al., 1999) or 'osoaa2026' (fitted on OSOAA,
+        :mod:`GRSshallowat.osoaa2026`; needs the wavelengths, and the
+        relative azimuth for the single scattering of the column)
+    :param minnaert_k: Minnaert parameter of the bottom for ``shallow='osoaa2026'``
+        (1: Lambertian; :func:`GRSshallowat.osoaa2026.minnaert_factor`)
+    :param sed_share: share of the mineral particles in the particulate
+        backscattering for ``shallow='osoaa2026'`` (0: phytoplankton only, 1:
+        mineral only; default :data:`GRSshallowat.osoaa2026.SED_SHARE`): sets
+        the scattering coefficient and the single scattering of the column
+        from :math:`b_{bp}`. It matters for dark bottoms and thin columns
+        (the column term), little over bright bottoms. On the OSOAA runs of
+        the fit (RMS error of :math:`r_{rs}` without bottom / albedo 0.25):
+        0.85 for waters with mineral particles 3.1 / 1.7 % (2.7 / 1.6 % with
+        the share of each water), 0 for phytoplankton only 1.9 / 2.0 %; 0.85
+        in waters without mineral particles 45 / 3.5 %: set 0 for clear waters
 
     Example::
 
@@ -706,7 +728,8 @@ class ShallowWater:
     '''
 
     def __init__(self, sza=30., vza=0., azi=135., level=1, nw=None, Twater=20, salinity=35,
-                 eta=None, gamma=None, model='poly2_fd', fd=None, transfer=None):
+                 eta=None, gamma=None, model='poly2_fd', fd=None, transfer=None, shallow='lee1999',
+                 minnaert_k=1., sed_share=None):
         if nw is None:
             nw = float(WaterRefractiveIndex().n_harmel(np.array([550.]), temp_C=Twater,
                                                        salinity=salinity)[0])
@@ -715,11 +738,22 @@ class ShallowWater:
         self.salinity = salinity
         if transfer is None:
             transfer = 'osoaa' if eta is None and gamma is None else 'lee2002'
-        if transfer not in ('lee2002', 'osoaa'):
-            raise ValueError("transfer must be 'lee2002' or 'osoaa', got {!r}".format(transfer))
-        if transfer == 'osoaa' and (eta is not None or gamma is not None):
-            raise ValueError("eta and gamma are set by the geometry with transfer='osoaa'")
+        if transfer not in ('lee2002', 'osoaa', 'osoaa_eued'):
+            raise ValueError("transfer must be 'lee2002', 'osoaa' or 'osoaa_eued', got {!r}".format(transfer))
+        if transfer != 'lee2002' and (eta is not None or gamma is not None):
+            raise ValueError("eta and gamma are set by the geometry with transfer={!r}".format(transfer))
+        if shallow not in ('lee1999', 'osoaa2026'):
+            raise ValueError("shallow must be 'lee1999' or 'osoaa2026', got {!r}".format(shallow))
+        if minnaert_k != 1 and shallow != 'osoaa2026':
+            raise ValueError("a Minnaert bottom (minnaert_k) needs shallow='osoaa2026'")
         self.transfer = transfer
+        self.shallow = shallow
+        self.minnaert_k = float(minnaert_k)
+        self.sed_share = osoaa2026.SED_SHARE if sed_share is None else float(sed_share)
+        if not 0 <= self.sed_share <= 1:
+            raise ValueError('sed_share must be within 0-1, got {}'.format(sed_share))
+        #: factor c of eta and reflectance rho_u of the surface for the upwelling diffuse light (transfer)
+        self.transfer_c, self.rho_u = osoaa2026.TRANSFER_EUED if transfer == 'osoaa_eued' else (1., 0.)
         self.eta = TRANSFER_LEE2002[0] if eta is None else eta
         self.gamma = TRANSFER_LEE2002[1] if gamma is None else gamma
         self.deep = DeepWater(sza=sza, vza=vza, azi=azi, level=level, model=model, fd=fd, nw=nw)
@@ -736,7 +770,7 @@ class ShallowWater:
 
     def _set_angles(self, sza, vza, azi):
         self.sza, self.vza, self.azi = sza, vza, azi
-        if self.transfer == 'osoaa':
+        if self.transfer != 'lee2002':
             # table up to vza 60 deg, the invRrs look-up table up to 62.4 deg
             self.eta, self.gamma = transfer_coefficients(sza, np.minimum(vza, TRANSFER_OSOAA_VZA[-1]))
         self.sza_w = theta_air2water(sza, self.nw)
@@ -755,7 +789,7 @@ class ShallowWater:
             (see :class:`DeepWater`)
         '''
         if self.level == 1:
-            return Rrs2rrs(self.deep(a, bb, wl=wl), self.eta, self.gamma)
+            return Rrs2rrs(self.deep(a, bb, wl=wl), self.transfer_c * self.eta, self.gamma)
         return self.deep(a, bb, wl=wl)
 
     def Rrs_deep(self, a, bb, wl=None):
@@ -764,7 +798,7 @@ class ShallowWater:
         '''
         if self.level == 1:
             return self.deep(a, bb, wl=wl)
-        return rrs2Rrs(self.deep(a, bb, wl=wl), self.eta, self.gamma)
+        return rrs2Rrs(self.deep(a, bb, wl=wl), self.transfer_c * self.eta, self.gamma)
 
     def attenuation(self, a, bb):
         r'''
@@ -778,6 +812,8 @@ class ShallowWater:
 
         :return: K_C, K_B
         '''
+        if self.shallow != 'lee1999':
+            raise ValueError("attenuation: the form {!r} has no K_C, K_B (see rrs_components)".format(self.shallow))
         kappa = a + bb
         u = bb / kappa
         K_C = kappa * (1 / self.mu_s + Du(u, DU_COLUMN) / self.mu_v)
@@ -800,10 +836,100 @@ class ShallowWater:
         :param wl: wavelengths (nm), for the deep water models '\*_fd' only
         :return: rrs_column, rrs_bottom
         '''
+        if self.shallow == 'osoaa2026':
+            wl = self._wavelengths(a, bb, wl)
+            b, s_ss, f0 = self.scattering(a, bb, wl)
+            rinf = self.rrs_deep(a, bb, wl=wl)
+            col, Td, Tu = osoaa2026.f4_terms(a, bb, b, s_ss, rinf, depth, f0, self.mu_s, self.mu_v)
+            M = osoaa2026.minnaert_factor(self.minnaert_k, b, depth, f0, self.mu_s, self.mu_v)
+            return col, rho / np.pi * M * Td * Tu
         K_C, K_B = self.attenuation(a, bb)
         rrs_column = self.rrs_deep(a, bb, wl=wl) * (1 - np.exp(-K_C * depth))
         rrs_bottom = rho / np.pi * np.exp(-K_B * depth)
         return rrs_column, rrs_bottom
+
+    @staticmethod
+    def _wavelengths(a, bb, wl):
+        if wl is None:
+            wl = next((x.wl for x in (a, bb) if hasattr(x, 'coords') and 'wl' in x.coords), None)
+        if wl is None:
+            raise ValueError("shallow='osoaa2026' needs the wavelengths: IOPs with a wl coordinate or wl")
+        return np.asarray(wl, dtype=float)
+
+    def diffuse_fraction_below(self, wl):
+        r'''
+        Diffuse fraction of the downwelling irradiance just below the surface
+        :math:`f_0` on `wl` (nm), from that above of :meth:`DeepWater.diffuse_fraction`
+        (:func:`GRSshallowat.osoaa2026.f0_below`).
+        '''
+        return osoaa2026.f0_below(self.deep.diffuse_fraction(wl), self.sza, self.nw)
+
+    def ss_coefficients(self, wl):
+        r'''
+        Single-scattering slope per unit :math:`b_w` and per unit
+        :math:`b_{bp}` (sr-1) on `wl` at the geometry, and :math:`f_0`
+        (:func:`GRSshallowat.osoaa2026.ss_slope_coefficients`).
+
+        :return: s_w, s_p, f0
+        '''
+        wl = np.atleast_1d(np.asarray(wl, dtype=float))
+        key = (wl.tobytes(), self.sza, self.vza, self.azi, id(self.deep.fd), self.sed_share)
+        if getattr(self, '_ss_key', None) != key:
+            f0 = self.diffuse_fraction_below(wl)
+            s_w, s_p = osoaa2026.ss_slope_coefficients(self.mu_s, self.mu_v, self.azi, f0, wl, self.nw,
+                                                       share=self.sed_share)
+            self._ss = (s_w, s_p, f0)
+            self._ss_key = key
+        return self._ss
+
+    def pure_water_bb(self, wl):
+        '''backscattering coefficient of pure (sea)water (m-1) on `wl` (nm)'''
+        return np.asarray(_pure_water(np.asarray(wl, dtype=float), self.Twater, self.salinity)[1], dtype=float)
+
+    def scattering(self, a, bb, wl, bbw=None):
+        r'''
+        Scattering coefficient :math:`b` (m-1), single-scattering slope of the
+        column :math:`s_{ss}` (sr-1 m-1) and :math:`f_0` of the form
+        'osoaa2026' from the backscattering (:mod:`GRSshallowat.osoaa2026`):
+        :math:`b = 2 b_{bw} + b_{bp}\, b_p/b_{bp}` and
+        :math:`s_{ss} = 2 b_{bw} s_w + b_{bp} s_p`, with
+        :math:`b_{bp} = b_b - b_{bw}`.
+
+        :param bbw: backscattering of pure water on `wl` (:meth:`pure_water_bb` if None)
+        :return: b, s_ss, f0
+        '''
+        wl = np.asarray(wl, dtype=float)
+        bbw = self.pure_water_bb(wl) if bbw is None else bbw
+        bbp = np.asarray(bb, dtype=float) - bbw
+        s_w, s_p, f0 = self.ss_coefficients(wl)
+        b = 2 * bbw + bbp * osoaa2026.particle_b_per_bbp(wl, self.sed_share)
+        return b, 2 * bbw * s_w + bbp * s_p, f0
+
+    def kernel_shape(self):
+        '''
+        Array `shape` of the compiled kernel (:mod:`GRSshallowat._kernels`):
+        form, coefficients and transfer.
+        '''
+        if self.shallow == 'osoaa2026':
+            return _kernels.f4_shape(osoaa2026.F4_COEF, self.minnaert_k, osoaa2026.MINNAERT_ETA,
+                                     self.transfer_c, self.rho_u)
+        return _kernels.lee_shape(DU_COLUMN, DU_BOTTOM, self.transfer_c, self.rho_u)
+
+    def kernel_ext(self, wl, Bs, bbw):
+        r'''
+        Array `ext` of the compiled kernel on `wl`: for 'osoaa2026', the rows
+        :math:`b_w`, the specific scattering of the components (from their
+        specific backscattering `Bs`, (n_iop, n_wl)), :math:`b_w s_w`, their
+        specific single-scattering slopes and :math:`f_0`; (0, n_wl) for 'lee1999'.
+        '''
+        wl = np.asarray(wl, dtype=float)
+        if self.shallow != 'osoaa2026':
+            return np.zeros((0, wl.size))
+        s_w, s_p, f0 = self.ss_coefficients(wl)
+        bw = 2 * np.asarray(bbw, dtype=float)
+        Bs = np.atleast_2d(Bs)
+        return np.ascontiguousarray(np.vstack([bw, Bs * osoaa2026.particle_b_per_bbp(wl, self.sed_share), bw * s_w,
+                                                Bs * s_p, f0]))
 
     def rrs(self, a, bb, rho, depth, wl=None):
         '''
@@ -813,10 +939,14 @@ class ShallowWater:
         return rrs_column + rrs_bottom
 
     def Rrs(self, a, bb, rho, depth, wl=None):
-        '''
+        r'''
         Above-water remote sensing reflectance (sr-1); see :meth:`rrs_components`.
+        With ``transfer='osoaa_eued'``,
+        :math:`R_{rs} = c\,\eta\, r_{rs}/(1 - \gamma r_{rs}^C - \pi \rho_u r_{rs}^B)`.
         '''
-        return rrs2Rrs(self.rrs(a, bb, rho, depth, wl=wl), self.eta, self.gamma)
+        col, bot = self.rrs_components(a, bb, rho, depth, wl=wl)
+        gB = self.gamma if self.rho_u <= 0 else np.pi * self.rho_u
+        return self.transfer_c * self.eta * (col + bot) / (1 - self.gamma * col - gB * bot)
 
     def bottom_contribution(self, a, bb, rho, depth, wl=None):
         '''
@@ -870,6 +1000,16 @@ class ShallowWater:
         def model(x):
             return self.Rrs(a, bb, mix.reflectance(x[1:]), x[0], wl=wl)
 
+        x0 = np.concatenate([[depth_init], mix.x0])
+        lower = np.concatenate([[depth_bounds[0]], mix.lower])
+        upper = np.concatenate([[depth_bounds[1]], mix.upper])
+        if self.shallow != 'lee1999' or self.rho_u > 0:
+            # other forms and transfers: numerical Jacobian
+            sig_b = np.broadcast_to(sig, Rrs.shape)[valid]
+            result = least_squares(lambda x: (model(x)[valid] - Rrs[valid]) / sig_b, x0, bounds=(lower, upper))
+            return {'depth': result.x[0], 'fractions': mix.fractions(result.x[1:]), 'Rrs': model(result.x),
+                    'result': result}
+
         # the IOPs are fixed: deep water reflectance and attenuations computed
         # once, on the valid wavelengths
         rrs_dp = self.rrs_deep(a, bb, wl=wl)[valid]
@@ -897,9 +1037,6 @@ class ShallowWater:
             d_param = (mix.fractions_jac(x[1:]).T @ rho_pi) * T_B  # (n_param, n_wl)
             return dRrs_drrs[:, None] * np.column_stack([d_depth, d_param.T])
 
-        x0 = np.concatenate([[depth_init], mix.x0])
-        lower = np.concatenate([[depth_bounds[0]], mix.lower])
-        upper = np.concatenate([[depth_bounds[1]], mix.upper])
         result = least_squares(residual, x0, jac=jacobian, bounds=(lower, upper))
         return {'depth': result.x[0], 'fractions': mix.fractions(result.x[1:]), 'Rrs': model(result.x),
                 'result': result}

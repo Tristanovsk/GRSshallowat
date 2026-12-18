@@ -6,6 +6,25 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Shallow-water form fitted on OSOAA (`shallow='osoaa2026'` of `ShallowWater`, `PixelInversion`,
+  `invert_image` and the multi-date inversion; module `GRSshallowat.osoaa2026`): column term with the
+  single-scattering slope at the surface and the diffuse fraction below the surface, bottom term with
+  separate downward and upward transmittances (form F4 of the OSOAA shallow-water study,
+  `OSOAA_profile` branch `research/shallow-water`). The scattering coefficient and the single
+  scattering come from b_bp, with the particles of the fit (Mie phytoplankton and mineral particles of
+  OSOAA, tables in `data/osoaa2026_chi.npz`). Default stays `'lee1999'`.
+- Minnaert bottoms for that form (`minnaert_k`).
+- Transfer across the surface written on the irradiance reflectance (`transfer='osoaa_eued'`): the
+  bottom term is reflected back by the surface as a diffuse flux (within 1.7 % of OSOAA over bright
+  bottoms, against up to 8 % for `'osoaa'`); same deep-water limit as `'osoaa'`.
+
+### Changed
+- Compiled kernel (`_kernels`): the Lee coefficients `du_c, du_b` are replaced by `shape` (form,
+  coefficients, transfer) and `ext` (inputs of the form per wavelength); same results for
+  `'lee1999'` (within 1e-16). `PixelInversion.components` and the bottom share of the compiled
+  solvers go through the kernel for any form.
+
 ## [0.6.3] - 2026-12-13
 
 Documentation release: no change in the package.

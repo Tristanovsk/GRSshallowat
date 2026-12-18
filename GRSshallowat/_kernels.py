@@ -9,12 +9,46 @@ The IOPs are linear in the concentrations :math:`C_i` (fitted in log10):
 
     a = a_w + \sum_i C_i A_i(\lambda), \quad b_b = b_{bw} + \sum_i C_i B_i(\lambda)
 
-and the reflectance is that of :class:`GRSshallowat.model.ShallowWater`
+and, for the form :data:`F4` (:mod:`GRSshallowat.osoaa2026`), the scattering
+coefficient and the single-scattering slope of the column (sr-1 m-1) too:
+
+.. math::
+
+    b = b_w + \sum_i C_i B^t_i(\lambda), \quad s_{ss} = s_w + \sum_i C_i S_i(\lambda)
+
+The reflectance is that of :class:`GRSshallowat.model.ShallowWater`
 (:meth:`~GRSshallowat.model.ShallowWater.Rrs`, or
 :meth:`~GRSshallowat.model.ShallowWater.Rrs_deep` for optically deep water), with
 the deep water relationship ``GROW_POW`` (models 'grow_pow' and
 'grow_pow_k_fd' without sediment absorption) or ``POLY2`` (model 'poly2_fd')
 multiplied by the illumination factor :math:`1 + c f_d` (1 for 'grow_pow').
+
+**Shape** of the shallow water terms, the array `shape` (:data:`SHAPE_LEN`
+values, built by :meth:`GRSshallowat.model.ShallowWater.kernel_shape`):
+
+- ``shape[0]`` the form, :data:`LEE` (Lee et al., 1999) or :data:`F4`;
+- ``shape[1:11]`` its coefficients: :math:`(D_0^C, D_1^C, D_0^B, D_1^B)` for
+  :data:`LEE`, the 10 of :data:`GRSshallowat.osoaa2026.F4_NAMES` for :data:`F4`;
+- ``shape[11:14]`` the Minnaert parameter of the bottom :math:`k` and
+  :math:`(\eta_d, \eta_u)` (form :data:`F4`; :math:`k = 1`: Lambertian);
+- ``shape[14]`` the factor :math:`c` of :math:`\eta` and ``shape[15]`` the
+  reflectance of the surface for the upwelling diffuse light :math:`\rho_u`
+  (0: none) of the transfer across the surface
+
+.. math::
+
+    R_{rs} = \frac{c\,\eta\, r_{rs}}{1 - \gamma\, r_{rs}^C - g_B\, r_{rs}^B},
+    \quad g_B = \gamma \text{ if } \rho_u = 0, \text{ else } \pi \rho_u
+
+(:math:`c = 1`, :math:`\rho_u = 0`: the transfer of Lee et al., 2002 with
+:math:`\eta, \gamma`). The deep water reflectance below the surface is
+:math:`r_{rs}^{dp} = F/(c\eta + \gamma F)` at level 1, so that :math:`R_{rs}`
+tends to :math:`F` for large depths.
+
+`ext` (rows, n_wl) holds the inputs of the form :data:`F4` per wavelength:
+:math:`b_w`, the :math:`B^t_i` (n_iop rows), :math:`s_w`, the :math:`S_i`
+(n_iop rows) and the diffuse fraction of :math:`E_d(0^-)` :math:`f_0`;
+0 rows for :data:`LEE`.
 
 numba is optional (``pip install GRSshallowat[fast]``): without it, ``HAS_NUMBA``
 is False and :func:`shallow_rrs_np` (vectorized numpy, same results) is used.
@@ -32,6 +66,15 @@ GROW_POW = 0
 #: :math:`F = g_1 u + g_2 u^2`, :math:`u = b_b/(a + b_b)`
 POLY2 = 1
 
+#: form of Lee et al. (1999) (``shape[0]``)
+LEE = 0
+#: form F4 fitted on OSOAA (``shape[0]``, :mod:`GRSshallowat.osoaa2026`)
+F4 = 1
+#: length of the array `shape`
+SHAPE_LEN = 16
+#: index of the Minnaert parameter, of the factor c and of rho_u in `shape`
+SH_MINN, SH_C, SH_RHO = 11, 14, 15
+
 LN10 = np.log(10.)
 
 #: options of the compiled kernels: no exception on a division by zero (``error_model='numpy'``: inf / nan,
@@ -41,8 +84,107 @@ LN10 = np.log(10.)
 JIT = dict(cache=True, nogil=True, error_model='numpy', fastmath={'nsz', 'arcp', 'contract', 'afn', 'reassoc'})
 
 
+def lee_shape(du_c, du_b, c=1., rho_u=0.):
+    '''array `shape` of the form :data:`LEE` with the coefficients of the path elongation factors'''
+    s = np.zeros(SHAPE_LEN)
+    s[0] = LEE
+    s[1:5] = (du_c[0], du_c[1], du_b[0], du_b[1])
+    s[SH_MINN] = 1.
+    s[SH_C], s[SH_RHO] = c, rho_u
+    return s
+
+
+def f4_shape(coef, minnaert_k=1., minnaert_eta=(0.153, 0.063), c=1., rho_u=0.):
+    '''array `shape` of the form :data:`F4`'''
+    s = np.zeros(SHAPE_LEN)
+    s[0] = F4
+    s[1:11] = coef
+    s[SH_MINN] = minnaert_k
+    s[12:14] = minnaert_eta
+    s[SH_C], s[SH_RHO] = c, rho_u
+    return s
+
+
+def _bh_max(beta_B):
+    # optical depth held in T_u (osoaa2026.bh_max)
+    return np.inf if beta_B >= 0 else 0.5 / -beta_B
+
+
+def _f4_np(a, bb, b, s, rinf, depth, f0, mu_w, mu_v, shape, jac):
+    # column term, bottom factor M Td Tu and their derivatives (a, bb, b, s, rinf, depth), vectorized
+    g1, g0, mu_d, D_C, c1, beta_B, beta_d, mu_dd, c_k, e = shape[1:11]
+    kap = a + bb
+    Gw, Gd = g1 * mu_w + g0, g1 * mu_d + g0
+    Qw, Qd = np.maximum(a * a + Gw * a * b, 1e-12), np.maximum(a * a + Gd * a * b, 1e-12)
+    Sw, Sd = np.sqrt(Qw), np.sqrt(Qd)
+    Kr = (1 - f0) * Sw / mu_w + f0 * Sd / mu_d + D_C * (kap + c1 * bb) / mu_v
+    S0 = s / rinf
+    clamp = Kr < S0
+    K = np.where(clamp, S0, Kr)
+    H = depth
+    E = np.exp(-K * H)
+    X = rinf * K - s
+    col = rinf - (rinf + X * H) * E
+    bH = b * H
+    pe = bH ** e if H > 0 else np.zeros_like(b)
+    g = 1 + beta_d * pe
+    Kp = a + c_k * bb
+    Y = Kp * H * g
+    Ew, Ed = np.exp(-Y / mu_w), np.exp(-Y / mu_dd)
+    Td = (1 - f0) * Ew + f0 * Ed
+    # bH held at its value at the turning point of H (1 + beta_B bH) for beta_B < 0 (osoaa2026.bh_max)
+    bh_hold = bH > _bh_max(beta_B)
+    bHu = np.where(bh_hold, _bh_max(beta_B), bH)
+    Z = kap * H * (1 + beta_B * bHu)
+    Tu = np.exp(-Z / mu_v)
+    k = shape[SH_MINN]
+    if k != 1.:
+        eta_d, eta_u = shape[12], shape[13]
+        dif = 2 / (k + 1)
+        pd = (1 - f0) * np.exp(-eta_d * bH / mu_w)
+        pu = np.exp(-eta_u * bH / mu_v)
+        mw, mv = mu_w ** (k - 1) - dif, mu_v ** (k - 1) - dif
+        P, U = dif + pd * mw, dif + pu * mv
+        C = (k + 1) ** 2 / 4
+        Mn = C * P * U
+    else:
+        Mn = np.ones_like(a)
+    fb = Mn * Td * Tu
+    if not jac:
+        return col, fb, None
+    # column: d col / d (rinf, K, s, H) holding the others; d K / d (a, bb, b) (0 where clamped: X = 0 there)
+    c_r = 1 - (1 + K * H) * E
+    c_K = H * H * E * X
+    c_s = H * E
+    c_H = E * (s + X * H * K)
+    dKa = np.where(clamp, 0., (1 - f0) * (2 * a + Gw * b) / (2 * Sw * mu_w) + f0 * (2 * a + Gd * b) / (2 * Sd * mu_d)
+                   + D_C / mu_v)
+    dKbb = np.where(clamp, 0., D_C * (1 + c1) / mu_v)
+    dKb = np.where(clamp, 0., (1 - f0) * Gw * a / (2 * Sw * mu_w) + f0 * Gd * a / (2 * Sd * mu_d))
+    # bottom: through Y (Td), Z (Tu) and bH (g, M)
+    dTd_dY = -(1 - f0) * Ew / mu_w - f0 * Ed / mu_dd
+    dpe = e * pe / np.where(b > 0, b, 1.)  # d (bH)^e / d b
+    dY_da, dY_dbb = H * g, c_k * H * g
+    dY_db = Kp * H * beta_d * dpe
+    dY_dH = Kp * (g + beta_d * e * pe)
+    dTu_dZ = -Tu / mu_v
+    dZ_dk = H * (1 + beta_B * bHu)
+    dZ_db = np.where(bh_hold, 0., kap * beta_B * H * H)
+    dZ_dH = np.where(bh_hold, kap * (1 + beta_B * bHu), kap * (1 + 2 * beta_B * bH))
+    if k != 1.:
+        dM_dbH = C * (pd * mw * (-eta_d / mu_w) * U + P * pu * mv * (-eta_u / mu_v))
+    else:
+        dM_dbH = np.zeros_like(a)
+    MTu, MTd = Mn * Tu, Mn * Td
+    f_a = MTu * dTd_dY * dY_da + MTd * dTu_dZ * dZ_dk
+    f_bb = MTu * dTd_dY * dY_dbb + MTd * dTu_dZ * dZ_dk
+    f_b = MTu * dTd_dY * dY_db + MTd * dTu_dZ * dZ_db + dM_dbH * H * Td * Tu
+    f_H = MTu * dTd_dY * dY_dH + MTd * dTu_dZ * dZ_dH + dM_dbH * b * Td * Tu
+    return col, fb, (c_r, c_K * dKa, c_K * dKbb, c_K * dKb, c_s, c_H, f_a, f_bb, f_b, f_H)
+
+
 def shallow_rrs_np(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, B, illum, level, eta, gamma,
-                   mu_s, mu_v, du_c, du_b, jac):
+                   mu_s, mu_v, shape, ext, jac):
     r'''
     Above-water remote sensing reflectance on the fine grid and its Jacobian.
 
@@ -59,7 +201,8 @@ def shallow_rrs_np(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, B, 
     :param level: level of the deep water relationship, 1 (0+) or 0 (0-)
     :param eta, gamma: coefficients of the transfer across the surface
     :param mu_s, mu_v: cosines of the refracted sun and viewing zenith angles
-    :param du_c, du_b: coefficients of the path elongation factors (column, bottom)
+    :param shape: form and coefficients of the shallow water terms and of the transfer (see the module)
+    :param ext: inputs of the form :data:`F4` per wavelength (see the module), (0, n_wl) for :data:`LEE`
     :param jac: compute the Jacobian
     :return: Rrs (n_wl), Jacobian (n_wl, n_param) with respect to (log10
         conc, depth, bottom parameters), or (log10 conc) if `deep`; shape
@@ -80,50 +223,74 @@ def shallow_rrs_np(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, B, 
         dF_da, dF_db = dF_dX * (-B[2] * X / a), dF_dX * (B[2] * X / bb)
     n = aw.shape[0]
     n_iop = conc.shape[0]
+    Et = eta * shape[SH_C]
+    gB = gamma if shape[SH_RHO] <= 0 else np.pi * shape[SH_RHO]
     if deep:
         if level == 1:
             R, dR_dF = F, np.ones(n)
         else:
             q = 1 - gamma * F
-            R, dR_dF = eta * F / q, eta / q ** 2
+            R, dR_dF = Et * F / q, Et / q ** 2
         if not jac:
             return R, np.zeros((n, 0))
         dR_da, dR_db = dR_dF * dF_da, dR_dF * dF_db
         J = (dR_da[:, None] * A.T + dR_db[:, None] * Bs.T) * (conc * LN10)
         return R, J
     if level == 1:
-        den = eta + gamma * F
-        rdp, drdp_dF = F / den, eta / den ** 2
+        den = Et + gamma * F
+        rdp, drdp_dF = F / den, Et / den ** 2
     else:
         rdp, drdp_dF = F, np.ones(n)
-    kap = a + bb
-    u = bb / kap
-    sC, sB = np.sqrt(1 + du_c[1] * u), np.sqrt(1 + du_b[1] * u)
-    gC, gB = 1 / mu_s + du_c[0] * sC / mu_v, 1 / mu_s + du_b[0] * sB / mu_v
-    K_C, K_B = kap * gC, kap * gB
-    T_C, T_B = np.exp(-K_C * depth), np.exp(-K_B * depth)
-    rrs = rdp * (1 - T_C) + rhob * T_B
-    q = 1 - gamma * rrs
-    R = eta * rrs / q
+    drdp_da, drdp_db = drdp_dF * dF_da, drdp_dF * dF_db
+    if shape[0] == F4:
+        Bt, S = ext[1:1 + n_iop], ext[2 + n_iop:2 + 2 * n_iop]
+        b = ext[0] + conc @ Bt
+        s = ext[1 + n_iop] + conc @ S
+        f0 = ext[2 + 2 * n_iop]
+        col, fb, d = _f4_np(a, bb, b, s, rdp, depth, f0, mu_s, mu_v, shape, jac)
+        bot = rhob * fb
+        if jac:
+            c_r, c_a, c_bb, c_b, c_s, c_H, f_a, f_bb, f_b, f_H = d
+            dcol_da, dcol_db = c_r * drdp_da + c_a, c_r * drdp_db + c_bb
+            dbot_da, dbot_db = rhob * f_a, rhob * f_bb
+            dcol_dbt, dbot_dbt, dcol_ds = c_b, rhob * f_b, c_s
+            dcol_dH, dbot_dH = c_H, rhob * f_H
+    else:
+        kap = a + bb
+        u = bb / kap
+        sC, sB = np.sqrt(1 + shape[2] * u), np.sqrt(1 + shape[4] * u)
+        gC_, gB_ = 1 / mu_s + shape[1] * sC / mu_v, 1 / mu_s + shape[3] * sB / mu_v
+        K_C, K_B = kap * gC_, kap * gB_
+        T_C, fb = np.exp(-K_C * depth), np.exp(-K_B * depth)
+        col = rdp * (1 - T_C)
+        bot = rhob * fb
+        if jac:
+            hC = kap * shape[1] * shape[2] / (2 * sC) / mu_v
+            hB = kap * shape[3] * shape[4] / (2 * sB) / mu_v
+            du_da, du_db = -bb / kap ** 2, a / kap ** 2
+            cc, bt = rdp * depth * T_C, rhob * depth * fb
+            dcol_da = drdp_da * (1 - T_C) + cc * (gC_ + hC * du_da)
+            dcol_db = drdp_db * (1 - T_C) + cc * (gC_ + hC * du_db)
+            dbot_da, dbot_db = -bt * (gB_ + hB * du_da), -bt * (gB_ + hB * du_db)
+            dcol_dH, dbot_dH = rdp * K_C * T_C, -rhob * K_B * fb
+    rrs = col + bot
+    q = 1 - gamma * col - gB * bot
+    R = Et * rrs / q
     if not jac:
         return R, np.zeros((n, 0))
-    dR = eta / q ** 2
-    # derivatives of K with respect to a and bb, through kappa and u
-    hC = kap * du_c[0] * du_c[1] / (2 * sC) / mu_v
-    hB = kap * du_b[0] * du_b[1] / (2 * sB) / mu_v
-    du_da, du_db = -bb / kap ** 2, a / kap ** 2
-    col, bot = rdp * depth * T_C, rhob * depth * T_B
-    drrs_da = drdp_dF * dF_da * (1 - T_C) + col * (gC + hC * du_da) - bot * (gB + hB * du_da)
-    drrs_db = drdp_dF * dF_db * (1 - T_C) + col * (gC + hC * du_db) - bot * (gB + hB * du_db)
+    dRc, dRb = Et * (q + gamma * rrs) / q ** 2, Et * (q + gB * rrs) / q ** 2
     J = np.empty((n, n_iop + 1 + drhob.shape[0]))
-    J[:, :n_iop] = ((dR * drrs_da)[:, None] * A.T + (dR * drrs_db)[:, None] * Bs.T) * (conc * LN10)
-    J[:, n_iop] = dR * (rdp * K_C * T_C - rhob * K_B * T_B)
-    J[:, n_iop + 1:] = (dR * T_B)[:, None] * drhob.T
+    G = (dRc * dcol_da + dRb * dbot_da)[:, None] * A.T + (dRc * dcol_db + dRb * dbot_db)[:, None] * Bs.T
+    if shape[0] == F4:
+        G = G + (dRc * dcol_dbt + dRb * dbot_dbt)[:, None] * Bt.T + (dRc * dcol_ds)[:, None] * S.T
+    J[:, :n_iop] = G * (conc * LN10)
+    J[:, n_iop] = dRc * dcol_dH + dRb * dbot_dH
+    J[:, n_iop + 1:] = (dRb * fb)[:, None] * drhob.T
     return R, J
 
 
 def _shallow_rrs_loop(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, B, illum, level, eta, gamma,
-                      mu_s, mu_v, du_c, du_b, jac):
+                      mu_s, mu_v, shape, ext, jac):
     # same as shallow_rrs_np, one wavelength at a time (compiled with numba)
     n = aw.shape[0]
     n_iop = conc.shape[0]
@@ -133,6 +300,15 @@ def _shallow_rrs_loop(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, 
         n_par = n_iop if deep else n_iop + 1 + n_bot
     R = np.empty(n)
     J = np.zeros((n, n_par))
+    Et = eta * shape[SH_C]
+    gB = gamma if shape[SH_RHO] <= 0 else np.pi * shape[SH_RHO]
+    f4 = shape[0] == F4
+    g1, g0, mu_d, D_C, c1, beta_B, beta_d, mu_dd, c_k, e = (shape[1], shape[2], shape[3], shape[4], shape[5],
+                                                            shape[6], shape[7], shape[8], shape[9], shape[10])
+    km = shape[SH_MINN]
+    eta_d, eta_u = shape[12], shape[13]
+    bhm = _bh_max(beta_B)
+    H = depth
     for k in range(n):
         a = aw[k]
         bb = bbw[k]
@@ -158,52 +334,178 @@ def _shallow_rrs_loop(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, 
                 dR_dF = 1.
             else:
                 q = 1 - gamma * F
-                R[k] = eta * F / q
-                dR_dF = eta / q ** 2
+                R[k] = Et * F / q
+                dR_dF = Et / q ** 2
             if jac:
                 for i in range(n_iop):
                     J[k, i] = dR_dF * (dF_da * A[i, k] + dF_db * Bs[i, k]) * conc[i] * LN10
             continue
         if level == 1:
-            den = eta + gamma * F
+            den = Et + gamma * F
             rdp = F / den
-            drdp_dF = eta / den ** 2
+            drdp_dF = Et / den ** 2
         else:
             rdp = F
             drdp_dF = 1.
         kap = a + bb
-        u = bb / kap
-        sC = np.sqrt(1 + du_c[1] * u)
-        sB = np.sqrt(1 + du_b[1] * u)
-        gC = 1 / mu_s + du_c[0] * sC / mu_v
-        gB = 1 / mu_s + du_b[0] * sB / mu_v
-        K_C = kap * gC
-        K_B = kap * gB
-        T_C = np.exp(-K_C * depth)
-        T_B = np.exp(-K_B * depth)
-        rrs = rdp * (1 - T_C) + rhob[k] * T_B
-        q = 1 - gamma * rrs
-        R[k] = eta * rrs / q
+        dcol_dbt = 0.
+        dbot_dbt = 0.
+        dcol_ds = 0.
+        if f4:
+            b = ext[0, k]
+            s = ext[1 + n_iop, k]
+            for i in range(n_iop):
+                b += conc[i] * ext[1 + i, k]
+                s += conc[i] * ext[2 + n_iop + i, k]
+            f0 = ext[2 + 2 * n_iop, k]
+            Gw = g1 * mu_s + g0
+            Gd = g1 * mu_d + g0
+            Sw = np.sqrt(max(a * a + Gw * a * b, 1e-12))
+            Sd = np.sqrt(max(a * a + Gd * a * b, 1e-12))
+            Kr = (1 - f0) * Sw / mu_s + f0 * Sd / mu_d + D_C * (kap + c1 * bb) / mu_v
+            S0 = s / rdp
+            clamp = Kr < S0
+            K = S0 if clamp else Kr
+            E = np.exp(-K * H)
+            Xc = rdp * K - s
+            col = rdp - (rdp + Xc * H) * E
+            bH = b * H
+            pe = bH ** e if H > 0 else 0.
+            g = 1 + beta_d * pe
+            Kp = a + c_k * bb
+            Y = Kp * H * g
+            Ew = np.exp(-Y / mu_s)
+            Ed = np.exp(-Y / mu_dd)
+            Td = (1 - f0) * Ew + f0 * Ed
+            bHu = bH
+            hold = bH > bhm
+            if hold:
+                bHu = bhm
+            Tu = np.exp(-kap * H * (1 + beta_B * bHu) / mu_v)
+            Mn = 1.
+            dM = 0.
+            if km != 1.:
+                dif = 2 / (km + 1)
+                pd = (1 - f0) * np.exp(-eta_d * bH / mu_s)
+                pu = np.exp(-eta_u * bH / mu_v)
+                mw = mu_s ** (km - 1) - dif
+                mv = mu_v ** (km - 1) - dif
+                P = dif + pd * mw
+                U = dif + pu * mv
+                C = (km + 1) ** 2 / 4
+                Mn = C * P * U
+                dM = C * (pd * mw * (-eta_d / mu_s) * U + P * pu * mv * (-eta_u / mu_v))
+            fb = Mn * Td * Tu
+            bot = rhob[k] * fb
+            if jac:
+                c_r = 1 - (1 + K * H) * E
+                c_K = H * H * E * Xc
+                if clamp:
+                    dKa = 0.
+                    dKbb = 0.
+                    dKb = 0.
+                else:
+                    dKa = ((1 - f0) * (2 * a + Gw * b) / (2 * Sw * mu_s) + f0 * (2 * a + Gd * b) / (2 * Sd * mu_d)
+                           + D_C / mu_v)
+                    dKbb = D_C * (1 + c1) / mu_v
+                    dKb = (1 - f0) * Gw * a / (2 * Sw * mu_s) + f0 * Gd * a / (2 * Sd * mu_d)
+                dcol_da = c_r * drdp_dF * dF_da + c_K * dKa
+                dcol_db = c_r * drdp_dF * dF_db + c_K * dKbb
+                dcol_dbt = c_K * dKb
+                dcol_ds = H * E
+                dcol_dH = E * (s + Xc * H * K)
+                dTd_dY = -(1 - f0) * Ew / mu_s - f0 * Ed / mu_dd
+                dpe = e * pe / b if b > 0 else 0.
+                dTu_dZ = -Tu / mu_v
+                dZ_dk = H * (1 + beta_B * bHu)
+                dZ_db = 0. if hold else kap * beta_B * H * H
+                dZ_dH = kap * (1 + beta_B * bHu) if hold else kap * (1 + 2 * beta_B * bH)
+                MTu = Mn * Tu
+                MTd = Mn * Td
+                rb = rhob[k]
+                dbot_da = rb * (MTu * dTd_dY * H * g + MTd * dTu_dZ * dZ_dk)
+                dbot_db = rb * (MTu * dTd_dY * c_k * H * g + MTd * dTu_dZ * dZ_dk)
+                dbot_dbt = rb * (MTu * dTd_dY * Kp * H * beta_d * dpe + MTd * dTu_dZ * dZ_db + dM * H * Td * Tu)
+                dbot_dH = rb * (MTu * dTd_dY * Kp * (g + beta_d * e * pe) + MTd * dTu_dZ * dZ_dH + dM * b * Td * Tu)
+        else:
+            u = bb / kap
+            sC = np.sqrt(1 + shape[2] * u)
+            sB = np.sqrt(1 + shape[4] * u)
+            gC_ = 1 / mu_s + shape[1] * sC / mu_v
+            gB_ = 1 / mu_s + shape[3] * sB / mu_v
+            K_C = kap * gC_
+            K_B = kap * gB_
+            T_C = np.exp(-K_C * H)
+            fb = np.exp(-K_B * H)
+            col = rdp * (1 - T_C)
+            bot = rhob[k] * fb
+            if jac:
+                hC = kap * shape[1] * shape[2] / (2 * sC) / mu_v
+                hB = kap * shape[3] * shape[4] / (2 * sB) / mu_v
+                du_da = -bb / kap ** 2
+                du_db = a / kap ** 2
+                cc = rdp * H * T_C
+                bt = rhob[k] * H * fb
+                dcol_da = drdp_dF * dF_da * (1 - T_C) + cc * (gC_ + hC * du_da)
+                dcol_db = drdp_dF * dF_db * (1 - T_C) + cc * (gC_ + hC * du_db)
+                dbot_da = -bt * (gB_ + hB * du_da)
+                dbot_db = -bt * (gB_ + hB * du_db)
+                dcol_dH = rdp * K_C * T_C
+                dbot_dH = -rhob[k] * K_B * fb
+        rrs = col + bot
+        q = 1 - gamma * col - gB * bot
+        R[k] = Et * rrs / q
         if not jac:
             continue
-        dR = eta / q ** 2
-        hC = kap * du_c[0] * du_c[1] / (2 * sC) / mu_v
-        hB = kap * du_b[0] * du_b[1] / (2 * sB) / mu_v
-        du_da = -bb / kap ** 2
-        du_db = a / kap ** 2
-        col = rdp * depth * T_C
-        bot = rhob[k] * depth * T_B
-        drrs_da = drdp_dF * dF_da * (1 - T_C) + col * (gC + hC * du_da) - bot * (gB + hB * du_da)
-        drrs_db = drdp_dF * dF_db * (1 - T_C) + col * (gC + hC * du_db) - bot * (gB + hB * du_db)
+        dRc = Et * (q + gamma * rrs) / q ** 2
+        dRb = Et * (q + gB * rrs) / q ** 2
+        ga = dRc * dcol_da + dRb * dbot_da
+        gb = dRc * dcol_db + dRb * dbot_db
+        gt = dRc * dcol_dbt + dRb * dbot_dbt
+        gs = dRc * dcol_ds
         for i in range(n_iop):
-            J[k, i] = dR * (drrs_da * A[i, k] + drrs_db * Bs[i, k]) * conc[i] * LN10
-        J[k, n_iop] = dR * (rdp * K_C * T_C - rhob[k] * K_B * T_B)
+            v = ga * A[i, k] + gb * Bs[i, k]
+            if f4:
+                v += gt * ext[1 + i, k] + gs * ext[2 + n_iop + i, k]
+            J[k, i] = v * conc[i] * LN10
+        J[k, n_iop] = dRc * dcol_dH + dRb * dbot_dH
         for j in range(n_bot):
-            J[k, n_iop + 1 + j] = dR * drhob[j, k] * T_B
+            J[k, n_iop + 1 + j] = dRb * drhob[j, k] * fb
     return R, J
 
 
+def column_bottom_np(conc, depth, rhob, aw, bbw, A, Bs, relation, B, illum, level, eta, gamma, mu_s, mu_v,
+                     shape, ext):
+    r'''
+    Subsurface reflectance of the column :math:`r_{rs}^C` and of the bottom
+    :math:`r_{rs}^B` (sr-1) on the fine grid, same arguments as
+    :func:`shallow_rrs_np`.
+    '''
+    a = aw + conc @ A
+    bb = bbw + conc @ Bs
+    if relation == POLY2:
+        u = bb / (a + bb)
+        F = (B[0] * u + B[1] * u * u) * illum
+    else:
+        X = (bb / a) ** B[2]
+        F = B[0] * X / (B[1] + X) * illum
+    Et = eta * shape[SH_C]
+    rdp = F / (Et + gamma * F) if level == 1 else F
+    if shape[0] == F4:
+        n_iop = conc.shape[0]
+        b = ext[0] + conc @ ext[1:1 + n_iop]
+        s = ext[1 + n_iop] + conc @ ext[2 + n_iop:2 + 2 * n_iop]
+        col, fb, _ = _f4_np(a, bb, b, s, rdp, depth, ext[2 + 2 * n_iop], mu_s, mu_v, shape, False)
+        return col, rhob * fb
+    kap = a + bb
+    u = bb / kap
+    K_C = kap * (1 / mu_s + shape[1] * np.sqrt(1 + shape[2] * u) / mu_v)
+    K_B = kap * (1 / mu_s + shape[3] * np.sqrt(1 + shape[4] * u) / mu_v)
+    return rdp * (1 - np.exp(-K_C * depth)), rhob * np.exp(-K_B * depth)
+
+
 if HAS_NUMBA:
+    _bh_max = njit(**JIT)(_bh_max)
     shallow_rrs_nb = njit(**JIT)(_shallow_rrs_loop)
 else:  # pragma: no cover
     shallow_rrs_nb = None

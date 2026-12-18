@@ -54,7 +54,7 @@ scaled here (see `sd_scale` of :class:`~GRSshallowat.image.PixelInversion`).
 '''
 import numpy as np
 
-from ._kernels import HAS_NUMBA, JIT, shallow_rrs_nb, _shallow_rrs_loop
+from ._kernels import HAS_NUMBA, JIT, SH_C, SH_RHO, shallow_rrs_nb, _shallow_rrs_loop
 
 #: Columns of the output of :func:`fit_batch` before the IOPs, fractions and parameters
 FIXED_COLUMNS = ('depth', 'depth_sd', 'chi2', 'chi2_deep', 'optically_deep', 'bottom_share', 'nfev', 'status',
@@ -183,7 +183,7 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, mix_mode, n_em, k, n_off, 
     # residuals (M Rrs + offset) w - Rs on the bands (0 for the missing bands, w = 0), whitened by Wp if not
     # empty, then the residual of the prior of the offset if n_off, and their Jacobian; x = IOPs (k), [offset],
     # [depth, bottom parameters]
-    aw, bbw, A, Bs, rho_pi, illum, B, du_c, du_b = model
+    aw, bbw, A, Bs, rho_pi, illum, B, shape, ext = model
     kw = k + n_off
     relation, level, eta, gamma, mu_s, mu_v = scal
     n_hr = aw.shape[0]
@@ -201,7 +201,7 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, mix_mode, n_em, k, n_off, 
         rhob = f @ rho_pi
         drhob = np.ascontiguousarray(Jf.T) @ rho_pi
     R, Jhr = _rrs(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, B, illum, level, eta, gamma,
-                  mu_s, mu_v, du_c, du_b, True)
+                  mu_s, mu_v, shape, ext, True)
     nb = Rs.shape[0]
     ph = Jhr.shape[1]
     p = ph + n_off
@@ -321,36 +321,27 @@ def _lm(x0, lower, upper, deep, Rs, w, M, lo, hi, model, scal, mix_mode, n_em, k
 
 def _column_bottom(x, model, scal, mix_mode, n_em, k, kw):
     # subsurface reflectance of the column and of the bottom on the fine grid (PixelInversion.components);
-    # depth at x[kw] (kw = k, or k + 1 with the offset)
-    aw, bbw, A, Bs, rho_pi, illum, B, du_c, du_b = model
+    # depth at x[kw] (kw = k, or k + 1 with the offset): from the kernel without bottom (inverse of the transfer
+    # gives the column) and with rho/pi = 1 (the bottom factor), for any form of the terms and of the transfer
+    aw, bbw, A, Bs, rho_pi, illum, B, shape, ext = model
     relation, level, eta, gamma, mu_s, mu_v = scal
     n = aw.shape[0]
     f = _fractions(x[kw + 1:], mix_mode, n_em)
     rhob = f @ rho_pi
     depth = x[kw]
-    col = np.empty(n)
-    bot = np.empty(n)
-    for q in range(n):
-        a = aw[q]
-        bb = bbw[q]
-        for i in range(k):
-            c = 10. ** x[i]
-            a += c * A[i, q]
-            bb += c * Bs[i, q]
-        if relation == 1:
-            u = bb / (a + bb)
-            F = (B[0] * u + B[1] * u * u) * illum[q]
-        else:
-            X = (bb / a) ** B[2]
-            F = B[0] * X / (B[1] + X) * illum[q]
-        rdp = F / (eta + gamma * F) if level == 1 else F
-        kap = a + bb
-        u = bb / kap
-        K_C = kap * (1 / mu_s + du_c[0] * np.sqrt(1 + du_c[1] * u) / mu_v)
-        K_B = kap * (1 / mu_s + du_b[0] * np.sqrt(1 + du_b[1] * u) / mu_v)
-        col[q] = rdp * (1 - np.exp(-K_C * depth))
-        bot[q] = rhob[q] * np.exp(-K_B * depth)
-    return col, bot
+    conc = np.empty(k)
+    for i in range(k):
+        conc[i] = 10. ** x[i]
+    nob = np.zeros((0, n))
+    R0, _ = _rrs(conc, depth, False, np.zeros(n), nob, aw, bbw, A, Bs, relation, B, illum, level, eta, gamma,
+                 mu_s, mu_v, shape, ext, False)
+    R1, _ = _rrs(conc, depth, False, np.ones(n), nob, aw, bbw, A, Bs, relation, B, illum, level, eta, gamma,
+                 mu_s, mu_v, shape, ext, False)
+    Et = eta * shape[SH_C]
+    gB = gamma if shape[SH_RHO] <= 0 else np.pi * shape[SH_RHO]
+    col = R0 / (Et + gamma * R0)
+    fb = (R1 * (1 - gamma * col) - Et * col) / (Et + gB * R1)
+    return col, rhob * fb
 
 
 def _sd(J):
