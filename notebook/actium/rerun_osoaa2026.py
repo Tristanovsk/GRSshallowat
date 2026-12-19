@@ -8,7 +8,8 @@ in sigma_band, band_corr (20, 0.9) per date, deep_margin 0, Bands(step=4)),
 only the model changes:
 
 - ``F4_eued``: shallow='osoaa2026', transfer='osoaa_eued', sed_share 0.85
-  (default: waters with mineral particles);
+  (the median share of the OSOAA waters with mineral particles; the default
+  of shallow='osoaa2026' is 'chl' from GRSshallowat bb38bf0);
 - ``F4_eued_s03``: the same with sed_share 0.3 (more phytoplankton);
 - ``lee_eued``: shallow='lee1999' with transfer='osoaa_eued' (transfer only);
 - ``F4_eued_chl``: F4 with the share tied to Chl-a per pixel and date
@@ -47,7 +48,7 @@ FUS21 = at.DATA / 'fusion_v2.1.0'
 OUT = at.DATA / 'fusion_osoaa2026'
 WL = (432., 720.)
 RUNS = {
-    'F4_eued': dict(shallow='osoaa2026', transfer='osoaa_eued'),
+    'F4_eued': dict(shallow='osoaa2026', transfer='osoaa_eued', sed_share=0.85),
     'F4_eued_s03': dict(shallow='osoaa2026', transfer='osoaa_eued', sed_share=0.3),
     'lee_eued': dict(shallow='lee1999', transfer='osoaa_eued'),
     'F4_eued_chl': dict(shallow='osoaa2026', transfer='osoaa_eued', sed_share='chl'),
