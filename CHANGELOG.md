@@ -21,7 +21,11 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - Share of the mineral particles tied to Chl-a for that form (`sed_share='chl'`): the phytoplankton
   part of b_bp(550) is that of the OSOAA phytoplankton of the fit, 0.001645 Chl^0.620 (at most
   b_bp(550)), the rest is mineral (`osoaa2026.share_from_chl`); the fit sets the share per pixel,
-  with the exact Jacobian. The methods of `ShallowWater` taking `a`, `bb` get `chl`.
+  with the exact Jacobian. It is the default of that form (`sed_share=None`), so that no share has
+  to be chosen; the methods of `ShallowWater` taking `a`, `bb` then need `chl` (new argument), or set
+  a number (`osoaa2026.SED_SHARE`, 0.85, the median share of the OSOAA waters with mineral particles).
+  On ACTIUM (joint fit B) it gives the depths of the fixed share 0.85 within 0.03 m, with a share of
+  0-0.4 in clear water and 0.7-1 in turbid water.
 
 ### Changed
 - Compiled kernel (`_kernels`): the Lee coefficients `du_c, du_b` are replaced by `shape` (form,

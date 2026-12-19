@@ -33,17 +33,17 @@ def test_column_tends_to_deep_and_single_scattering():
     a, bb = _iops()
     rho = np.full(WL.shape, 0.2)
     deep = m.rrs_deep(a, bb, wl=WL)
-    col, bot = m.rrs_components(a, bb, rho, 200., wl=WL)
+    col, bot = m.rrs_components(a, bb, rho, 200., wl=WL, chl=2.)
     np.testing.assert_allclose(col, deep, rtol=1e-10)
     assert np.all(bot < 1e-12)
-    np.testing.assert_allclose(m.Rrs(a, bb, rho, 200., wl=WL), m.Rrs_deep(a, bb, wl=WL), rtol=1e-8)
+    np.testing.assert_allclose(m.Rrs(a, bb, rho, 200., wl=WL, chl=2.), m.Rrs_deep(a, bb, wl=WL), rtol=1e-8)
     # slope of the column at H = 0: the single scattering
     h = 1e-5
-    b, s, f0 = m.scattering(a, bb, WL)
-    col = m.rrs_components(a, bb, rho, h, wl=WL)[0]
+    b, s, f0 = m.scattering(a, bb, WL, chl=2.)
+    col = m.rrs_components(a, bb, rho, h, wl=WL, chl=2.)[0]
     np.testing.assert_allclose(col / h, s, rtol=1e-3)
     # bottom term at H = 0: rho/pi
-    np.testing.assert_allclose(m.rrs_components(a, bb, rho, 0., wl=WL)[1], rho / np.pi, rtol=1e-12)
+    np.testing.assert_allclose(m.rrs_components(a, bb, rho, 0., wl=WL, chl=2.)[1], rho / np.pi, rtol=1e-12)
 
 
 def test_transfer_eued():
@@ -51,8 +51,8 @@ def test_transfer_eued():
     # lowers Rrs (the 'osoaa' transfer overestimates it by 3-8 % for albedos 0.25-0.6)
     a, bb = _iops(0.5, 0.05, 0.005)
     rho = np.full(WL.shape, 0.5)
-    m = {t: sw.ShallowWater(sza=30., vza=10., azi=120., shallow='osoaa2026', transfer=t)
-         for t in ('osoaa', 'osoaa_eued')}
+    m = {t: sw.ShallowWater(sza=30., vza=10., azi=120., shallow='osoaa2026', transfer=t,
+                            sed_share=F.SED_SHARE) for t in ('osoaa', 'osoaa_eued')}
     np.testing.assert_allclose(m['osoaa_eued'].Rrs_deep(a, bb, wl=WL), m['osoaa'].Rrs_deep(a, bb, wl=WL))
     np.testing.assert_allclose(m['osoaa_eued'].Rrs(a, bb, rho, 300., wl=WL), m['osoaa'].Rrs_deep(a, bb, wl=WL),
                                rtol=1e-8)
@@ -86,6 +86,12 @@ def test_sed_share_chl():
     assert m.particle_share(bb, WL, chl=2.).item() == pytest.approx(s, rel=1e-10)
     with pytest.raises(ValueError, match='needs chl'):
         m.Rrs(a, bb, rho, 1.5, wl=WL)
+    # the default share is tied to Chl-a
+    default = sw.ShallowWater(sza=30., vza=10., azi=120., shallow='osoaa2026')
+    assert default.sed_share == 'chl'
+    np.testing.assert_allclose(default.Rrs(a, bb, rho, 1.5, wl=WL, chl=2.), m.Rrs(a, bb, rho, 1.5, wl=WL, chl=2.))
+    with pytest.raises(ValueError, match='needs chl'):
+        default.Rrs(a, bb, rho, 1.5, wl=WL)
     with pytest.raises(ValueError, match='sed_share'):
         sw.ShallowWater(shallow='osoaa2026', sed_share='phy')
 
@@ -95,10 +101,10 @@ def test_minnaert_factor():
     assert np.all(F.minnaert_factor(1., np.ones(3), 2., 0.2, 0.9, 0.95) == 1)
     # deep in a turbid column, all light diffuse: M -> (k + 1)^2/4 (2/(k + 1))^2 = 1
     assert F.minnaert_factor(0.7, 50., 10., 0.2, 0.9, 0.95) == pytest.approx(1., abs=1e-6)
-    m = sw.ShallowWater(sza=30., vza=10., azi=120., shallow='osoaa2026', minnaert_k=1.4)
+    m = sw.ShallowWater(sza=30., vza=10., azi=120., shallow='osoaa2026', minnaert_k=1.4, sed_share=F.SED_SHARE)
     a, bb = _iops()
     rho = np.full(WL.shape, 0.2)
-    lam = sw.ShallowWater(sza=30., vza=10., azi=120., shallow='osoaa2026')
+    lam = sw.ShallowWater(sza=30., vza=10., azi=120., shallow='osoaa2026', sed_share=F.SED_SHARE)
     assert np.all(m.rrs_components(a, bb, rho, 1., wl=WL)[1] != lam.rrs_components(a, bb, rho, 1., wl=WL)[1])
     with pytest.raises(ValueError, match='Minnaert'):
         sw.ShallowWater(minnaert_k=0.7)
@@ -117,8 +123,8 @@ def test_fit_depth_bottom_osoaa2026():
     m = sw.ShallowWater(sza=30., vza=10., azi=120., shallow='osoaa2026', transfer='osoaa_eued')
     a, bb = _iops()
     em = sw.load_bottom(wl=WL).reflectance.sel(name=['Average White Sand', 'Average Zostera muelleri']).values
-    R = m.Rrs(a, bb, 0.7 * em[0] + 0.3 * em[1], 2.2, wl=WL)
-    fit = m.fit_depth_bottom(R, a, bb, em, sum_to_one=True, wl=WL)
+    R = m.Rrs(a, bb, 0.7 * em[0] + 0.3 * em[1], 2.2, wl=WL, chl=2.)
+    fit = m.fit_depth_bottom(R, a, bb, em, sum_to_one=True, wl=WL, chl=2.)
     # numerical Jacobian of scipy for this form
     assert fit['depth'] == pytest.approx(2.2, rel=1e-3)
     np.testing.assert_allclose(fit['fractions'], [0.7, 0.3], atol=1e-3)

@@ -31,7 +31,7 @@ coefficient.
 **Scattering from the backscattering.** GRSshallowat models :math:`a` and
 :math:`b_b`; the particles are those of the fit, a share :math:`s` of
 :math:`b_{bp}` from mineral particles and the rest from phytoplankton (`sed_share`
-of :class:`~GRSshallowat.model.ShallowWater`, default :data:`SED_SHARE`), with the backscattering ratios :math:`\tilde B_g(\lambda)` and
+of :class:`~GRSshallowat.model.ShallowWater`, default tied to Chl-a, below), with the backscattering ratios :math:`\tilde B_g(\lambda)` and
 the volume scattering functions per unit :math:`b_{bp}`,
 :math:`\chi_g(\psi, \lambda) = \tilde p_g(\psi)/\tilde B_g` (sr-1), of the
 OSOAA Mie computations (``data/osoaa2026_chi.npz``):
@@ -84,8 +84,9 @@ F4_NAMES = ('g1', 'g0', 'mu_d', 'D_C', 'c1', 'beta_B', 'beta_d', 'mu_dd', 'c_k',
 F4_COEF = np.array([-0.4373, 0.4077, 0.5232, 1.3479, 9.1103, -0.0366, 0.0865, 0.8843, 4.7446, 0.9165])
 #: share of the glory of the mineral particles in :math:`S_0`
 W_GLORY = 0.4116
-#: default share of the mineral particles in :math:`b_{bp}` (`sed_share` of
-#: :class:`~GRSshallowat.model.ShallowWater`): median of the OSOAA waters of the fit with mineral particles
+#: fixed share of the mineral particles in :math:`b_{bp}` of the functions of this module (`share` None; the
+#: default `sed_share` of :class:`~GRSshallowat.model.ShallowWater` is 'chl'): median of the OSOAA waters of
+#: the fit with mineral particles
 SED_SHARE = 0.85
 #: :math:`(p_0, p_1)` of the phytoplankton backscattering of the OSOAA waters of the fit,
 #: :math:`b_{bp}^{phy}(550) = p_0\, \mathrm{Chl}^{p_1}` (m-1, Chl in mg m-3; from their 560 nm value

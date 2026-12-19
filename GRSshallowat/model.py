@@ -707,7 +707,7 @@ class ShallowWater:
         (1: Lambertian; :func:`GRSshallowat.osoaa2026.minnaert_factor`)
     :param sed_share: share of the mineral particles in the particulate
         backscattering for ``shallow='osoaa2026'`` (0: phytoplankton only, 1:
-        mineral only; default :data:`GRSshallowat.osoaa2026.SED_SHARE`): sets
+        mineral only; default 'chl', below): sets
         the scattering coefficient and the single scattering of the column
         from :math:`b_{bp}`. It matters for dark bottoms and thin columns
         (the column term), little over bright bottoms. On the OSOAA runs of
@@ -715,10 +715,12 @@ class ShallowWater:
         0.85 for waters with mineral particles 3.1 / 1.7 % (2.7 / 1.6 % with
         the share of each water), 0 for phytoplankton only 1.9 / 2.0 %; 0.85
         in waters without mineral particles 45 / 3.5 %: set 0 for clear waters.
-        'chl': tied to Chl-a, the phytoplankton part of :math:`b_{bp}(550)`
-        being that of the OSOAA waters of the fit,
-        :func:`GRSshallowat.osoaa2026.share_from_chl` (the methods that take
-        `a`, `bb` then need `chl`)
+        'chl' (default, None): tied to Chl-a, the phytoplankton part of
+        :math:`b_{bp}(550)` being that of the OSOAA waters of the fit,
+        :func:`GRSshallowat.osoaa2026.share_from_chl`, so that no share has to
+        be chosen (ACTIUM: 0-0.4 in clear water, 0.7-1 in turbid water); the
+        methods that take `a`, `bb` then need `chl`, or set a number
+        (e.g. :data:`GRSshallowat.osoaa2026.SED_SHARE`, 0.85)
 
     Example::
 
@@ -753,12 +755,14 @@ class ShallowWater:
         self.transfer = transfer
         self.shallow = shallow
         self.minnaert_k = float(minnaert_k)
+        if sed_share is None:
+            sed_share = 'chl'
         if isinstance(sed_share, str):
             if sed_share != 'chl':
                 raise ValueError("sed_share must be within 0-1 or 'chl', got {!r}".format(sed_share))
             self.sed_share = sed_share
         else:
-            self.sed_share = osoaa2026.SED_SHARE if sed_share is None else float(sed_share)
+            self.sed_share = float(sed_share)
             if not 0 <= self.sed_share <= 1:
                 raise ValueError("sed_share must be within 0-1 or 'chl', got {}".format(sed_share))
         #: factor c of eta and reflectance rho_u of the surface for the upwelling diffuse light (transfer)
@@ -901,7 +905,7 @@ class ShallowWater:
 
     def _fixed_share(self):
         if self.sed_share == 'chl':
-            raise ValueError("sed_share='chl' needs chl (or the share)")
+            raise ValueError("sed_share='chl' (the default) needs chl, or set sed_share to a number")
         return self.sed_share
 
     def particle_share(self, bb, wl, chl=None, bbw=None):
@@ -914,7 +918,7 @@ class ShallowWater:
         if self.sed_share != 'chl':
             return self.sed_share
         if chl is None:
-            raise ValueError("sed_share='chl' needs chl")
+            raise ValueError("sed_share='chl' (the default) needs chl, or set sed_share to a number")
         wl = np.atleast_1d(np.asarray(wl, dtype=float))
         bbw = self.pure_water_bb(wl) if bbw is None else bbw
         bbp = np.asarray(bb, dtype=float) - bbw
