@@ -10,7 +10,9 @@ only the model changes:
 - ``F4_eued``: shallow='osoaa2026', transfer='osoaa_eued', sed_share 0.85
   (default: waters with mineral particles);
 - ``F4_eued_s03``: the same with sed_share 0.3 (more phytoplankton);
-- ``lee_eued``: shallow='lee1999' with transfer='osoaa_eued' (transfer only).
+- ``lee_eued``: shallow='lee1999' with transfer='osoaa_eued' (transfer only);
+- ``F4_eued_chl``: F4 with the share tied to Chl-a per pixel and date
+  (sed_share='chl', GRSshallowat feature/f4-osoaa2026, 7274265).
 
 Each run is compared with joint fit B of 2.1.0 (`data/actium/fusion_v2.1.0`,
 shallow='lee1999', transfer='osoaa'): classes, stations, confidence, false
@@ -48,6 +50,7 @@ RUNS = {
     'F4_eued': dict(shallow='osoaa2026', transfer='osoaa_eued'),
     'F4_eued_s03': dict(shallow='osoaa2026', transfer='osoaa_eued', sed_share=0.3),
     'lee_eued': dict(shallow='lee1999', transfer='osoaa_eued'),
+    'F4_eued_chl': dict(shallow='osoaa2026', transfer='osoaa_eued', sed_share='chl'),
 }
 enc = lambda ds: {v: {'dtype': 'float32', 'zlib': True} if ds[v].dtype.kind == 'f' else {'zlib': True}  # noqa: E731
                  for v in ds.data_vars}
@@ -135,7 +138,7 @@ def compare(runs, clear):
 BBP_BINS = [0., 0.01, 0.02, 0.04, 0.08, 1.]
 
 
-def split(names=('F4_eued', 'F4_eued_s03')):
+def split(names=('F4_eued', 'F4_eued_s03', 'F4_eued_chl')):
     '''
     Depth difference run - B by turbidity (bbp550 of B, median over the
     dates) and habitat class of B (fusion_tools.habitat), over the pixels
@@ -166,6 +169,15 @@ def split(names=('F4_eued', 'F4_eued_s03')):
                                                             'dH med': gg.dH.median(),
                                                             'MdAD': gg.dH.apply(lambda x: np.median(np.abs(x))),
                                                             'same hab. (%)': 100 * gg.same.mean()}).round(3).to_string())
+        if RUNS[n].get('sed_share') == 'chl':
+            from GRSshallowat.osoaa2026 import PHY_BBP550
+            q = PHY_BBP550[0] * o.chl ** PHY_BBP550[1]
+            s = 1 - xr.where(q < o.bbp550, q, o.bbp550) / o.bbp550
+            s = (s.median('date') if 'date' in s.dims else s).values[both]
+            gs = pd.Series(s).groupby([df.turbidity.values, df.habitat.values], observed=True)
+            log('{}: share of the mineral particles (median over the dates) by turbidity and habitat of B:\n'
+                .format(n) + pd.DataFrame({'q10': gs.quantile(0.1), 'median': gs.median(),
+                                          'q90': gs.quantile(0.9)}).round(3).to_string())
         sh = np.isin(hB, [1, 2, 3]) & np.isin(hc, [1, 2, 3])
         log('{}: habitat vs B (shallow in both): agreement {:.3f}, kappa {:.3f}, n {}'.format(n, *ft.kappa(hB[sh], hc[sh])))
     t = pd.concat(tabs, axis=1)
