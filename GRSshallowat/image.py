@@ -930,8 +930,9 @@ class PixelInversion:
     def _shape_ext(self):
         # form and coefficients of the shallow water terms, and the inputs per wavelength of the form
         # 'osoaa2026' (GRSshallowat._kernels), at the current geometry of the model
+        # (concentrations: chl, ag440, bbp550[, anap440])
         m = self.model
-        return m.kernel_shape(), m.kernel_ext(self.bands.wl_hr, self._Bs, self.bbw)
+        return m.kernel_shape(i_chl=0, i_bbp=2), m.kernel_ext(self.bands.wl_hr, self._Bs, self.bbw, i_bbp=2)
 
     def forward(self, x):
         '''

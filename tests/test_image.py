@@ -107,7 +107,9 @@ OPTIONS = [dict(), dict(level=0), dict(model='poly2_fd'), dict(model='grow_pow_k
            dict(sum_to_one=True), dict(albedo_bounds=(0.1, 1.5)), dict(nap=True), dict(transfer='lee2002'),
            dict(transfer='osoaa_eued'), dict(shallow='osoaa2026'), dict(shallow='osoaa2026', transfer='osoaa_eued'),
            dict(shallow='osoaa2026', minnaert_k=0.7, level=0, nap=True),
-           dict(shallow='osoaa2026', minnaert_k=1.4, model='grow_pow_k_fd', level=0)]
+           dict(shallow='osoaa2026', minnaert_k=1.4, model='grow_pow_k_fd', level=0),
+           dict(shallow='osoaa2026', transfer='osoaa_eued', sed_share='chl'),
+           dict(shallow='osoaa2026', sed_share='chl', nap=True, level=0)]
 
 
 def _x(inv, deep=False):
@@ -143,7 +145,8 @@ def test_evaluate_matches_shallow_water(endmembers, options):
     x = _x(inv)
     a, bb = inv.iops(x)
     rho = inv.mix.reflectance(x[inv.i_depth + 1:])
-    np.testing.assert_allclose(inv.evaluate(x)[0], m.Rrs(a, bb, rho, x[inv.i_depth], wl=hr), rtol=1e-12)
+    np.testing.assert_allclose(inv.evaluate(x)[0], m.Rrs(a, bb, rho, x[inv.i_depth], wl=hr, chl=10 ** x[0]),
+                               rtol=1e-12)
     np.testing.assert_allclose(inv.evaluate(np.r_[x[:inv.n_iop], np.inf])[0], m.Rrs_deep(a, bb, wl=hr),
                                rtol=1e-12)
 
@@ -205,7 +208,8 @@ def test_lm_fractions_jac(n_em):
 @needs_numba
 @pytest.mark.parametrize('options', [dict(), dict(sum_to_one=True), dict(albedo_bounds=(0.1, 1.5)), dict(nap=True),
                                      dict(model='poly2_fd'), dict(level=0), dict(shallow='osoaa2026'),
-                                     dict(shallow='osoaa2026', transfer='osoaa_eued', minnaert_k=0.7)])
+                                     dict(shallow='osoaa2026', transfer='osoaa_eued', minnaert_k=0.7),
+                                     dict(shallow='osoaa2026', transfer='osoaa_eued', sed_share='chl')])
 def test_fit_lm_matches_scipy(endmembers, options):
     # compiled Levenberg-Marquardt: same solution as scipy, shallow and optically deep water
     inv = {s: PixelInversion(Bands(CENTER, FWHM), endmembers, sza=20., vza=28., azi=134., solver=s, **options)
@@ -293,7 +297,7 @@ def test_multi_date_one_date_is_single_date(endmembers, options):
 
 
 @needs_numba
-@pytest.mark.parametrize('options', [dict(), dict(shallow='osoaa2026')])
+@pytest.mark.parametrize('options', [dict(), dict(shallow='osoaa2026'), dict(shallow='osoaa2026', sed_share='chl')])
 def test_multi_date_joint_fit(endmembers, options):
     # two sensors (bands, geometry), one depth and bottom, different waters; tide of the second date
     from GRSshallowat.image import MultiDateInversion

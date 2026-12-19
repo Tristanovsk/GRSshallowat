@@ -33,7 +33,11 @@ values, built by :meth:`GRSshallowat.model.ShallowWater.kernel_shape`):
   :math:`(\eta_d, \eta_u)` (form :data:`F4`; :math:`k = 1`: Lambertian);
 - ``shape[14]`` the factor :math:`c` of :math:`\eta` and ``shape[15]`` the
   reflectance of the surface for the upwelling diffuse light :math:`\rho_u`
-  (0: none) of the transfer across the surface
+  (0: none) of the transfer across the surface;
+- ``shape[16:20]`` the share of the mineral particles tied to Chl-a (form
+  :data:`F4`): :math:`(p_0, p_1)` of the phytoplankton backscattering
+  :math:`q = \min(p_0 C_{chl}^{p_1}, C_{bbp})` (:math:`p_0 = 0`: fixed share)
+  and the indices of :math:`C_{chl}` and :math:`C_{bbp}` in `conc`
 
 .. math::
 
@@ -47,8 +51,10 @@ tends to :math:`F` for large depths.
 
 `ext` (rows, n_wl) holds the inputs of the form :data:`F4` per wavelength:
 :math:`b_w`, the :math:`B^t_i` (n_iop rows), :math:`s_w`, the :math:`S_i`
-(n_iop rows) and the diffuse fraction of :math:`E_d(0^-)` :math:`f_0`;
-0 rows for :data:`LEE`.
+(n_iop rows), the diffuse fraction of :math:`E_d(0^-)` :math:`f_0` and the
+terms of the phytoplankton backscattering :math:`\Delta B^t`, :math:`\Delta S`
+(zero for a fixed share): :math:`b = b_w + \sum_i C_i B^t_i + q\, \Delta B^t`,
+:math:`s = s_w + \sum_i C_i S_i + q\, \Delta S`; 0 rows for :data:`LEE`.
 
 numba is optional (``pip install GRSshallowat[fast]``): without it, ``HAS_NUMBA``
 is False and :func:`shallow_rrs_np` (vectorized numpy, same results) is used.
@@ -71,9 +77,13 @@ LEE = 0
 #: form F4 fitted on OSOAA (``shape[0]``, :mod:`GRSshallowat.osoaa2026`)
 F4 = 1
 #: length of the array `shape`
-SHAPE_LEN = 16
+SHAPE_LEN = 20
 #: index of the Minnaert parameter, of the factor c and of rho_u in `shape`
 SH_MINN, SH_C, SH_RHO = 11, 14, 15
+#: index of (p0, p1, index of Chl-a, index of bbp) of the share tied to Chl-a in `shape`
+SH_PHY = 16
+#: number of rows of `ext` of the form F4 besides the 2 n_iop rows of the components
+EXT_EXTRA = 5
 
 LN10 = np.log(10.)
 
@@ -94,15 +104,28 @@ def lee_shape(du_c, du_b, c=1., rho_u=0.):
     return s
 
 
-def f4_shape(coef, minnaert_k=1., minnaert_eta=(0.153, 0.063), c=1., rho_u=0.):
-    '''array `shape` of the form :data:`F4`'''
+def f4_shape(coef, minnaert_k=1., minnaert_eta=(0.153, 0.063), c=1., rho_u=0., phy=(0., 0.), i_chl=0, i_bbp=2):
+    '''array `shape` of the form :data:`F4`; `phy` (p0, p1) of the share tied to Chl-a, (0, 0): fixed share'''
     s = np.zeros(SHAPE_LEN)
     s[0] = F4
     s[1:11] = coef
     s[SH_MINN] = minnaert_k
     s[12:14] = minnaert_eta
     s[SH_C], s[SH_RHO] = c, rho_u
+    s[SH_PHY:SH_PHY + 4] = (phy[0], phy[1], i_chl, i_bbp)
     return s
+
+
+def _phy_q(conc, shape):
+    # phytoplankton backscattering q = min(p0 C_chl^p1, C_bbp) and whether it is held at C_bbp
+    p0 = shape[SH_PHY]
+    if p0 <= 0:
+        return 0., False
+    c_chl, c_bbp = conc[int(shape[SH_PHY + 2])], conc[int(shape[SH_PHY + 3])]
+    q = p0 * c_chl ** shape[SH_PHY + 1]
+    if q >= c_bbp:
+        return c_bbp, True
+    return q, False
 
 
 def _bh_max(beta_B):
@@ -244,8 +267,10 @@ def shallow_rrs_np(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, B, 
     drdp_da, drdp_db = drdp_dF * dF_da, drdp_dF * dF_db
     if shape[0] == F4:
         Bt, S = ext[1:1 + n_iop], ext[2 + n_iop:2 + 2 * n_iop]
-        b = ext[0] + conc @ Bt
-        s = ext[1 + n_iop] + conc @ S
+        qp, held = _phy_q(conc, shape)
+        dBt, dS = ext[3 + 2 * n_iop], ext[4 + 2 * n_iop]
+        b = ext[0] + conc @ Bt + qp * dBt
+        s = ext[1 + n_iop] + conc @ S + qp * dS
         f0 = ext[2 + 2 * n_iop]
         col, fb, d = _f4_np(a, bb, b, s, rdp, depth, f0, mu_s, mu_v, shape, jac)
         bot = rhob * fb
@@ -282,8 +307,13 @@ def shallow_rrs_np(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, B, 
     J = np.empty((n, n_iop + 1 + drhob.shape[0]))
     G = (dRc * dcol_da + dRb * dbot_da)[:, None] * A.T + (dRc * dcol_db + dRb * dbot_db)[:, None] * Bs.T
     if shape[0] == F4:
-        G = G + (dRc * dcol_dbt + dRb * dbot_dbt)[:, None] * Bt.T + (dRc * dcol_ds)[:, None] * S.T
+        gt, gs = dRc * dcol_dbt + dRb * dbot_dbt, dRc * dcol_ds
+        G = G + gt[:, None] * Bt.T + gs[:, None] * S.T
     J[:, :n_iop] = G * (conc * LN10)
+    if shape[0] == F4 and shape[SH_PHY] > 0:
+        # d q / d log10 C: p1 q for Chl-a, or C_bbp when q is held at it
+        i = int(shape[SH_PHY + 3]) if held else int(shape[SH_PHY + 2])
+        J[:, i] += (gt * dBt + gs * dS) * ((qp if held else shape[SH_PHY + 1] * qp) * LN10)
     J[:, n_iop] = dRc * dcol_dH + dRb * dbot_dH
     J[:, n_iop + 1:] = (dRb * fb)[:, None] * drhob.T
     return R, J
@@ -309,6 +339,15 @@ def _shallow_rrs_loop(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, 
     eta_d, eta_u = shape[12], shape[13]
     bhm = _bh_max(beta_B)
     H = depth
+    qp = 0.
+    held = False
+    i_q = 0
+    dq = 0.
+    if f4:
+        qp, held = _phy_q(conc, shape)
+        if shape[SH_PHY] > 0:
+            i_q = int(shape[SH_PHY + 3]) if held else int(shape[SH_PHY + 2])
+            dq = (qp if held else shape[SH_PHY + 1] * qp) * LN10
     for k in range(n):
         a = aw[k]
         bb = bbw[k]
@@ -357,6 +396,8 @@ def _shallow_rrs_loop(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, 
             for i in range(n_iop):
                 b += conc[i] * ext[1 + i, k]
                 s += conc[i] * ext[2 + n_iop + i, k]
+            b += qp * ext[3 + 2 * n_iop, k]
+            s += qp * ext[4 + 2 * n_iop, k]
             f0 = ext[2 + 2 * n_iop, k]
             Gw = g1 * mu_s + g0
             Gd = g1 * mu_d + g0
@@ -468,6 +509,8 @@ def _shallow_rrs_loop(conc, depth, deep, rhob, drhob, aw, bbw, A, Bs, relation, 
             if f4:
                 v += gt * ext[1 + i, k] + gs * ext[2 + n_iop + i, k]
             J[k, i] = v * conc[i] * LN10
+        if f4 and dq != 0.:
+            J[k, i_q] += (gt * ext[3 + 2 * n_iop, k] + gs * ext[4 + 2 * n_iop, k]) * dq
         J[k, n_iop] = dRc * dcol_dH + dRb * dbot_dH
         for j in range(n_bot):
             J[k, n_iop + 1 + j] = dRb * drhob[j, k] * fb
@@ -493,8 +536,9 @@ def column_bottom_np(conc, depth, rhob, aw, bbw, A, Bs, relation, B, illum, leve
     rdp = F / (Et + gamma * F) if level == 1 else F
     if shape[0] == F4:
         n_iop = conc.shape[0]
-        b = ext[0] + conc @ ext[1:1 + n_iop]
-        s = ext[1 + n_iop] + conc @ ext[2 + n_iop:2 + 2 * n_iop]
+        qp = _phy_q(conc, shape)[0]
+        b = ext[0] + conc @ ext[1:1 + n_iop] + qp * ext[3 + 2 * n_iop]
+        s = ext[1 + n_iop] + conc @ ext[2 + n_iop:2 + 2 * n_iop] + qp * ext[4 + 2 * n_iop]
         col, fb, _ = _f4_np(a, bb, b, s, rdp, depth, ext[2 + 2 * n_iop], mu_s, mu_v, shape, False)
         return col, rhob * fb
     kap = a + bb
@@ -506,6 +550,7 @@ def column_bottom_np(conc, depth, rhob, aw, bbw, A, Bs, relation, B, illum, leve
 
 if HAS_NUMBA:
     _bh_max = njit(**JIT)(_bh_max)
+    _phy_q = njit(**JIT)(_phy_q)
     shallow_rrs_nb = njit(**JIT)(_shallow_rrs_loop)
 else:  # pragma: no cover
     shallow_rrs_nb = None

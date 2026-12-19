@@ -46,6 +46,16 @@ plus the share :data:`W_GLORY` of its glory (the backscattering peak of
 spheres; :math:`w < 1` stands for non-spherical grains). Water: Morel VSF,
 :math:`b_w = 2 b_{bw}`.
 
+**Share tied to Chl-a** (``sed_share='chl'``): the phytoplankton part of
+:math:`b_{bp}(550)` is that of the OSOAA phytoplankton of the fit,
+:math:`b_{bp}^{phy}(550) = p_0\, \mathrm{Chl}^{p_1}` (:data:`PHY_BBP550`, exact
+on those waters), at most :math:`b_{bp}(550)`, and the rest is mineral:
+:math:`s = 1 - \min(b_{bp}^{phy}/b_{bp}, 1)` (:func:`share_from_chl`).
+Both parts then take the spectral shape of :math:`b_{bp}` of the model, and
+:math:`b_p` and :math:`\beta_p` are linear in :math:`b_{bp}` and
+:math:`b_{bp}^{phy}`:
+:math:`b_p = b_{bp}/\tilde B_{sed} + b_{bp}^{phy} (1/\tilde B_{phy} - 1/\tilde B_{sed})`.
+
 **Coefficients** (:data:`F4_COEF`): fitted on the OSOAA runs of the ACTIUM
 case study (Amvrakikos Gulf): phytoplankton (Chl 0.2-10 mg m-3), CDOM
 (:math:`a_g(440)` 0-0.5 m-1), mineral particles (0-10 g m-3), depths
@@ -77,6 +87,10 @@ W_GLORY = 0.4116
 #: default share of the mineral particles in :math:`b_{bp}` (`sed_share` of
 #: :class:`~GRSshallowat.model.ShallowWater`): median of the OSOAA waters of the fit with mineral particles
 SED_SHARE = 0.85
+#: :math:`(p_0, p_1)` of the phytoplankton backscattering of the OSOAA waters of the fit,
+#: :math:`b_{bp}^{phy}(550) = p_0\, \mathrm{Chl}^{p_1}` (m-1, Chl in mg m-3; from their 560 nm value
+#: and spectral slope +0.347, residual < 2e-5 relative; Chl 0.2-10)
+PHY_BBP550 = (0.001645, 0.620)
 #: where the coefficients come from
 PROVENANCE = ('OSOAA_profile research/shallow-water, docs/source/dev/shallow_water/s20_chi_code.py (fit with the '
               'share of each water), s1_f4_code_oracle.npy; chi tables s20_chi.npz; 2026-12-18')
@@ -104,6 +118,20 @@ def chi_tables():
     with importlib.resources.files('GRSshallowat.data').joinpath('osoaa2026_chi.npz').open('rb') as f:
         z = np.load(f)
         return {k: (z[k] if z[k].ndim else float(z[k])) for k in z.files}
+
+
+def phy_bbp550(chl):
+    r'''phytoplankton backscattering at 550 nm (m-1) of the OSOAA waters of the fit, :data:`PHY_BBP550`'''
+    return PHY_BBP550[0] * np.asarray(chl, dtype=float) ** PHY_BBP550[1]
+
+
+def share_from_chl(chl, bbp550):
+    r'''
+    Share of the mineral particles in :math:`b_{bp}(550)` from Chl-a (mg m-3):
+    :math:`1 - \min(b_{bp}^{phy}(550)/b_{bp}(550), 1)` (:func:`phy_bbp550`).
+    '''
+    bbp550 = np.asarray(bbp550, dtype=float)
+    return 1 - np.minimum(phy_bbp550(chl), bbp550) / bbp550
 
 
 def particle_b_per_bbp(wl, share=None):

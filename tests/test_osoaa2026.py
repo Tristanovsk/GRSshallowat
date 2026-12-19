@@ -72,6 +72,24 @@ def test_sed_share():
         sw.ShallowWater(shallow='osoaa2026', sed_share=1.5)
 
 
+def test_sed_share_chl():
+    # share from Chl-a: the OSOAA phytoplankton bbp(550), the rest mineral; same model as that fixed share
+    assert F.phy_bbp550(1.) == pytest.approx(F.PHY_BBP550[0])
+    assert F.share_from_chl(1., F.PHY_BBP550[0]) == pytest.approx(0.)
+    assert F.share_from_chl(100., 0.001) == 0. and F.share_from_chl(0., 0.01) == 1.
+    a, bb = _iops(2., 0.1, 0.02)
+    rho = 0.2 * np.ones(WL.shape)
+    m = sw.ShallowWater(sza=30., vza=10., azi=120., shallow='osoaa2026', sed_share='chl')
+    s = float(F.share_from_chl(2., 0.02))
+    fixed = sw.ShallowWater(sza=30., vza=10., azi=120., shallow='osoaa2026', sed_share=s)
+    np.testing.assert_allclose(m.Rrs(a, bb, rho, 1.5, wl=WL, chl=2.), fixed.Rrs(a, bb, rho, 1.5, wl=WL), rtol=1e-10)
+    assert m.particle_share(bb, WL, chl=2.).item() == pytest.approx(s, rel=1e-10)
+    with pytest.raises(ValueError, match='needs chl'):
+        m.Rrs(a, bb, rho, 1.5, wl=WL)
+    with pytest.raises(ValueError, match='sed_share'):
+        sw.ShallowWater(shallow='osoaa2026', sed_share='phy')
+
+
 def test_minnaert_factor():
     # Lambertian: 1; dark k < 1 bottoms seen from above at high sun reflect less (mu^(k-1) > 1 for mu < 1 ...)
     assert np.all(F.minnaert_factor(1., np.ones(3), 2., 0.2, 0.9, 0.95) == 1)

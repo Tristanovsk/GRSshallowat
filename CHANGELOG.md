@@ -18,12 +18,19 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - Transfer across the surface written on the irradiance reflectance (`transfer='osoaa_eued'`): the
   bottom term is reflected back by the surface as a diffuse flux (within 1.7 % of OSOAA over bright
   bottoms, against up to 8 % for `'osoaa'`); same deep-water limit as `'osoaa'`.
+- Share of the mineral particles tied to Chl-a for that form (`sed_share='chl'`): the phytoplankton
+  part of b_bp(550) is that of the OSOAA phytoplankton of the fit, 0.001645 Chl^0.620 (at most
+  b_bp(550)), the rest is mineral (`osoaa2026.share_from_chl`); the fit sets the share per pixel,
+  with the exact Jacobian. The methods of `ShallowWater` taking `a`, `bb` get `chl`.
 
 ### Changed
 - Compiled kernel (`_kernels`): the Lee coefficients `du_c, du_b` are replaced by `shape` (form,
   coefficients, transfer) and `ext` (inputs of the form per wavelength); same results for
   `'lee1999'` (within 1e-16). `PixelInversion.components` and the bottom share of the compiled
-  solvers go through the kernel for any form.
+  solvers go through the kernel for any form. `shape` has 20 values and `ext` 5 + 2 n_iop rows
+  (the share tied to Chl-a). In a development checkout, delete the numba cache
+  (`GRSshallowat/__pycache__/*.nbi, *.nbc`) after changing `_kernels.py`: the cached compiled
+  solvers of `_lm` keep the kernel they were compiled with.
 
 ## [0.6.3] - 2026-12-13
 
