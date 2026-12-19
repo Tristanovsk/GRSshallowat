@@ -132,7 +132,51 @@ def compare(runs, clear):
     return best
 
 
+BBP_BINS = [0., 0.01, 0.02, 0.04, 0.08, 1.]
+
+
+def split(names=('F4_eued', 'F4_eued_s03')):
+    '''
+    Depth difference run - B by turbidity (bbp550 of B, median over the
+    dates) and habitat class of B (fusion_tools.habitat), over the pixels
+    shallow in both (depth of at.joint_best); habitat agreement (kappa).
+    '''
+    B = flags_int(xr.load_dataset(FUS21 / 'retrieval_joint3_B0_step4.nc'))
+    hB, bB = ft.habitat(B).values, at.joint_best(B).depth.values
+    med = lambda v: (v.median('date') if 'date' in v.dims else v).values  # noqa: E731
+    bbp = med(B.bbp550)
+    lab = {i: ft.HABITAT_LABELS[i] for i in (1, 2, 3)}
+    tabs = {}
+    for n in names:
+        o = flags_int(xr.load_dataset(OUT / 'retrieval_joint3_B0_step4_{}.nc'.format(n)))
+        h = at.joint_best(o).depth.values
+        hc = ft.habitat(o).values
+        both = np.isfinite(h) & np.isfinite(bB) & np.isin(hB, list(lab))
+        df = pd.DataFrame({'turbidity': pd.cut(bbp[both], BBP_BINS), 'habitat': pd.Categorical(
+            [lab[int(c)] for c in hB[both]], categories=list(lab.values())),
+            'dH': h[both] - bB[both], 'H': bB[both], 'same': hc[both] == hB[both]})
+        g = df.groupby(['turbidity', 'habitat'], observed=True)
+        tabs[n] = pd.DataFrame({'n': g.size(), 'H B': g.H.median(), 'dH med': g.dH.median(),
+                                'dH q25': g.dH.quantile(0.25), 'dH q75': g.dH.quantile(0.75),
+                                'MdAD': g.dH.apply(lambda x: np.median(np.abs(x))),
+                                'same hab. (%)': 100 * g.same.mean()})
+        for by in ('turbidity', 'habitat'):
+            gg = df.groupby(by, observed=True)
+            log('{} by {}:\n'.format(n, by) + pd.DataFrame({'n': gg.size(), 'H B': gg.H.median(),
+                                                            'dH med': gg.dH.median(),
+                                                            'MdAD': gg.dH.apply(lambda x: np.median(np.abs(x))),
+                                                            'same hab. (%)': 100 * gg.same.mean()}).round(3).to_string())
+        sh = np.isin(hB, [1, 2, 3]) & np.isin(hc, [1, 2, 3])
+        log('{}: habitat vs B (shallow in both): agreement {:.3f}, kappa {:.3f}, n {}'.format(n, *ft.kappa(hB[sh], hc[sh])))
+    t = pd.concat(tabs, axis=1)
+    log('depth difference run - B (m) by turbidity (bbp550 of B, m-1) and habitat of B:\n'
+        + t.round(3).to_string())
+    t.to_csv(OUT / 'split_turbidity_habitat.csv')
+
+
 def main(args):
+    if 'split' in args:
+        return split()
     import invRrs
     test = 'test' in args
     names = [a for a in args if a in RUNS] or list(RUNS)
