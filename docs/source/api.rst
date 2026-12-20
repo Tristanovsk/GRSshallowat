@@ -13,6 +13,7 @@ invRrs (:py:class:`invRrs.data.auxdata.iopw`,
    :recursive:
 
    GRSshallowat.model
+   GRSshallowat.osoaa2026
    GRSshallowat.bottom
    GRSshallowat.image
    GRSshallowat.fusion

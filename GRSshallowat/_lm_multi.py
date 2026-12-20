@@ -58,7 +58,7 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, mix_mode, n_em, k, h0, b0,
               offw, Wp):
     # residuals of all the dates (bands concatenated, then the priors of the offsets if n_off) and their
     # Jacobian with respect to x
-    aw, bbw, A, Bs, rho_pi, illum, B, du_c, du_b = model
+    aw, bbw, A, Bs, rho_pi, illum, B, shape, ext = model
     relation, level, eta, gamma, mu_s, mu_v = scal
     D = h0.shape[0] - 1
     nb = Rs.shape[0]
@@ -87,7 +87,8 @@ def _evaluate(x, deep, Rs, w, M, lo, hi, model, scal, mix_mode, n_em, k, h0, b0,
         R, Jhr = _lm._rrs(conc, depth, deep, np.ascontiguousarray(rhob[a:b]),
                           np.ascontiguousarray(drhob[:, a:b]), aw[a:b], bbw[a:b],
                           np.ascontiguousarray(A[:, a:b]), np.ascontiguousarray(Bs[:, a:b]), relation, B[d],
-                          illum[a:b], level, eta[d], gamma[d], mu_s[d], mu_v[d], du_c, du_b, True)
+                          illum[a:b], level, eta[d], gamma[d], mu_s[d], mu_v[d], shape,
+                          np.ascontiguousarray(ext[:, a:b]), True)
         # columns of the kernel: concentrations (k), [depth, bottom parameters]
         for bb in range(b0[d], b0[d + 1]):
             if w[bb] == 0.:
@@ -321,7 +322,7 @@ def _fit_pixel(Rs, w, n_valid_date, x0, starts, lower, upper, M, lo, hi, model, 
     c_sd = c_iop + D * k
     c_f = c_sd + D * k
     c_x = c_f + n_em
-    aw, bbw, A, Bs, rho_pi, illum, B, du_c, du_b = model
+    aw, bbw, A, Bs, rho_pi, illum, B, shape, ext = model
     relation, level, eta, gamma, mu_s, mu_v = scal
     for d in range(D):
         if not active[d]:
@@ -345,7 +346,8 @@ def _fit_pixel(Rs, w, n_valid_date, x0, starts, lower, upper, M, lo, hi, model, 
             xd1[k] = x[0] + tide[d]
             xd1[k + 1:] = x[1:ns]
             model_d = (aw[a:b], bbw[a:b], np.ascontiguousarray(A[:, a:b]), np.ascontiguousarray(Bs[:, a:b]),
-                       np.ascontiguousarray(rho_pi[:, a:b]), illum[a:b], B[d], du_c, du_b)
+                       np.ascontiguousarray(rho_pi[:, a:b]), illum[a:b], B[d], shape,
+                       np.ascontiguousarray(ext[:, a:b]))
             scal_d = (relation, level, eta[d], gamma[d], mu_s[d], mu_v[d])
             col, bot = _lm._column_bottom(xd1, model_d, scal_d, mix_mode, n_em, k, k)
             bi = b0[d] + i560[d]

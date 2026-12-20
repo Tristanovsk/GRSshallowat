@@ -43,7 +43,7 @@ dependencies = { file = ["requirements.txt"] }
 include = ["GRSshallowat", "GRSshallowat.data*"]
 
 [tool.setuptools.package-data]
-"GRSshallowat.data" = ["*.nc", "bottom/*.nc"]
+"GRSshallowat.data" = ["*.nc", "*.npz", "bottom/*.nc"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

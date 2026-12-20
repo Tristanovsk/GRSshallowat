@@ -6,6 +6,36 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Shallow-water form fitted on OSOAA (`shallow='osoaa2026'` of `ShallowWater`, `PixelInversion`,
+  `invert_image` and the multi-date inversion; module `GRSshallowat.osoaa2026`): column term with the
+  single-scattering slope at the surface and the diffuse fraction below the surface, bottom term with
+  separate downward and upward transmittances (form F4 of the OSOAA shallow-water study,
+  `OSOAA_profile` branch `research/shallow-water`). The scattering coefficient and the single
+  scattering come from b_bp, with the particles of the fit (Mie phytoplankton and mineral particles of
+  OSOAA, tables in `data/osoaa2026_chi.npz`). Default stays `'lee1999'`.
+- Minnaert bottoms for that form (`minnaert_k`).
+- Transfer across the surface written on the irradiance reflectance (`transfer='osoaa_eued'`): the
+  bottom term is reflected back by the surface as a diffuse flux (within 1.7 % of OSOAA over bright
+  bottoms, against up to 8 % for `'osoaa'`); same deep-water limit as `'osoaa'`.
+- Share of the mineral particles tied to Chl-a for that form (`sed_share='chl'`): the phytoplankton
+  part of b_bp(550) is that of the OSOAA phytoplankton of the fit, 0.001645 Chl^0.620 (at most
+  b_bp(550)), the rest is mineral (`osoaa2026.share_from_chl`); the fit sets the share per pixel,
+  with the exact Jacobian. It is the default of that form (`sed_share=None`), so that no share has
+  to be chosen; the methods of `ShallowWater` taking `a`, `bb` then need `chl` (new argument), or set
+  a number (`osoaa2026.SED_SHARE`, 0.85, the median share of the OSOAA waters with mineral particles).
+  On ACTIUM (joint fit B) it gives the depths of the fixed share 0.85 within 0.03 m, with a share of
+  0-0.4 in clear water and 0.7-1 in turbid water.
+
+### Changed
+- Compiled kernel (`_kernels`): the Lee coefficients `du_c, du_b` are replaced by `shape` (form,
+  coefficients, transfer) and `ext` (inputs of the form per wavelength); same results for
+  `'lee1999'` (within 1e-16). `PixelInversion.components` and the bottom share of the compiled
+  solvers go through the kernel for any form. `shape` has 20 values and `ext` 5 + 2 n_iop rows
+  (the share tied to Chl-a). In a development checkout, delete the numba cache
+  (`GRSshallowat/__pycache__/*.nbi, *.nbc`) after changing `_kernels.py`: the cached compiled
+  solvers of `_lm` keep the kernel they were compiled with.
+
 ## [0.6.3] - 2026-12-13
 
 Documentation release: no change in the package.
