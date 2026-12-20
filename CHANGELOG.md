@@ -6,6 +6,11 @@ and the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+New shallow-water form fitted on OSOAA, opt-in: the default stays `shallow='lee1999'`, with the
+results of 0.6.3 (the compiled kernel gives them within 1e-16).
+
 ### Added
 - Shallow-water form fitted on OSOAA (`shallow='osoaa2026'` of `ShallowWater`, `PixelInversion`,
   `invert_image` and the multi-date inversion; module `GRSshallowat.osoaa2026`): column term with the
@@ -35,6 +40,10 @@ and the project follows [Semantic Versioning](https://semver.org/).
   (the share tied to Chl-a). In a development checkout, delete the numba cache
   (`GRSshallowat/__pycache__/*.nbi, *.nbc`) after changing `_kernels.py`: the cached compiled
   solvers of `_lm` keep the kernel they were compiled with.
+
+### Documentation
+- API page of `GRSshallowat.osoaa2026`; the stub of `phy_bbp550` is written as `phy_bbp550_func`
+  (it would share the file of `PHY_BBP550` on case-insensitive file systems).
 
 ## [0.6.3] - 2026-12-13
 

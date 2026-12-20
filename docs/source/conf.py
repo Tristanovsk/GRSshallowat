@@ -59,8 +59,10 @@ exclude_patterns = ['_build', '_readme.md', '**.ipynb_checkpoints', 'Thumbs.db',
 # -- Autodoc / autosummary ---------------------------------------------------
 
 autosummary_generate = True
-# Rrs2rrs and rrs2Rrs would share the same stub file on case-insensitive file systems
-autosummary_filename_map = {'GRSshallowat.model.rrs2Rrs': 'GRSshallowat.model.rrs2Rrs_above'}
+# Rrs2rrs and rrs2Rrs, PHY_BBP550 and phy_bbp550 would share the same stub file on case-insensitive
+# file systems (and in Dropbox)
+autosummary_filename_map = {'GRSshallowat.model.rrs2Rrs': 'GRSshallowat.model.rrs2Rrs_above',
+                            'GRSshallowat.osoaa2026.phy_bbp550': 'GRSshallowat.osoaa2026.phy_bbp550_func'}
 autoclass_content = 'both'
 autodoc_typehints = 'description'
 # 'members' is set in the autosummary templates (_templates/) to avoid
