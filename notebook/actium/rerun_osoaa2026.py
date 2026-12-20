@@ -1,6 +1,7 @@
 '''
 ACTIUM R4: joint fit B with the shallow-water form fitted on OSOAA
-(``shallow='osoaa2026'``, GRSshallowat feature/f4-osoaa2026, bdc20bc).
+(``shallow='osoaa2026'``, GRSshallowat feature/f4-osoaa2026, bdc20bc;
+released in GRSshallowat 0.7.0, a86024e).
 
 Same inputs and setup as `rerun_hgrs_v210.py` step 3 (hGRS 2.1.0 cubes and
 band offsets of `data/actium/hgrs_v2.1.0`, offset per date, PRISMA band noise

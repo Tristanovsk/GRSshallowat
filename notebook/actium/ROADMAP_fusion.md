@@ -1,9 +1,9 @@
 # Roadmap (proposal): multi-sensor fusion study, ACTIUM
 
-*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12, turbidity factor, deep-water factor and 0.6.3 2026-12-13, habitat turbidity 2026-12-14. Details the WP2/WP3/WP5
+*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12, turbidity factor, deep-water factor and 0.6.3 2026-12-13, habitat turbidity 2026-12-14, shallow-water form fitted on OSOAA (R4) 2026-12-19/20 and 0.7.0 2026-12-20. Details the WP2/WP3/WP5
 items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
 
-## Status (2026-12-13, GRSshallowat 0.6.3)
+## Status (2026-12-13, GRSshallowat 0.6.3; R4 and 0.7.0 2026-12-20)
 
 - **Phase 0: done (20 November).** Both notebooks were run on the whole gulf.
 - **Phase A: milestone reached.** The reference product is **joint fit B**:
@@ -103,6 +103,29 @@ items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
   scene: the partition of the closest hyperspectral date times the k of the optically deep water,
   spread; then the S2 time series, scored on the dates with a hyperspectral scene, and the
   partition from OLCI on the same day for the shallowest bottoms.
+- **Shallow-water form fitted on OSOAA (R4, 2026-12-19/20, `rerun_osoaa2026.py`).** Joint fit B
+  rerun with `shallow='osoaa2026'` and `transfer='osoaa_eued'` (form F4 of the OSOAA study,
+  released as an option in GRSshallowat 0.7.0; runs at 7274265, same results), same inputs and
+  setup as B; products in `data/actium/fusion_osoaa2026`:
+
+  | Run | Stations within 2u | MdAE / bias (m) | False bottoms (clear) | Habitat kappa vs B |
+  |---|---|---|---|---|
+  | B (Lee 1999) | 9/10 | 0.60 / +0.14 | 0.58 % | - |
+  | F4, share 0.85 | 8/10 | 0.38 / -0.38 | 1.25 % | 0.65 |
+  | F4, share 0.3 | 7/10 | 0.31 / +0.01 | 1.13 % | 0.58 |
+  | F4, share from Chl | 7/10 | 0.44 / -0.44 | 1.26 % | 0.64 |
+
+  - With the share from Chl (the default of the form), the share of the mineral particles is
+    0.73-0.97 in turbid water and 0-0.43 in clear water; its depths are those of the share 0.85
+    within 0.03 m.
+  - The depth difference F4 - B split by turbidity and habitat (`split_turbidity_habitat.csv`):
+    within 0.1 m (median) in most classes; F4 shallower over the deeper dense seagrass
+    (b_bp(550) 0.01-0.02 of B, B at 3.7 m: -0.27 m with the share from Chl); the share 0.3 deeper
+    in turbid water (b_bp(550) > 0.08: +0.12 to +0.17 m) and over bare sediment, with the habitat
+    agreement there down to 47-48 %.
+  - The stations do not decide: the misses are on the flats, where the canopy may set the depth.
+    The maps keep B (Lee 1999); the decision on the default waits for the canopy height or stations
+    away from dense seagrass (ACTIUM article, Sect. on F4 maps; Overleaf roadmap, R4).
 - **Phase D: mostly done in 0.6.0.** That release added:
   - the `fusion` module, including `repeatability_sigma` for `sigma_band`;
   - `Bands.from_srf` and `load_srf`;
@@ -146,6 +169,7 @@ Answer three questions of the ACTIUM article and of the operational chain:
 | Sentinel-2 replication | `notebook/actium/actium_fusion_s2.ipynb` | whole gulf run (20 Nov) with the hyperspectral IOPs (B.0 done); rerun with the offset per date and the IOPs of joint fit B by `rerun_s2_offset.py` (9-10 Dec, `fusion_s2/offset_v2.1.0`) |
 | Products: depth, u, confidence, habitat (netCDF + GeoTIFF) | `data/actium/fusion/actium_fusion_*`, `data/actium/fusion_v2.1.0` | per run |
 | Meeting deck, December 2026 | `presentation/make_presentation_meeting.py` -> `actium_meeting_2026-12.pptx` (not in git) | built 13 Dec |
+| Joint fit B with the form fitted on OSOAA (R4) | `notebook/actium/rerun_osoaa2026.py` | 4 runs (19-20 Dec, `fusion_osoaa2026`), split by turbidity and habitat |
 | Case study for the docs | `docs/source/tutorials/actium.rst`, figures by `presentation/make_figures_docs.py` | on Read the Docs (0.6.1; S2 rerun in 0.6.2; S2 dates without hyperspectral in 0.6.3) |
 
 ## Phases
