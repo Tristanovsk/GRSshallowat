@@ -29,13 +29,30 @@ def test_forward_nir_finite_and_visible_unchanged():
     assert np.all(np.isfinite(R)) and np.all(R > 0)
 
 
-@pytest.mark.parametrize('bands', [
-    image.Bands(np.r_[np.arange(430., 751., 10.), np.arange(780., 881., 10.)], 8.),
-    image.Bands.from_srf(image.load_srf('S2B'), bands=list(image.S2_SHALLOW_BANDS + image.S2_NIR_BANDS))])
+#: hyperspectral bands up to 880 nm without the O2-A band, and the S2 bands with the NIR ones
+NIR_BANDS = [image.Bands(np.r_[np.arange(430., 751., 10.), np.arange(780., 881., 10.)], 8.),
+             image.Bands.from_srf(image.load_srf('S2B'), bands=list(image.S2_SHALLOW_BANDS + image.S2_NIR_BANDS))]
+#: shallow-water form fitted on OSOAA (0.7.0), with both surface transfers and both ways of setting the share
+OSOAA2026 = [dict(shallow='osoaa2026', sed_share=0.85),
+             dict(shallow='osoaa2026', transfer='osoaa_eued', sed_share=0.85),
+             dict(shallow='osoaa2026', transfer='osoaa_eued', sed_share='chl')]
+
+
+@pytest.mark.parametrize('kw', OSOAA2026[:2])
+def test_forward_nir_osoaa2026(kw):
+    wl = np.arange(400., 881., 10.)
+    a, bb = sw.iop_model(wl, chl=2., ag440=0.1, bbp550=0.01)
+    rho = sw.load_bottom(wl=wl).reflectance.sel(name=NAMES[0])
+    R = sw.ShallowWater(sza=30, **kw).Rrs(a, bb, rho, 0.5).values
+    assert np.all(np.isfinite(R)) and np.all(R > 0)
+
+
+@pytest.mark.parametrize('kw', [{}] + OSOAA2026, ids=['lee1999', 'osoaa2026', 'osoaa2026_eued', 'osoaa2026_chl'])
+@pytest.mark.parametrize('bands', NIR_BANDS, ids=['hyper', 'S2'])
 @pytest.mark.parametrize('depth', [0.5, 2.])
-def test_round_trip_nir(bands, depth):
+def test_round_trip_nir(bands, depth, kw):
     em = sw.load_bottom().reflectance.sel(name=NAMES)
-    inv = image.PixelInversion(bands, em, sza=35., sum_to_one=True, depth_starts=(0.3, 1., 4.))
+    inv = image.PixelInversion(bands, em, sza=35., sum_to_one=True, depth_starts=(0.3, 1., 4.), **kw)
     x = np.r_[np.log10([2., 0.1, 0.01]), depth, 0.7]
     res = inv.fit(inv.forward(x))
     assert res['optically_deep'] == 0
