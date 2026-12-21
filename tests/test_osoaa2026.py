@@ -159,3 +159,16 @@ def test_against_osoaa():
     for a0, tol in ((0., 6.), (0.25, 3.)):
         m = ok & (alb == a0)
         assert np.sqrt(np.mean(e[m] ** 2)) < tol, a0
+
+
+def test_pure_water_bb_kept_per_grid():
+    m = sw.ShallowWater(shallow='osoaa2026')
+    ref = np.asarray(sw.model._pure_water(WL, m.Twater, m.salinity)[1], dtype=float)
+    bbw = m.pure_water_bb(WL)
+    np.testing.assert_array_equal(bbw, ref)
+    assert m.pure_water_bb(WL.copy()) is bbw              # same grid: no new interpolation
+    assert not bbw.flags.writeable
+    assert m.pure_water_bb(WL[::2]).shape == WL[::2].shape
+    m.Twater, m.salinity = 10., 0.                         # the key follows the water
+    np.testing.assert_array_equal(m.pure_water_bb(WL),
+                                  np.asarray(sw.model._pure_water(WL, 10., 0.)[1], dtype=float))
