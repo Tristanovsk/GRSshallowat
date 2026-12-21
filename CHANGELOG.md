@@ -16,13 +16,13 @@ and the project follows [Semantic Versioning](https://semver.org/).
   former behaviour with a wider range.
 
 ### Documentation
-- New tutorial *Sentinel-2: bottom cover of a seagrass meadow* (`tutorials/sentinel2_bottom_cover`): the GRS L2A
-  of three dates at 20 m over the Lighthouse area of the ACTIUM site (`open_grs_l2a`), their fused median and the
-  band uncertainty from the deep water (`fusion`), the IOPs fixed to the EnMAP retrieval of 11 June, the depth and
-  three end-members (sand, *Zostera*, *Caulerpa*) by `invert_image`, and the map of the bottom cover. Also: why the
-  turbid south-east lobe stays optically deep (Akaike test against the misfit of the fixed IOPs), and single-date
-  retrievals of 19 dates of May-July: depth and vegetated bottom repeatable (0.08 m, 0.11 per pixel), the split
-  between seagrass and macroalgae not (it follows the water of the date, r = -0.86 with Rrs(560)).
+- New tutorial *Sentinel-2: bottom cover of a seagrass meadow* (`tutorials/sentinel2_bottom_cover`): one GRS L2A
+  image at 20 m (13 June 2026) over the Lighthouse area of the ACTIUM site (`open_grs_l2a`), the band uncertainty from
+  the spread of three dates over deep water (`fusion`), chl and bbp fixed to the EnMAP retrieval of 11 June and the
+  CDOM fitted per pixel, sand and *Zostera* by `invert_image`, the `deep_margin` of the optically deep test calibrated
+  on deep water of the same image (0.1 % false bottoms), and the map of the bottom cover. Also: why the core of the
+  south-east lobe (sand at about 1.6 m) cannot be told from deep water with five bands, and the single-image
+  retrieval of 13 clear images of May-July: depth repeatable (0.04 m), seagrass cover 0.16 per pixel.
 
 ## [0.7.0] - 2026-12-20
 
