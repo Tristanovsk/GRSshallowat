@@ -286,7 +286,12 @@ def find_enmap_metadata(l2a_file, product_name=None):
         product_name, l2a_file))
 
 
-def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None, masks=True):
+#: wavelengths (nm) left out by :func:`open_hgrs_enmap`: oxygen A-band (EnMAP gain error at 763.7 nm)
+EXCLUDED_RANGES = ((755., 775.),)
+
+
+def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None, masks=True,
+                    wl_exclude=EXCLUDED_RANGES):
     r'''
     Open an hGRS L2A product of EnMAP with what the retrieval needs.
 
@@ -298,7 +303,10 @@ def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None, m
 
     :param l2a_file: hGRS L2A netCDF file
     :param metadata: METADATA.XML of the L1C product (searched if None)
-    :param wl_range: (min, max) wavelengths kept (nm)
+    :param wl_range: (min, max) wavelengths kept (nm); (400, 880) adds the near
+        infrared (give these bands a larger `sigma_band` and fit the `offset`)
+    :param wl_exclude: (min, max) ranges left out within `wl_range` (nm),
+        default :data:`EXCLUDED_RANGES`; None or (): nothing left out
     :param bbox: (xmin, ymin, xmax, ymax) subset in the CRS of the product
     :param masks: apply the masks of hGRS >= 1.2, `water_mask` (True on
         water) and `cloud_mask` (True on clouds): `Rrs` set to NaN outside
@@ -340,6 +348,8 @@ def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None, m
     if 'spatial_ref' in ds.coords:
         out = out.assign_coords(spatial_ref=ds.spatial_ref)
     out = out.sel(wl=slice(*wl_range))
+    for lo, hi in wl_exclude or ():
+        out = out.isel(wl=np.flatnonzero((out.wl.values < lo) | (out.wl.values > hi)))
     if bbox is not None:
         xmin, ymin, xmax, ymax = bbox
         ysl = slice(ymax, ymin) if ds.y[0] > ds.y[-1] else slice(ymin, ymax)
@@ -353,6 +363,10 @@ def open_hgrs_enmap(l2a_file, metadata=None, wl_range=(400., 750.), bbox=None, m
 
 #: bands of the GRS L2A of Sentinel-2 that reach the bottom (nm): B1-B5
 S2_SHALLOW_BANDS = (443, 490, 560, 665, 705)
+#: near-infrared bands of Sentinel-2 (nm, B6, B7, B8A) that can be added: ``bands=S2_SHALLOW_BANDS + S2_NIR_BANDS``.
+#: They see the bottom above about 1 m only, and constrain the offset (residual glint) and the backscattering
+#: elsewhere. Leave 865 nm out if the atmospheric or glint correction uses it (not independent).
+S2_NIR_BANDS = (740, 783, 865)
 
 
 def grs_sensor(attrs):

@@ -273,13 +273,21 @@ def _aphy_star(species):
     return data().load_iop_phyto(species)[0]
 
 
+def _aphy_star_interp(species, wl):
+    # a*_phy of invRrs on `wl`; the tables end at 800 nm, where they are negligible (< 1e-18 m2 mg-1): zero above
+    # (NaN below their first wavelength)
+    aphy = _aphy_star(species)
+    wl = np.asarray(wl, dtype=float)
+    return np.where(wl > float(aphy.wl[-1]), 0., aphy.interp(wl=wl).values)
+
+
 def _b98_coefficients(wl):
     # A_phi, E_phi of Bricaud et al. (1998) on `wl`; outside 400-700 nm, shape of Bricaud1995 scaled to the
     # B98 value at the edge, with the exponent of the edge (as invRrs.forward.ForwardModel.set_phyto_absorption)
     from invRrs.forward import bricaud1998_aphy_coef
     w98, A98, E98 = bricaud1998_aphy_coef()
     A, E = np.interp(wl, w98, A98), np.interp(wl, w98, E98)
-    pkg = _aphy_star('Bricaud1995').interp(wl=wl).values
+    pkg = _aphy_star_interp('Bricaud1995', wl)
     for edge, out in ((0, wl < w98[0]), (-1, wl > w98[-1])):
         if out.any():
             ref = float(_aphy_star('Bricaud1995').interp(wl=w98[edge]))
@@ -305,7 +313,7 @@ def phyto_absorption(wl, species='Bricaud1995', chl=1.):
       17), coefficients of :py:func:`invRrs.forward.bricaud1998_aphy_coef`
       (400-700 nm; outside, the shape of Bricaud1995 scaled at the edge).
 
-    :param wl: wavelength (nm), 350 to 800
+    :param wl: wavelength (nm), from 350; zero above 800 nm (end of the datasets, where it is negligible)
     :param species: dataset of invRrs or 'B98'
     :param chl: Chl-a concentration (mg m-3) of the 'B98' law
     :return: numpy array on `wl`
@@ -314,7 +322,7 @@ def phyto_absorption(wl, species='Bricaud1995', chl=1.):
     if species == 'B98':
         A, E = _b98_coefficients(wl)
         return A * max(float(chl), 1e-6) ** (E - 1)
-    return _aphy_star(species).interp(wl=wl).values
+    return _aphy_star_interp(species, wl)
 
 
 def iop_model(wl, chl=1., ag440=0.1, bbp550=0.01, S_g=0.015, Y=1., species='Bricaud1995',
@@ -329,7 +337,7 @@ def iop_model(wl, chl=1., ag440=0.1, bbp550=0.01, S_g=0.015, Y=1., species='Bric
         a &= a_w + \mathrm{Chl}\, a^*_{phy}(\lambda) + a_{g}(440)\, e^{-S_g(\lambda - 440)} \\
         b_b &= b_{bw} + b_{bp}(550) \left(\frac{550}{\lambda}\right)^Y
 
-    :param wl: wavelength (nm), 350 to 800
+    :param wl: wavelength (nm), 350 to 900
     :param chl: Chl-a concentration (mg m-3)
     :param ag440: absorption of CDOM and detritus at 440 nm (m-1)
     :param bbp550: particulate backscattering at 550 nm (m-1)
@@ -1123,7 +1131,7 @@ class ShallowWater:
         needed, restart from other initial values.
 
         :param Rrs: above-water remote sensing reflectance (sr-1), array on `wl`
-        :param wl: wavelength (nm), 350 to 800
+        :param wl: wavelength (nm), 350 to 900
         :param rho_endmembers: bottom reflectances, array of shape (n_endmembers, n_wl)
         :param chl_init: initial Chl-a (mg m-3)
         :param ag440_init: initial absorption of CDOM and detritus at 440 nm (m-1)
