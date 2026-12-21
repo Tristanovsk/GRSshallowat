@@ -19,7 +19,10 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - New tutorial *Sentinel-2: bottom cover of a seagrass meadow* (`tutorials/sentinel2_bottom_cover`): the GRS L2A
   of three dates at 20 m over the Lighthouse area of the ACTIUM site (`open_grs_l2a`), their fused median and the
   band uncertainty from the deep water (`fusion`), the IOPs fixed to the EnMAP retrieval of 11 June, the depth and
-  three end-members (sand, *Zostera*, *Caulerpa*) by `invert_image`, and the map of the bottom cover.
+  three end-members (sand, *Zostera*, *Caulerpa*) by `invert_image`, and the map of the bottom cover. Also: why the
+  turbid south-east lobe stays optically deep (Akaike test against the misfit of the fixed IOPs), and single-date
+  retrievals of 19 dates of May-July: depth and vegetated bottom repeatable (0.08 m, 0.11 per pixel), the split
+  between seagrass and macroalgae not (it follows the water of the date, r = -0.86 with Rrs(560)).
 
 ## [0.7.0] - 2026-12-20
 
