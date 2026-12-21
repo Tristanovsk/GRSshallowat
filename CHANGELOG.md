@@ -15,6 +15,12 @@ and the project follows [Semantic Versioning](https://semver.org/).
   `image.EXCLUDED_RANGES`) by default. No effect with the default `wl_range=(400, 750)`; `wl_exclude=None` gives the
   former behaviour with a wider range.
 
+### Documentation
+- New tutorial *Sentinel-2: bottom cover of a seagrass meadow* (`tutorials/sentinel2_bottom_cover`): the GRS L2A
+  of three dates at 20 m over the Lighthouse area of the ACTIUM site (`open_grs_l2a`), their fused median and the
+  band uncertainty from the deep water (`fusion`), the IOPs fixed to the EnMAP retrieval of 11 June, the depth and
+  three end-members (sand, *Zostera*, *Caulerpa*) by `invert_image`, and the map of the bottom cover.
+
 ## [0.7.0] - 2026-12-20
 
 New shallow-water form fitted on OSOAA, opt-in: the default stays `shallow='lee1999'`, with the

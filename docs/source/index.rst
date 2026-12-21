@@ -21,6 +21,7 @@ Tristanovsk/GRSshallowat documentation
    tutorials/deep_water_models
    tutorials/thau_lagoon
    tutorials/actium
+   tutorials/sentinel2_bottom_cover
 
 .. toctree::
    :maxdepth: 2

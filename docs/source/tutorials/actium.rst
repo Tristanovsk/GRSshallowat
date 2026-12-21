@@ -367,6 +367,10 @@ against joint fit B, with the black bottoms of Sentinel-2 read as optically deep
 The level difference between the two L2A processors (GRS and hGRS) remains a
 question for the processors, not for the fit.
 
+The tutorial :doc:`sentinel2_bottom_cover` runs this configuration (fused median,
+IOPs of EnMAP 11 June, no offset) step by step over one part of the delta, at the
+native 20 m, and maps the bottom cover with a third end-member.
+
 Dates without a hyperspectral scene (December)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
