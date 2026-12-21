@@ -15,6 +15,12 @@ and the project follows [Semantic Versioning](https://semver.org/).
   `image.EXCLUDED_RANGES`) by default. No effect with the default `wl_range=(400, 750)`; `wl_exclude=None` gives the
   former behaviour with a wider range.
 
+### Fixed
+- `ShallowWater(shallow='osoaa2026')`: the backscattering of pure water is kept per wavelength grid,
+  temperature and salinity (`pure_water_bb`, read-only array). It was interpolated from the tables of invRrs at
+  each call of `rrs_components`, `Rrs` and `invert`: 34 ms per call, now 0.6 ms. `invert_image` was not affected
+  (it reads the tables once).
+
 ## [0.7.0] - 2026-12-20
 
 New shallow-water form fitted on OSOAA, opt-in: the default stays `shallow='lee1999'`, with the

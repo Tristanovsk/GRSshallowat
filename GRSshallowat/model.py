@@ -939,8 +939,23 @@ class ShallowWater:
         return np.asarray(osoaa2026.share_from_chl(chl, bbp550))[..., None]
 
     def pure_water_bb(self, wl):
-        '''backscattering coefficient of pure (sea)water (m-1) on `wl` (nm)'''
-        return np.asarray(_pure_water(np.asarray(wl, dtype=float), self.Twater, self.salinity)[1], dtype=float)
+        '''
+        Backscattering coefficient of pure (sea)water (m-1) on `wl` (nm), read-only.
+
+        Kept per wavelength grid, temperature and salinity: the form 'osoaa2026' needs it at each call of
+        :meth:`rrs_components`, and the interpolation of the tables of :py:class:`invRrs.data.auxdata.iopw` costs
+        about 200 times the rest of the model.
+        '''
+        wl = np.asarray(wl, dtype=float)
+        key = (wl.shape, wl.tobytes(), self.Twater, self.salinity)
+        cache = self.__dict__.setdefault('_bbw_cache', {})
+        if key not in cache:
+            if len(cache) >= 32:
+                cache.clear()
+            bbw = np.array(_pure_water(wl, self.Twater, self.salinity)[1], dtype=float)
+            bbw.flags.writeable = False
+            cache[key] = bbw
+        return cache[key]
 
     def scattering(self, a, bb, wl, bbw=None, chl=None):
         r'''
