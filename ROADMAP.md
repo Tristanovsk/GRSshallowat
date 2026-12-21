@@ -2,11 +2,11 @@
 
 *The roadmap 2027 (status of 0.6.3, package family, provenance and release sets, schedule, decisions) is on Overleaf (project 6b187f65472be9f16246cb89; clone in `reports/roadmap_2026-12`, figures `scripts/roadmap_2026-12/make_figures.py`, sync `scripts/roadmap_2026-12/sync.sh`).*
 
-*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter); status of 0.6.1 2026-12-09, of 0.6.2 2026-12-12 and of 0.6.3 2026-12-13 (section 0); deep-neighbour IOPs for S2 2026-12-12, turbidity factor and deep-water factor 2026-12-13 and habitat turbidity 2026-12-14 (section 3ter).*
+*Draft, 2026-11-15; upstream findings added 2026-11-21 (section 3bis); status and next steps 2026-11-22 (section 0); hGRS 2.1.0 rerun, stations AW5 and AW1, flag `black_bottom` 2026-12-05 (section 3ter); status of 0.6.1 2026-12-09, of 0.6.2 2026-12-12, of 0.6.3 2026-12-13 and of 0.7.0 2026-12-20 (section 0); deep-neighbour IOPs for S2 2026-12-12, turbidity factor and deep-water factor 2026-12-13 and habitat turbidity 2026-12-14 (section 3ter).*
 
-## 0. Status and next steps (2026-11-22; updated for 0.6.1 on 2026-12-09, 0.6.2 on 2026-12-12 and 0.6.3 on 2026-12-13)
+## 0. Status and next steps (2026-11-22; updated for 0.6.1 on 2026-12-09, 0.6.2 on 2026-12-12, 0.6.3 on 2026-12-13 and 0.7.0 on 2026-12-20)
 
-**Status of 0.6.3 (2026-12-13).**
+**Status of 0.7.0 (2026-12-20).**
 - **0.6.0 (2026-12-08):**
   - default `poly2_fd`;
   - flat Rrs offset with a prior;
@@ -28,6 +28,13 @@
   study (subsection and table against B): IOPs of the deep water interpolated, the IOPs of another date times a
   turbidity factor per pixel, and that factor fitted over the optically deep water and spread (right maps with
   the IOPs of another date, no bathymetry; the shallowest stations 0.4-0.5 m too shallow).
+- **0.7.0 (2026-12-20):** the shallow-water form fitted on OSOAA (form F4 of the `OSOAA_profile` study,
+  `shallow='osoaa2026'`, module `osoaa2026`), as an option: the default stays `lee1999`. Minnaert bottoms
+  (`minnaert_k`), the surface transfer on Eu/Ed (`transfer='osoaa_eued'`), the share of the mineral particles
+  tied to Chl-a (`sed_share='chl'`, the default of the form). On ACTIUM joint fit B (R4, 19-20 December,
+  `notebook/actium/ROADMAP_fusion.md`): 7/10 shallow stations within 2u (B: 9/10), MdAE 0.44 m (B: 0.60 m),
+  1.3 % false bottoms; not decisive (canopy over the flats), so the maps keep `lee1999`. Making it the
+  default is left to a later release, after the canopy heights (Overleaf roadmap, R5).
 - **S2 rerun (2026-12-09/10, section 3ter):** with an offset per date and the IOPs of joint fit B,
   the S2 depth matches B within 0.06-0.08 m (bias +0.21 -> -0.04 m). The offset changes little. With the IOPs of one
   date (EnMAP 06-11) the false bottoms of the clearly deep water fall to 6 %, all black (0.01 % read as deep);

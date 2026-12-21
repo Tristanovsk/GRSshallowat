@@ -2,13 +2,14 @@
 Figures of the roadmap 2027 of GRSshallowat (reports/roadmap_2026-12, Overleaf project 6b187f65472be9f16246cb89),
 built after the roadmap of radcalnet_oc (Overleaf 6b1877b7ce219711a3ef2910). Style of the author: Times, large fonts.
 
-    python make_figures.py [activity] [collect] [s2_iops]
+    python make_figures.py [activity] [collect] [s2_iops] [s2_no_hyper] [osoaa_du]
 
 activity: commits per month and release tags in 2026 of GRSshallowat and of the packages it consumes or feeds
           (git history of ~/Dropbox/Dropbox/work/git)
 collect:  figures of the ACTIUM study (notebook/actium/report/fig) copied into figures/ (prefix actium_)
 s2_iops:  Sentinel-2 with the IOPs of joint fit B averaged over the dates or of EnMAP 11 June (confidence maps), and
           the IOPs of each date over the clearly deep water (notebook/actium/rerun_s2_offset.py products)
+osoaa_du: D_u of the shallow-water model refitted on the OSOAA finite-depth runs (OSOAA_profile research/finite_depth)
 """
 import shutil
 import subprocess
@@ -234,7 +235,67 @@ def s2_no_hyper():
     save(fig, 'actium_s2_no_hyper')
 
 
+#: research notebook of OSOAA_profile on finite-depth columns (768 runs over Lambertian bottoms)
+FINITE_DEPTH_NB = Path('/home/harmel/Dropbox/Dropbox/work/VRTC/OSOAA_profile/docs/source/tutorials/research/'
+                       'finite_depth.ipynb')
+
+
+def osoaa_du():
+    """D_u of the column and bottom terms against OSOAA, and the K ratios Lee / OSOAA.
+
+    Runs the computation cells of the OSOAA_profile notebook research/finite_depth (reading of the LUTs, Lee model
+    of GRSshallowat at the geometry of each run, fits of K_C, K_B and D_u) without its figures, then draws them in
+    the style of this roadmap.
+    """
+    import json
+    nb = json.load(open(FINITE_DEPTH_NB))
+    cells = [''.join(c['source']) for c in nb['cells'] if c['cell_type'] == 'code']
+    ns = {'display': lambda *a, **k: None}
+    cwd = Path.cwd()
+    import os
+    os.chdir(FINITE_DEPTH_NB.parent)
+    try:
+        for i in (0, 3, 4, 5, 7, 10):   # setup, LUTs, Lee model, column fit, bottom fit, D_u fits
+            exec(cells[i], ns)
+    finally:
+        os.chdir(cwd)
+    plt.rcParams.update({'axes.grid': False})   # the notebook setup turns the grid on
+    sza, form = ns['SZA'], ns['DU_FORMS']
+    fig, axs = plt.subplots(1, 3, figsize=(19, 5.6))
+    sc = None
+    for ax, (name, (d, f, d_ref)), lab in zip(axs[:2], ns['du_data'].items(), ['(a) column', '(b) bottom']):
+        s = d[d.sza == sza]
+        sc = ax.scatter(s.u, s.Du, c=s.wl, cmap='Spectral_r', vmin=400, vmax=700, s=55, edgecolor='k', lw=0.4)
+        u = np.linspace(0, d.u.max() * 1.05, 200)
+        ax.plot(u, form['sqrt'][0](d_ref, u), 'k--', lw=1.5, label='Lee et al. (1999)')
+        p = ns['tabs'][name].loc['all', ['D0', 'D1']].values
+        lbl = (r'$%.2f\,e^{-%.1f\,u}$' if f == 'exp' else r'$%.2f\,(1+%.1f\,u)^{0.5}$') % tuple(p)
+        ax.plot(u, form[f][0](p, u), 'k-', lw=2, label='OSOAA refit ' + lbl)
+        ax.set_xlabel('$u = b_b/(a+b_b)$')
+        ax.set_ylabel('$D_u^{C}$' if f == 'exp' else '$D_u^{B}$')
+        ax.set_title(f'{lab}, $\\theta_s$ = {sza:g}°', fontsize=16)
+        ax.legend(fontsize=12, frameon=False, loc='lower left' if f == 'exp' else 'upper left')
+        ax.minorticks_on()
+    cb = fig.colorbar(sc, ax=axs[:2], pad=0.01, aspect=30)
+    cb.set_label('wavelength (nm)')
+    colfit, botfit = ns['colfit'], ns['botfit']
+    c = colfit[colfit.n >= 4].xs(sza, level='sza').ratio_K_C.unstack('chl')
+    b = botfit[botfit.n >= 4].xs((sza, ns['RHO']), level=('sza', 'alb')).ratio_K_B.unstack('chl')
+    for i, chl in enumerate(c.columns):
+        col = plt.cm.viridis(i / max(len(c.columns) - 1, 1))
+        axs[2].plot(c.index, c[chl], 'o-', c=col, ms=5, label=f'Chl {chl:g}')
+        if chl in b:
+            axs[2].plot(b.index, b[chl], 's--', c=col, ms=5, mfc='white')
+    axs[2].axhline(1, c='0.5', lw=1)
+    axs[2].set_xlabel('wavelength (nm)')
+    axs[2].set_ylabel('Lee / OSOAA')
+    axs[2].set_title(r'(c) $K_C$ (solid), $K_B$ (dashed, $\rho$ = %g)' % ns['RHO'], fontsize=16)
+    axs[2].legend(fontsize=12, frameon=False, title='mg m$^{-3}$', title_fontsize=12)
+    axs[2].minorticks_on()
+    save(fig, 'osoaa_du_refit')
+
+
 if __name__ == '__main__':
-    todo = sys.argv[1:] or ['activity', 'collect', 's2_iops', 's2_no_hyper']
+    todo = sys.argv[1:] or ['activity', 'collect', 's2_iops', 's2_no_hyper', 'osoaa_du']
     for name in todo:
         globals()[name]()

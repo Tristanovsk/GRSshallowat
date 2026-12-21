@@ -1,9 +1,9 @@
 # Roadmap (proposal): multi-sensor fusion study, ACTIUM
 
-*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12, turbidity factor, deep-water factor and 0.6.3 2026-12-13, habitat turbidity 2026-12-14. Details the WP2/WP3/WP5
+*Proposal, 2026-11-19; status updated 2026-12-09 (GRSshallowat 0.6.1), S2 rerun 2026-12-10, 0.6.2 and deep-neighbour IOPs 2026-12-12, turbidity factor, deep-water factor and 0.6.3 2026-12-13, habitat turbidity 2026-12-14, shallow-water form fitted on OSOAA (R4) 2026-12-19/20, 0.7.0 2026-12-20 and its S2 runs 2026-12-20/21. Details the WP2/WP3/WP5
 items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
 
-## Status (2026-12-13, GRSshallowat 0.6.3)
+## Status (2026-12-13, GRSshallowat 0.6.3; R4 and 0.7.0 2026-12-20)
 
 - **Phase 0: done (20 November).** Both notebooks were run on the whole gulf.
 - **Phase A: milestone reached.** The reference product is **joint fit B**:
@@ -103,6 +103,62 @@ items of [`ROADMAP.md`](../../ROADMAP.md) for the Amvrakikos Gulf.*
   scene: the partition of the closest hyperspectral date times the k of the optically deep water,
   spread; then the S2 time series, scored on the dates with a hyperspectral scene, and the
   partition from OLCI on the same day for the shallowest bottoms.
+- **Shallow-water form fitted on OSOAA (R4, 2026-12-19/20, `rerun_osoaa2026.py`).** Joint fit B
+  rerun with `shallow='osoaa2026'` and `transfer='osoaa_eued'` (form F4 of the OSOAA study,
+  released as an option in GRSshallowat 0.7.0; runs at 7274265, same results), same inputs and
+  setup as B; products in `data/actium/fusion_osoaa2026`:
+
+  | Run | Stations within 2u | MdAE / bias (m) | False bottoms (clear) | Habitat kappa vs B |
+  |---|---|---|---|---|
+  | B (Lee 1999) | 9/10 | 0.60 / +0.14 | 0.58 % | - |
+  | F4, share 0.85 | 8/10 | 0.38 / -0.38 | 1.25 % | 0.65 |
+  | F4, share 0.3 | 7/10 | 0.31 / +0.01 | 1.13 % | 0.58 |
+  | F4, share from Chl | 7/10 | 0.44 / -0.44 | 1.26 % | 0.64 |
+
+  - With the share from Chl (the default of the form), the share of the mineral particles is
+    0.73-0.97 in turbid water and 0-0.43 in clear water; its depths are those of the share 0.85
+    within 0.03 m.
+  - The depth difference F4 - B split by turbidity and habitat (`split_turbidity_habitat.csv`):
+    within 0.1 m (median) in most classes; F4 shallower over the deeper dense seagrass
+    (b_bp(550) 0.01-0.02 of B, B at 3.7 m: -0.27 m with the share from Chl); the share 0.3 deeper
+    in turbid water (b_bp(550) > 0.08: +0.12 to +0.17 m) and over bare sediment, with the habitat
+    agreement there down to 47-48 %.
+  - The stations do not decide: the misses are on the flats, where the canopy may set the depth.
+    The maps keep B (Lee 1999); the decision on the default waits for the canopy height or stations
+    away from dense seagrass (ACTIUM article, Sect. on F4 maps; Overleaf roadmap, R4).
+  - **Sentinel-2 (2026-12-20, `rerun_s2_osoaa2026.py`).** The adopted S2 configuration (fused
+    median of 06-06 S2B, 06-13 S2A, 06-21 S2C; IOPs of EnMAP 06-11, gaps from 06-10; no offset),
+    run from pinned code (GRSshallowat v0.7.0 = a86024e, invRrs 01c3f63, both recorded in the
+    `setup` attribute of each product); products and `scores.csv` in `data/actium/fusion_s2/osoaa2026`.
+    The control `lee_check` reproduces `offset_v2.1.0/retrieval_s2_fused_B0611f0610iops.nc`
+    (depth within 1e-6 m, chi2 identical, same NaN pattern). Against B, black and bright bottoms
+    as low:
+
+    | S2 run | IOPs of | Stations within 2u | MdAE / bias (m) | False bottoms (clear) | Same deep/shallow as B |
+    |---|---|---|---|---|---|
+    | `lee_check` (Lee 1999) | B | 7/7 | 0.11 / +0.01 | 5.3 % | 93.4 % |
+    | `F4chl_Biops` | B | 5/7 | 0.39 / -0.39 | 7.7 % | 92.2 % |
+    | `F4chl` | F4 joint fit, share from Chl | 5/7 | 0.48 / -0.48 | 7.7 % | 90.9 % |
+    | `F4s085` | F4 joint fit, share 0.85 | 4/7 | 0.51 / -0.51 | 7.4 % | 91.3 % |
+
+    F4 agrees no better with its own hyperspectral fit (90.4-90.8 % same deep/shallow) than with
+    B: the S2 maps keep Lee 1999 as well.
+  - **High chi2 of the F4 S2 runs (checked 2026-12-21).** Lee never exceeds chi2 78; F4 does at
+    205 (`F4chl_Biops`), 60 (`F4chl`) and 30 (`F4s085`) of about 470,000 water pixels (the 99th
+    percentile stays at 6.5-7.5 in all four runs), with almost no overlap between runs. Two
+    populations, both from the fixed IOPs, not from the S2 data:
+    - `F4chl_Biops`: very turbid, very shallow edge pixels (fixed IOPs of B: Chl 6.7, ag440 3.5,
+      bbp550 0.65, medians); 179 of 203 at the depth floor 0.1 m, black bottom. F4 cannot get
+      down to the observed Rrs with IOPs fitted with Lee. Lee also fits them poorly (median chi2
+      14): expected for the run of the model alone.
+    - `F4chl`, `F4s085`: ag440 of the F4 joint fit at its upper bound (5 m-1) at two thirds of
+      them; S2 classes them optically deep and cannot fit (median chi2 250-340), where Lee finds
+      them shallow and fits (0.6) and the EnMAP F4 fit fits too (0.8): the hyperspectral F4 fit
+      probably put the bottom signal into CDOM. Only 39 of the ~4,400 pixels with ag440 at the
+      bound in the F4 joint fit end up with a high chi2.
+
+    Too few to change the scores. If F4 is ever adopted: treat the IOPs at a bound of the source
+    fit as gaps, or widen the ag440 bound of the joint fit.
 - **Phase D: mostly done in 0.6.0.** That release added:
   - the `fusion` module, including `repeatability_sigma` for `sigma_band`;
   - `Bands.from_srf` and `load_srf`;
@@ -146,6 +202,8 @@ Answer three questions of the ACTIUM article and of the operational chain:
 | Sentinel-2 replication | `notebook/actium/actium_fusion_s2.ipynb` | whole gulf run (20 Nov) with the hyperspectral IOPs (B.0 done); rerun with the offset per date and the IOPs of joint fit B by `rerun_s2_offset.py` (9-10 Dec, `fusion_s2/offset_v2.1.0`) |
 | Products: depth, u, confidence, habitat (netCDF + GeoTIFF) | `data/actium/fusion/actium_fusion_*`, `data/actium/fusion_v2.1.0` | per run |
 | Meeting deck, December 2026 | `presentation/make_presentation_meeting.py` -> `actium_meeting_2026-12.pptx` (not in git) | built 13 Dec |
+| Joint fit B with the form fitted on OSOAA (R4) | `notebook/actium/rerun_osoaa2026.py` | 4 runs (19-20 Dec, `fusion_osoaa2026`), split by turbidity and habitat |
+| Sentinel-2 with the form fitted on OSOAA (R4) | `notebook/actium/rerun_s2_osoaa2026.py` | 4 runs (20 Dec, `fusion_s2/osoaa2026`), pinned v0.7.0; products checked 21 Dec |
 | Case study for the docs | `docs/source/tutorials/actium.rst`, figures by `presentation/make_figures_docs.py` | on Read the Docs (0.6.1; S2 rerun in 0.6.2; S2 dates without hyperspectral in 0.6.3) |
 
 ## Phases
