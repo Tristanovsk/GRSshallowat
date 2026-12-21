@@ -22,6 +22,8 @@ Tristanovsk/GRSshallowat documentation
    tutorials/thau_lagoon
    tutorials/actium
    tutorials/sentinel2_bottom_cover
+   tutorials/enmap_bottom_cover
+   tutorials/prisma_bottom_cover
 
 .. toctree::
    :maxdepth: 2
