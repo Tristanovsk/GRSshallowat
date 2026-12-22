@@ -29,6 +29,13 @@ and the project follows [Semantic Versioning](https://semver.org/).
   same Lighthouse area, with three end-members (sand, *Zostera*, *Caulerpa*): band offset estimated on the deep water,
   `sigma_band` and `band_corr`, deep test checked and calibrated on deep water (`deep_margin` 0.5 for EnMAP, 12.2 for
   PRISMA), the three IOPs, the depth and the bottom cover by `invert_image`, and the comparison with the joint fit.
+- New tutorial *The bottom library beyond 950 nm, up to 1200 nm* (`tutorials/bottom_library_1200nm`): the raw ASD
+  spectra of the Moreton Bay library beyond 950 nm, the 24 spectra extended to 1200 nm (smoothed raw spectrum up to
+  1015-1030 nm, then a continuum times the absorption of a film of water fitted at 870-1030 nm), the uncertainty from
+  variants of the model (1-5 % at 1100 nm for the sediments, 10-60 % for the vegetation; *Udotea*, *Average White
+  Sand* and *Rhizoclonium* not to be used beyond 950 nm), the depth error at 2 cm, and the Rrs of the five groups of
+  bottoms from 2 cm to 5 m in a clear, a moderate and a turbid water, with the depth down to which the bottom exceeds
+  the noise (1-1.2 m at 810 nm and 14-18 cm at 1070 nm, whatever the water). Linked from the bottom library page.
 
 ## [0.7.0] - 2026-12-20
 
