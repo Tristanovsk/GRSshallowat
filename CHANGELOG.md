@@ -16,6 +16,10 @@ and the project follows [Semantic Versioning](https://semver.org/).
   former behaviour with a wider range.
 
 ### Documentation
+- Bottom-cover tutorials (Sentinel-2, EnMAP, PRISMA): the depth of the sand of the south-east lobe was given as
+  "about 1.5-2.5 m, seen in the field", but no field depth was measured there (the field shows only that the sand
+  is visible from the boat, and EMODnet is off by 1-2 m at the stations of the flats). The texts now say so: the
+  Sentinel-2 depth of the lobe (1.6 m) and the hyperspectral ones (3.35-3.6 m) are not validated.
 - New tutorial *Sentinel-2: bottom cover of a seagrass meadow* (`tutorials/sentinel2_bottom_cover`): one GRS L2A
   image at 20 m (13 June 2026) over the Lighthouse area of the ACTIUM site (`open_grs_l2a`), the band uncertainty from
   the spread of three dates over deep water (`fusion`), chl and bbp fixed to the EnMAP retrieval and the CDOM fitted
