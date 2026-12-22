@@ -21,6 +21,33 @@ and the project follows [Semantic Versioning](https://semver.org/).
   each call of `rrs_components`, `Rrs` and `invert`: 34 ms per call, now 0.6 ms. `invert_image` was not affected
   (it reads the tables once).
 
+### Documentation
+- New tutorial *Sentinel-2: bottom cover of a seagrass meadow* (`tutorials/sentinel2_bottom_cover`): one GRS L2A
+  image at 20 m (13 June 2026) over the Lighthouse area of the ACTIUM site (`open_grs_l2a`), the band uncertainty from
+  the spread of three dates over deep water (`fusion`), chl and bbp fixed to the EnMAP retrieval and the CDOM fitted
+  per pixel, sand and *Zostera* by `invert_image`, the `deep_margin` of the optically deep test calibrated on deep
+  water of the same image (0.1 % false bottoms), and the map of the bottom cover. Over the deeper water of the
+  south-east lobe, chl and bbp come from the single-scene retrieval of EnMAP 10 June (clear water, bbp550 0.014
+  m-1, blended by its depth; new script `notebook/actium/rerun_enmap_single_lighthouse.py`) instead of the joint
+  fit (turbid water of 11 June, 0.042 m-1): the test then keeps 81 % of the lobe at 1.6 m (11 % before). Also the
+  single-image retrieval of 13 clear images of May-July: depth repeatable (0.05 m), seagrass cover 0.18 per pixel.
+- New tutorials *EnMAP: bottom cover of a seagrass meadow* and *PRISMA: bottom cover of a seagrass meadow*
+  (`tutorials/enmap_bottom_cover`, `tutorials/prisma_bottom_cover`): the basic single-scene processing of the
+  hyperspectral scenes of the ACTIUM case study (hGRS 2.1.0 L2A of EnMAP 11 June and PRISMA 2 June 2026) over the
+  same Lighthouse area, with three end-members (sand, *Zostera*, *Caulerpa*): band offset estimated on the deep water,
+  `sigma_band` and `band_corr`, the three IOPs, the depth and the bottom cover by `invert_image` over every water
+  pixel (no test of optically deep water: the bottom is visible down to about 2.5 m there), the depth uncertainty and
+  the share of the bottom in the signal as its visibility, the map of the bottom cover hatched where the bottom is
+  barely seen, and the comparison with the joint fit. PRISMA maps the sand of the south-east lobe (at 3.35 m); on
+  EnMAP 11 June the turbid water hides it, and EnMAP 10 June sees it.
+- New tutorial *The bottom library beyond 950 nm, up to 1200 nm* (`tutorials/bottom_library_1200nm`): the raw ASD
+  spectra of the Moreton Bay library beyond 950 nm, the 24 spectra extended to 1200 nm (smoothed raw spectrum up to
+  1015-1030 nm, then a continuum times the absorption of a film of water fitted at 870-1030 nm), the uncertainty from
+  variants of the model (1-5 % at 1100 nm for the sediments, 10-60 % for the vegetation; *Udotea*, *Average White
+  Sand* and *Rhizoclonium* not to be used beyond 950 nm), the depth error at 2 cm, and the Rrs of the five groups of
+  bottoms from 2 cm to 5 m in a clear, a moderate and a turbid water, with the depth down to which the bottom exceeds
+  the noise (1-1.2 m at 810 nm and 14-18 cm at 1070 nm, whatever the water). Linked from the bottom library page.
+
 ## [0.7.0] - 2026-12-20
 
 New shallow-water form fitted on OSOAA, opt-in: the default stays `shallow='lee1999'`, with the

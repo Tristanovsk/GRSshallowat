@@ -21,6 +21,10 @@ Tristanovsk/GRSshallowat documentation
    tutorials/deep_water_models
    tutorials/thau_lagoon
    tutorials/actium
+   tutorials/sentinel2_bottom_cover
+   tutorials/enmap_bottom_cover
+   tutorials/prisma_bottom_cover
+   tutorials/bottom_library_1200nm
 
 .. toctree::
    :maxdepth: 2
