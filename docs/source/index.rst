@@ -24,6 +24,7 @@ Tristanovsk/GRSshallowat documentation
    tutorials/sentinel2_bottom_cover
    tutorials/enmap_bottom_cover
    tutorials/prisma_bottom_cover
+   tutorials/bottom_library_1200nm
 
 .. toctree::
    :maxdepth: 2

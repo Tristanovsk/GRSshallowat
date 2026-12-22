@@ -110,6 +110,11 @@ were already clean in the visible (e.g. white sand). The step near 930-940 nm in
 absorption) is spread over about 30 nm. At these wavelengths the bottom does
 not contribute to :math:`R_{rs}` beyond a few tens of centimetres of water.
 
+Over very shallow water (a few centimetres), the bands up to 1100 nm still see
+the bottom: the tutorial :doc:`tutorials/bottom_library_1200nm` extends the 24
+spectra to 1200 nm from the original spectra (measured to 1040 nm) and a model of
+a continuum times a film of water, and estimates the uncertainty of that extension.
+
 To rebuild the files, e.g. with another kernel width:
 
 .. code-block:: python

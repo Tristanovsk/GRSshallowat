@@ -482,6 +482,10 @@ The notebooks of ``notebook/actium`` run each step:
 - ``actium_fusion_s2.ipynb``: Sentinel-2;
 - ``rerun_hgrs_v210.py``: the joint fit on hGRS 2.1.0;
 - ``rerun_s2_offset.py``: the Sentinel-2 reruns with the IOPs of joint fit B, and without those of their day (deep neighbours, turbidity factor);
+- ``very_shallow_water.ipynb``: depth of the very shallow water (a few centimetres, one or two
+  depths per pixel) from the bands of EnMAP and PRISMA at 780-1105 nm;
+- ``bottom_library_1200nm.ipynb``: the bottom library extended to 1200 nm
+  (tutorial: :doc:`bottom_library_1200nm`);
 - ``actium_tools.py`` and ``fusion_tools.py``: shared code.
 
 The figures of this page are made by ``notebook/actium/presentation/make_figures_docs.py``,
