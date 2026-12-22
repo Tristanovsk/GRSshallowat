@@ -16,15 +16,22 @@ and the project follows [Semantic Versioning](https://semver.org/).
   former behaviour with a wider range.
 
 ### Documentation
+- Bottom-cover tutorials (Sentinel-2, EnMAP, PRISMA): the depth of the sand of the south-east lobe was given as
+  "about 1.5-2.5 m, seen in the field", but no field depth was measured there (the field shows only that the sand
+  is visible from the boat, and EMODnet is off by 1-2 m at the stations of the flats). The texts now say so: the
+  Sentinel-2 depth of the lobe (1.6 m) and the hyperspectral ones (3.35-3.6 m) are not validated.
 - New tutorial *Sentinel-2: bottom cover of a seagrass meadow* (`tutorials/sentinel2_bottom_cover`): one GRS L2A
   image at 20 m (13 June 2026) over the Lighthouse area of the ACTIUM site (`open_grs_l2a`), the band uncertainty from
   the spread of three dates over deep water (`fusion`), chl and bbp fixed to the EnMAP retrieval and the CDOM fitted
-  per pixel, sand and *Zostera* by `invert_image`, the `deep_margin` of the optically deep test calibrated on deep
-  water of the same image (0.1 % false bottoms), and the map of the bottom cover. Over the deeper water of the
-  south-east lobe, chl and bbp come from the single-scene retrieval of EnMAP 10 June (clear water, bbp550 0.014
-  m-1, blended by its depth; new script `notebook/actium/rerun_enmap_single_lighthouse.py`) instead of the joint
-  fit (turbid water of 11 June, 0.042 m-1): the test then keeps 81 % of the lobe at 1.6 m (11 % before). Also the
-  single-image retrieval of 13 clear images of May-July: depth repeatable (0.05 m), seagrass cover 0.18 per pixel.
+  per pixel, sand and *Zostera* by `invert_image` over every water pixel with no test of optically deep water (the
+  depth uncertainty and the share of the bottom in the signal show where the bottom is seen), and the map of the
+  bottom cover, hatched where the bottom is barely seen. Over the deeper water of the south-east lobe, chl and bbp
+  come from the single-scene retrieval of EnMAP 10 June (clear water, bbp550 0.014 m-1, blended by its depth; new
+  script `notebook/actium/rerun_enmap_single_lighthouse.py`) instead of the joint fit (turbid water of 11 June,
+  0.042 m-1). Also why a test of optically deep water calibrated on deep water (0.1 % false bottoms) is not used:
+  it drops 20 % of the water, the dark seagrass meadows at 0.8 m with the bottom at 37 % of their signal, because a
+  dark bottom looks like a more absorbing water on five bands. And the single-image retrieval of the 19 clear
+  images of May-July: depth repeatable (0.07 m per pixel), seagrass cover 0.19 per pixel.
 - New tutorials *EnMAP: bottom cover of a seagrass meadow* and *PRISMA: bottom cover of a seagrass meadow*
   (`tutorials/enmap_bottom_cover`, `tutorials/prisma_bottom_cover`): the basic single-scene processing of the
   hyperspectral scenes of the ACTIUM case study (hGRS 2.1.0 L2A of EnMAP 11 June and PRISMA 2 June 2026) over the
