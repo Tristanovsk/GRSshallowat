@@ -15,6 +15,28 @@ and the project follows [Semantic Versioning](https://semver.org/).
   `image.EXCLUDED_RANGES`) by default. No effect with the default `wl_range=(400, 750)`; `wl_exclude=None` gives the
   former behaviour with a wider range.
 
+### Documentation
+- New tutorial *Sentinel-2: bottom cover of a seagrass meadow* (`tutorials/sentinel2_bottom_cover`): one GRS L2A
+  image at 20 m (13 June 2026) over the Lighthouse area of the ACTIUM site (`open_grs_l2a`), the band uncertainty from
+  the spread of three dates over deep water (`fusion`), chl and bbp fixed to the EnMAP retrieval of 11 June and the
+  CDOM fitted per pixel, sand and *Zostera* by `invert_image`, the `deep_margin` of the optically deep test calibrated
+  on deep water of the same image (0.1 % false bottoms), and the map of the bottom cover. Also: why the core of the
+  south-east lobe (sand at about 1.6 m) cannot be told from deep water with five bands, and the single-image
+  retrieval of 13 clear images of May-July: depth repeatable (0.04 m), seagrass cover 0.16 per pixel.
+- New tutorials *EnMAP: bottom cover of a seagrass meadow* and *PRISMA: bottom cover of a seagrass meadow*
+  (`tutorials/enmap_bottom_cover`, `tutorials/prisma_bottom_cover`): the basic single-scene processing of the
+  hyperspectral scenes of the ACTIUM case study (hGRS 2.1.0 L2A of EnMAP 11 June and PRISMA 2 June 2026) over the
+  same Lighthouse area, with three end-members (sand, *Zostera*, *Caulerpa*): band offset estimated on the deep water,
+  `sigma_band` and `band_corr`, deep test checked and calibrated on deep water (`deep_margin` 0.5 for EnMAP, 12.2 for
+  PRISMA), the three IOPs, the depth and the bottom cover by `invert_image`, and the comparison with the joint fit.
+- New tutorial *The bottom library beyond 950 nm, up to 1200 nm* (`tutorials/bottom_library_1200nm`): the raw ASD
+  spectra of the Moreton Bay library beyond 950 nm, the 24 spectra extended to 1200 nm (smoothed raw spectrum up to
+  1015-1030 nm, then a continuum times the absorption of a film of water fitted at 870-1030 nm), the uncertainty from
+  variants of the model (1-5 % at 1100 nm for the sediments, 10-60 % for the vegetation; *Udotea*, *Average White
+  Sand* and *Rhizoclonium* not to be used beyond 950 nm), the depth error at 2 cm, and the Rrs of the five groups of
+  bottoms from 2 cm to 5 m in a clear, a moderate and a turbid water, with the depth down to which the bottom exceeds
+  the noise (1-1.2 m at 810 nm and 14-18 cm at 1070 nm, whatever the water). Linked from the bottom library page.
+
 ## [0.7.0] - 2026-12-20
 
 New shallow-water form fitted on OSOAA, opt-in: the default stays `shallow='lee1999'`, with the

@@ -519,3 +519,61 @@ def station_validation(st, best):
     if not rows:
         return pd.DataFrame(columns=['field (m)', 'H best (m)', 'u (m)', 'confidence', 'within 2u'])
     return pd.DataFrame(rows).set_index('station')
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Bottom library extended beyond 950 nm (notebooks bottom_library_1200nm and very_shallow_water)
+# ---------------------------------------------------------------------------------------------------------------------
+#: the last 10-15 nm of the raw Moreton Bay spectra rise (edge of the ASD detector): the raw data are used up to here
+RAW_MAX = 1030.
+#: the smoothed raw spectrum is joined to the model over this range (nm)
+JOIN = (1015., 1030.)
+#: water vapour band of the sunlit measurements, left out of the fit (nm)
+VAPOUR = (925., 950.)
+
+
+def pure_water_a(wl):
+    '''Absorption of pure water (m-1) of GRSshallowat on `wl` (nm).'''
+    return sw.iop_model(np.asarray(wl, float), chl=0., ag440=0., bbp550=0.)[0].values
+
+
+def smoothed_raw(name, raw=None):
+    '''Raw Moreton Bay spectrum `name`: wavelengths, raw values, 15-point mean and local noise (31-point rms).'''
+    raw = sw.load_bottom(raw=True).reflectance if raw is None else raw
+    wl, s = raw.wl.values, raw.sel(name=name).values
+    ok = np.isfinite(s)
+    wl, s = wl[ok], s[ok]
+    sm = uniform_filter1d(s, 15)
+    return wl, s, sm, np.sqrt(uniform_filter1d((s - sm) ** 2, 31))
+
+
+def extended_bottom(name, wl_out=np.arange(350., 1201.), slope=True, film=True, window=(870., RAW_MAX), raw=None,
+                    lib=None):
+    '''
+    Bottom reflectance `name` of the Moreton Bay library extended to 1200 nm: the library of GRSshallowat up to 950 nm,
+    the smoothed raw spectrum up to JOIN, then rho = (c0 + c1 (wl - 1000)) exp(-2 a_w d), a continuum times the
+    absorption of a film of water of thickness d, fitted on the raw spectrum over `window` (VAPOUR left out,
+    weights from the local noise). `slope=False`: constant continuum; `film=False`: no film.
+
+    :return: (rho on wl_out, dict(c0, c1, d (m), chi2))
+    '''
+    lib = sw.load_bottom().reflectance if lib is None else lib
+    wl, s, sm, noise = smoothed_raw(name, raw)
+    m = (wl >= window[0]) & (wl <= window[1]) & ~((wl > VAPOUR[0]) & (wl < VAPOUR[1]))
+    a, sig = pure_water_a(wl[m]), np.maximum(noise[m], 1e-3)
+
+    def model(p, a_, x):
+        c0, c1, d = p[0], (p[1] if slope else 0.), (p[2] if film else 0.)
+        return (c0 + c1 * (x - 1000.)) * np.exp(-2 * a_ * d)
+
+    from scipy.optimize import least_squares
+    r = least_squares(lambda p: (model(p, a, wl[m]) - sm[m]) / sig, [0.2, 0., 1e-3],
+                      bounds=([0, -1e-2, 0], [2, 1e-2, 0.05]))
+    wl_out = np.asarray(wl_out, float)
+    mod = model(r.x, pure_water_a(wl_out), wl_out)
+    rawi = np.interp(wl_out, wl, sm)
+    base = lib.sel(name=name).interp(wl=np.minimum(wl_out, 950.)).values
+    w = np.clip((wl_out - JOIN[0]) / (JOIN[1] - JOIN[0]), 0, 1)
+    rho = np.where(wl_out <= 950, base, (1 - w) * rawi + w * mod)
+    return rho, dict(c0=r.x[0], c1=r.x[1] if slope else 0., d=r.x[2] if film else 0.,
+                     chi2=2 * r.cost / max(int(m.sum()) - 3, 1))
