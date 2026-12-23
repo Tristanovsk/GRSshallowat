@@ -15,6 +15,12 @@ and the project follows [Semantic Versioning](https://semver.org/).
   `image.EXCLUDED_RANGES`) by default. No effect with the default `wl_range=(400, 750)`; `wl_exclude=None` gives the
   former behaviour with a wider range.
 
+### Fixed
+- `ShallowWater(shallow='osoaa2026')`: the backscattering of pure water is kept per wavelength grid,
+  temperature and salinity (`pure_water_bb`, read-only array). It was interpolated from the tables of invRrs at
+  each call of `rrs_components`, `Rrs` and `invert`: 34 ms per call, now 0.6 ms. `invert_image` was not affected
+  (it reads the tables once).
+
 ### Documentation
 - Bottom-cover tutorials (Sentinel-2, EnMAP, PRISMA): the depth of the sand of the south-east lobe was given as
   "about 1.5-2.5 m, seen in the field", but no field depth was measured there (the field shows only that the sand
@@ -25,6 +31,14 @@ and the project follows [Semantic Versioning](https://semver.org/).
   red and the near infrared; on 11 June, Sentinel-2 and EnMAP agree within about 10 %. On EnMAP 10 June and PRISMA
   2 June, neither the band offset, the sediment spectrum nor the forward model (invRrs, osoaa2026, Lee, SABER)
   brings the lobe below 3 m (3.05-4.4 m), and holding it at 1.4-1.7 m makes the fit 3.5-4 times worse.
+- New tutorial *Awash zones of the Lighthouse flats* (`tutorials/awash_zones`, notebook
+  `notebook/actium/awash_zones.ipynb`): where and how often the flats are emerged or awash, from the 129 GRS L2A
+  products of 2026 (56 dates kept after screening clouds and sunglint on the lobe; a per-pixel glint mask would
+  remove the flats, which GRS reads as glint). Each date is classed as water, very thin water (bright at 560 and
+  865 nm), emerged (fails the GRS water test) or no data, and the frequencies give five zones, from never (54 % of
+  the area) to almost always (16 %). Also the seasonal change (median emerged area 1.42 km2 in March-June, 1.00 km2
+  in July-September), and the check against EnMAP 11 June (91 % of the pixels in the same class as Sentinel-2 the
+  same day) and PRISMA 2 June (85 % against 1 June).
 - New tutorial *Sentinel-2: bottom cover of a seagrass meadow* (`tutorials/sentinel2_bottom_cover`): one GRS L2A
   image at 20 m (13 June 2026) over the Lighthouse area of the ACTIUM site (`open_grs_l2a`), the band uncertainty from
   the spread of three dates over deep water (`fusion`), chl and bbp fixed to the EnMAP retrieval and the CDOM fitted

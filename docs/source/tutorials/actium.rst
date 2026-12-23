@@ -486,6 +486,8 @@ The notebooks of ``notebook/actium`` run each step:
   depths per pixel) from the bands of EnMAP and PRISMA at 780-1105 nm;
 - ``bottom_library_1200nm.ipynb``: the bottom library extended to 1200 nm
   (tutorial: :doc:`bottom_library_1200nm`);
+- ``awash_zones.ipynb``: where and how often the flats are emerged or awash, from the Sentinel-2
+  images of 2026 (tutorial: :doc:`awash_zones`);
 - ``actium_tools.py`` and ``fusion_tools.py``: shared code.
 
 The figures of this page are made by ``notebook/actium/presentation/make_figures_docs.py``,
