@@ -26,6 +26,11 @@ and the project follows [Semantic Versioning](https://semver.org/).
   "about 1.5-2.5 m, seen in the field", but no field depth was measured there (the field shows only that the sand
   is visible from the boat, and EMODnet is off by 1-2 m at the stations of the flats). The texts now say so: the
   Sentinel-2 depth of the lobe (1.6 m) and the hyperspectral ones (3.35-3.6 m) are not validated.
+- Sentinel-2 tutorial: the depth of the south-east lobe (1.55 m) is probably biased shallow. Its chl and bbp are
+  fixed to those of EnMAP 10 June, a clearer day than 13 June, when the lobe and the deep water are brighter in the
+  red and the near infrared; on 11 June, Sentinel-2 and EnMAP agree within about 10 %. On EnMAP 10 June and PRISMA
+  2 June, neither the band offset, the sediment spectrum nor the forward model (invRrs, osoaa2026, Lee, SABER)
+  brings the lobe below 3 m (3.05-4.4 m), and holding it at 1.4-1.7 m makes the fit 3.5-4 times worse.
 - New tutorial *Sentinel-2: bottom cover of a seagrass meadow* (`tutorials/sentinel2_bottom_cover`): one GRS L2A
   image at 20 m (13 June 2026) over the Lighthouse area of the ACTIUM site (`open_grs_l2a`), the band uncertainty from
   the spread of three dates over deep water (`fusion`), chl and bbp fixed to the EnMAP retrieval and the CDOM fitted
