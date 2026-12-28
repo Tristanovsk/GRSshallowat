@@ -34,11 +34,13 @@ and the project follows [Semantic Versioning](https://semver.org/).
 - New tutorial *Awash zones of the Lighthouse flats* (`tutorials/awash_zones`, notebook
   `notebook/actium/awash_zones.ipynb`): where and how often the flats are emerged or awash, from the 129 GRS L2A
   products of 2026 (56 dates kept after screening clouds and sunglint on the lobe; a per-pixel glint mask would
-  remove the flats, which GRS reads as glint). Each date is classed as water, very thin water (bright at 560 and
-  865 nm), emerged (fails the GRS water test) or no data, and the frequencies give five zones, from never (54 % of
-  the area) to almost always (16 %). Also the seasonal change (median emerged area 1.42 km2 in March-June, 1.00 km2
-  in July-September), and the check against EnMAP 11 June (91 % of the pixels in the same class as Sentinel-2 the
-  same day) and PRISMA 2 June (85 % against 1 June).
+  remove the flats, which GRS reads as glint). Each date is classed as water, very thin water over sand (bright at
+  560 and 865 nm), very thin water over vegetation (bright at 865 nm, dark at 560 nm, with the red edge of
+  vegetation), emerged (fails the GRS water test) or no data, and the frequencies give five zones, from never
+  (46 % of the area) to almost always (38 %, the north-west flats and the dike, banks and barrier). The emerged
+  area falls from spring to late summer (median 1.42 to 1.00 km2) while the vegetation class grows (0.88 to
+  1.44 km2), so the emerged-or-awash area hardly changes. Also the check against EnMAP 11 June (88 % of the pixels
+  in the same class as Sentinel-2 the same day) and PRISMA 2 June (81 % against 1 June).
 - New tutorial *Sentinel-2: bottom cover of a seagrass meadow* (`tutorials/sentinel2_bottom_cover`): one GRS L2A
   image at 20 m (13 June 2026) over the Lighthouse area of the ACTIUM site (`open_grs_l2a`), the band uncertainty from
   the spread of three dates over deep water (`fusion`), chl and bbp fixed to the EnMAP retrieval and the CDOM fitted
