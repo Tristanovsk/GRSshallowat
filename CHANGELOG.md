@@ -37,9 +37,10 @@ and the project follows [Semantic Versioning](https://semver.org/).
   remove the flats, which GRS reads as glint). Each date is classed as water, very thin water over sand (bright at
   560 and 865 nm), very thin water over vegetation (bright at 865 nm, dark at 560 nm, with the red edge of
   vegetation), emerged (fails the GRS water test) or no data, and the frequencies give five zones, from never
-  (46 % of the area) to almost always (38 %, the north-west flats and the dike, banks and barrier). The emerged
-  area falls from spring to late summer (median 1.42 to 1.00 km2) while the vegetation class grows (0.88 to
-  1.44 km2), so the emerged-or-awash area hardly changes. Also the check against EnMAP 11 June (88 % of the pixels
+  (46 % of the area) to almost always (30 %, the north-west flats). The land (dike, banks and part of the barrier,
+  0.62 km2) is taken from ESA WorldCover 2021 (10 m, every class but permanent water and herbaceous wetland) and
+  kept out of the zones. Off the land, the emerged area falls from spring to late summer (median 0.82 to
+  0.43 km2) while the vegetation class grows (0.88 to 1.44 km2), so the emerged-or-awash area hardly changes. Also the check against EnMAP 11 June (88 % of the pixels
   in the same class as Sentinel-2 the same day) and PRISMA 2 June (81 % against 1 June).
 - New tutorial *Sentinel-2: bottom cover of a seagrass meadow* (`tutorials/sentinel2_bottom_cover`): one GRS L2A
   image at 20 m (13 June 2026) over the Lighthouse area of the ACTIUM site (`open_grs_l2a`), the band uncertainty from
