@@ -31,6 +31,15 @@ and the project follows [Semantic Versioning](https://semver.org/).
   red and the near infrared; on 11 June, Sentinel-2 and EnMAP agree within about 10 %. On EnMAP 10 June and PRISMA
   2 June, neither the band offset, the sediment spectrum nor the forward model (invRrs, osoaa2026, Lee, SABER)
   brings the lobe below 3 m (3.05-4.4 m), and holding it at 1.4-1.7 m makes the fit 3.5-4 times worse.
+- Tutorial *EnMAP: sensitivity of the retrieval to the algorithms and settings*: a section *Three scenes* compares
+  the 30 variants on EnMAP 10 June with the same analysis on PRISMA 2 June and EnMAP 11 June (new notebooks
+  `notebook/actium/prisma_sensitivity_20260602.ipynb` and `enmap_sensitivity_20260611.ipynb`, made from the tutorial;
+  each writes its summary to `summary.csv`). The shallow-water depth holds on all three (median change below 0.1 m
+  for 25-28 of the 30 variants), the fitted flat offset and the fractions summed to one move it most (0.31-0.42 m and
+  0.09-0.36 m, the latter growing with the turbidity), and the transfer, the non-algal absorption, the starts and the
+  solver change nothing. The cover depends on the scene: the band offset and the bands to 880 nm change a third of
+  the classes on PRISMA only. In the turbid water of 11 June (bbp(550) 0.055 m-1) the bottom of the lobe is seen on
+  27 % of it, and its depth comes from the prior.
 - New tutorial *EnMAP: sensitivity of the retrieval to the algorithms and settings* (`tutorials/enmap_sensitivity`,
   notebook `notebook/actium/enmap_sensitivity.ipynb`): on EnMAP 10 June over the Lighthouse area, 30 variants of the
   configuration of the EnMAP tutorial, one setting at a time: band offset, `sigma_band`, `sigma_rel`, `band_corr`,
