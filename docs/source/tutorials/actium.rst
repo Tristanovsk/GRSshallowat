@@ -489,7 +489,9 @@ The notebooks of ``notebook/actium`` run each step:
 - ``awash_zones.ipynb``: where and how often the flats are emerged or awash, from the Sentinel-2
   images of 2026 (tutorial: :doc:`awash_zones`);
 - ``enmap_sensitivity.ipynb``: sensitivity of the retrieval to the algorithms and settings, on EnMAP
-  10 June (tutorial: :doc:`enmap_sensitivity`);
+  10 June, compared with PRISMA 2 June and EnMAP 11 June (tutorial: :doc:`enmap_sensitivity`);
+- ``prisma_sensitivity_20260602.ipynb``, ``enmap_sensitivity_20260611.ipynb``: the same analysis on PRISMA 2 June
+  and EnMAP 11 June (run them before ``enmap_sensitivity.ipynb``, which reads their summaries);
 - ``actium_tools.py`` and ``fusion_tools.py``: shared code.
 
 The figures of this page are made by ``notebook/actium/presentation/make_figures_docs.py``,
