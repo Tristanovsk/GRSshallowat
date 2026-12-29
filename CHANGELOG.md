@@ -31,6 +31,16 @@ and the project follows [Semantic Versioning](https://semver.org/).
   red and the near infrared; on 11 June, Sentinel-2 and EnMAP agree within about 10 %. On EnMAP 10 June and PRISMA
   2 June, neither the band offset, the sediment spectrum nor the forward model (invRrs, osoaa2026, Lee, SABER)
   brings the lobe below 3 m (3.05-4.4 m), and holding it at 1.4-1.7 m makes the fit 3.5-4 times worse.
+- New tutorial *EnMAP: sensitivity of the retrieval to the algorithms and settings* (`tutorials/enmap_sensitivity`,
+  notebook `notebook/actium/enmap_sensitivity.ipynb`): on EnMAP 10 June over the Lighthouse area, 30 variants of the
+  configuration of the EnMAP tutorial, one setting at a time: band offset, `sigma_band`, `sigma_rel`, `band_corr`,
+  spectral range (to 690 or 880 nm), forward model (`osoaa2026`, `sed_share`, transfer, deep-water model,
+  phytoplankton absorption), the models of Lee 1999 and SABER (fitter of `forward_models.ipynb`), test of optically
+  deep water, fractions summed to one, end-members (two, other sediment or seagrass, per-pixel selection), Chl-a and
+  bbp fixed, non-algal absorption, fitted flat offset, starting depths and solver. The depth of the shallow water
+  moves by at most 0.08 m (median) for 27 of the 30 variants; the spectral range and a fitted flat offset without
+  prior change it most. The depth of the south-east lobe ranges from 3.06 to 4.40 m (forward model, band offset,
+  band correlation, fitter, sediment spectrum), and the bands at 690-720 nm decide a third of the bottom classes.
 - New tutorial *Awash zones of the Lighthouse flats* (`tutorials/awash_zones`, notebook
   `notebook/actium/awash_zones.ipynb`): where and how often the flats are emerged or awash, from the 129 GRS L2A
   products of 2026 (56 dates kept after screening clouds and sunglint on the lobe; a per-pixel glint mask would
