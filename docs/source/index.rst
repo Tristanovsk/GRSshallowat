@@ -26,6 +26,7 @@ Tristanovsk/GRSshallowat documentation
    tutorials/prisma_bottom_cover
    tutorials/bottom_library_1200nm
    tutorials/awash_zones
+   tutorials/enmap_sensitivity
 
 .. toctree::
    :maxdepth: 2
