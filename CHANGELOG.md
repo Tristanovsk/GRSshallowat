@@ -30,6 +30,16 @@ and the project follows [Semantic Versioning](https://semver.org/).
   method overestimates Chl-a about 4 times and bbp 1.4 times, and misses two thirds of the bottom, though its depths
   agree within 0.1 m where both find one; its vegetation cover is not reliable. Vaccarès: kept as a negative result
   (circular IOPs, depth 0.6 +/- 0.6 m). Not validated against field data.
+- New notebook `notebook/lagoons/thau_sentinel2.ipynb` (not in the docs): the Étang de Thau on Sentinel-2 (S2A, 31
+  and 11 August 2025, GRS 3.1.0 corrected to 3.1.1 and a flat near-infrared residual subtracted), validated against
+  the isobaths of the 2009 survey of the Région Languedoc-Roussillon (the 1 m isobath within a median of 117 m of the
+  shore of the image). Chl-a is fixed at 1.5 mg m-3: fitted free in the deep-water blocks, it went to 0.01 or
+  21 mg m-3. The bottom is detected in water shallower than about 2 m (82-98 % below 1.5 m, about 10 % or less beyond
+  3 m), mostly on the shelf along the lido. There the depth follows the bathymetry within a median of 0.32-0.33 m
+  once a constant offset of -0.77 / -0.83 m is removed, and the two dates agree within 0.08 m. The offset holds with
+  the residual fitted instead, mud end-members and a joint fit of the two dates. Only bounding or fixing the
+  brightness of the bottom reduces it, and the spectra then fit worse. Seagrass canopy, the undocumented datum of
+  2009 or changes since are left to test. The zone of shellfish tables is not retrievable.
 - Bottom-cover tutorials (Sentinel-2, EnMAP, PRISMA): the depth of the sand of the south-east lobe was given as
   "about 1.5-2.5 m, seen in the field", but no field depth was measured there (the field shows only that the sand
   is visible from the boat, and EMODnet is off by 1-2 m at the stations of the flats). The texts now say so: the
