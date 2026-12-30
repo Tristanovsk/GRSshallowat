@@ -22,6 +22,14 @@ and the project follows [Semantic Versioning](https://semver.org/).
   (it reads the tables once).
 
 ### Documentation
+- New notebooks `notebook/lagoons/berre_sentinel2.ipynb` and `vaccares_sentinel2.ipynb` (not in the docs): the
+  package applied to the Étang de Berre and the Étang du Vaccarès on Sentinel-2 (30 May 2025), with Chl-a and bbp
+  taken from 100 m blocks of the image fitted as optically deep water, the noise within the image as `sigma_band`,
+  and the deep-water test in step 1. Berre: a bottom on 8.4 km2 of shore belt (median depth 1.9 m). EnMAP 18 June
+  2023 (hGRS 2.1.0, IOPs free) finds 22.3 km2; on the same EnMAP data convolved to Sentinel-2, the five-band
+  method overestimates Chl-a about 4 times and bbp 1.4 times, and misses two thirds of the bottom, though its depths
+  agree within 0.1 m where both find one; its vegetation cover is not reliable. Vaccarès: kept as a negative result
+  (circular IOPs, depth 0.6 +/- 0.6 m). Not validated against field data.
 - Bottom-cover tutorials (Sentinel-2, EnMAP, PRISMA): the depth of the sand of the south-east lobe was given as
   "about 1.5-2.5 m, seen in the field", but no field depth was measured there (the field shows only that the sand
   is visible from the boat, and EMODnet is off by 1-2 m at the stations of the flats). The texts now say so: the

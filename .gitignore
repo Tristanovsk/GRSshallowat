@@ -163,6 +163,7 @@ surfwater_trios.nc
 
 # cached inputs and retrievals of the notebooks
 notebook/actium/data/
+notebook/lagoons/data/
 # Overleaf report (separate git repository, synchronized with Overleaf)
 notebook/actium/report/
 
